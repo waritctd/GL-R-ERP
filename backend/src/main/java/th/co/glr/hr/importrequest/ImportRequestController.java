@@ -42,9 +42,12 @@ public class ImportRequestController {
     private final ImportRequestService service;
     private final SessionContext sessions;
     private final IrLineLinkService links;
+    private final IrLineCodeService lineCodes;
 
-    public ImportRequestController(ImportRequestService service, SessionContext sessions, IrLineLinkService links) {
+    public ImportRequestController(ImportRequestService service, SessionContext sessions, IrLineLinkService links,
+                                   IrLineCodeService lineCodes) {
         this.links = links;
+        this.lineCodes = lineCodes;
         this.service = service;
         this.sessions = sessions;
     }
@@ -200,6 +203,28 @@ public class ImportRequestController {
     }
 
     record LinkLineRequest(long ticketItemId) {}
+
+    /** V293: corrects the product code of an IR line in place (same number, step and rounds). {@code emailUpdated} is false when
+     * the unsent order email was edited by hand, so the person has to check the code in it. */
+    @PostMapping("/import-requests/lines/{lineId}/code")
+    Map<String, Boolean> correctLineCode(@PathVariable long lineId, @Valid @RequestBody ImportRequestRequests.LineCodeRequest request,
+            HttpSession session) {
+        return Map.of("emailUpdated", lineCodes.correct(lineId, request.code(), sessions.requireUser(session)));
+    }
+
+    /** V293: product codes for deal lines that are not on an IR yet. */
+    @PostMapping("/tickets/{ticketId}/import-requests/line-codes")
+    Map<String, List<ImportRequestDtos.IrLineCodeDto>> saveLineCodes(@PathVariable long ticketId,
+            @Valid @RequestBody ImportRequestRequests.SaveLineCodesRequest request, HttpSession session) {
+        return Map.of("lineCodes", lineCodes.save(ticketId, request.codes(), sessions.requireUser(session)));
+    }
+
+    /** V293: sales asks import for codes it does not know. */
+    @PostMapping("/tickets/{ticketId}/import-requests/line-codes/ask")
+    Map<String, List<ImportRequestDtos.IrLineCodeDto>> askLineCodes(@PathVariable long ticketId,
+            @Valid @RequestBody ImportRequestRequests.AskLineCodesRequest request, HttpSession session) {
+        return Map.of("lineCodes", lineCodes.ask(ticketId, request.ticketItemIds(), sessions.requireUser(session)));
+    }
 
     /** Closing out an IR line is not switched on yet (the gate blocked it): the line stays on hold until a deal line carries it, then import links it. */
     @PostMapping("/import-requests/lines/{lineId}/close-out")

@@ -18,6 +18,7 @@ import { cn } from '../../utils/cn.js';
 import { bangkokTodayIso, formatThaiDate, fulfilmentStatusLabel } from '../../utils/format.js';
 import { AdvanceRoundSheet } from './AdvanceRoundSheet.jsx';
 import { DownloadIrButton } from './DownloadIrButton.jsx';
+import { EditIrCodeButtons } from './EditIrCodeButtons.jsx';
 import { IrNo } from './IrNo.jsx';
 import { canAccessPath, runsImportSteps } from '../../app/permissions.js';
 import { PlanRoundSheet } from './PlanRoundSheet.jsx';
@@ -150,6 +151,7 @@ export function ImportFulfilmentPage({ user, showToast, readOnly = false, embedd
         <span className="flex flex-col items-start gap-1">
           <StatusBadge tone="warning">รอจัดรอบนำเข้า</StatusBadge>
           {w.ticketId == null ? <DownloadIrButton hidden={!canDownloadIr} importRequestId={w.importRequestId} docNumber={w.docNumber} factoryName={w.factoryName} showToast={showToast} /> : null}
+          {w.ticketId == null ? <EditIrCodeButtons hidden={!editable} lines={w.lines} docNumber={w.docNumber} showToast={showToast} /> : null}
         </span>
       ),
     },
@@ -229,6 +231,7 @@ export function ImportFulfilmentPage({ user, showToast, readOnly = false, embedd
       <span className="flex shrink-0 flex-col items-end gap-1">
         <StatusBadge tone="warning">รอจัดรอบนำเข้า</StatusBadge>
         {w.ticketId == null ? <DownloadIrButton hidden={!canDownloadIr} importRequestId={w.importRequestId} docNumber={w.docNumber} factoryName={w.factoryName} showToast={showToast} /> : null}
+          {w.ticketId == null ? <EditIrCodeButtons hidden={!editable} lines={w.lines} docNumber={w.docNumber} showToast={showToast} /> : null}
       </span>
     </div>
   );
@@ -361,7 +364,7 @@ export function ImportFulfilmentPage({ user, showToast, readOnly = false, embedd
       ) : (
         <>
           {phone && (chip === 'ALL' || chip === 'WAITING') && visibleWaiting.length > 0 ? (
-            <WaitingPhone waiting={visibleWaiting} canOpenDeal={canOpenDeal} canDownloadIr={canDownloadIr} showToast={showToast}
+            <WaitingPhone canEditCode={editable} waiting={visibleWaiting} canOpenDeal={canOpenDeal} canDownloadIr={canDownloadIr} showToast={showToast}
               onPlan={editable && waitingFactories(waiting).length > 0 ? () => setPlanning(true) : null} />
           ) : null}
           {!phone && waitingOpen && visibleWaiting.length > 0 ? (

@@ -215,4 +215,15 @@ public final class ImportRequestRequests {
         @Size(max = 255) String emailSubject,
         @Size(max = 20000) String emailBody
     ) {}
+
+    /** V293: the product code of one IR line. */
+    public record LineCodeRequest(@NotBlank @Size(max = 255) String code) {}
+
+    /** V293: the product code of one deal line, before its IR exists. */
+    public record DealLineCodeInput(@NotNull Long ticketItemId, @NotBlank @Size(max = 255) String code) {}
+
+    public record SaveLineCodesRequest(@NotNull @Size(min = 1, max = 500) List<@jakarta.validation.Valid @NotNull DealLineCodeInput> codes) {}
+
+    /** V293: sales does not know these codes and asks import. */
+    public record AskLineCodesRequest(@NotNull @Size(min = 1, max = 500) List<@NotNull Long> ticketItemIds) {}
 }

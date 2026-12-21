@@ -191,6 +191,15 @@ describe('ImportDealPage', () => {
     expect(screen.queryByTestId('import-deal-items')).toBeNull();
     expect(api.attachments.list).not.toHaveBeenCalled();
   });
+
+  it('a deal opened only for a code says its files are closed to import, and offers no comment box', async () => {
+    api.attachments.list.mockRejectedValue(Object.assign(new Error('ไม่มีสิทธิ์เข้าถึงรายการนี้'), { status: 403 }));
+    renderPage();
+    expect(await screen.findByText(/ไฟล์แนบจะเปิดดูได้เมื่องานถึงขั้นนำเข้า/)).not.toBeNull();
+    expect(screen.queryByText('ยังไม่มีไฟล์แนบสำหรับงานนี้')).toBeNull();
+    expect(screen.queryByTestId('import-deal-comment-input')).toBeNull();
+  });
+
   // Legacy deal-level actions ──────────────────────────────────────────────────────────────── A LEGACY deal is
   // one that never started per-factory tracking: no live importRequests rows.
   describe('legacy deal-level actions (deal with no per-factory rows)', () => {

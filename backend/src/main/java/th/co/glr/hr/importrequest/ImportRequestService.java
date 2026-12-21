@@ -267,7 +267,7 @@ public class ImportRequestService {
         Map<String, String> names = new LinkedHashMap<>();
         List<LineFactoryCandidate> candidates = repository.factoryResolutionCandidates(ticketId);
         if (candidates.isEmpty() && orderAutoConfirm != null && orderAutoConfirm.awaitsConfirm(ticketId)) {
-            return new ImportRequestCoverageResponse(true, List.of(), null);
+            return new ImportRequestCoverageResponse(true, List.of(), null, lineCodes(ticketId));
         }
         for (LineFactoryCandidate c : candidates) {
             Long factoryId = c.directFactoryId() != null ? c.directFactoryId()
@@ -288,7 +288,72 @@ public class ImportRequestService {
         // open the confirm it feeds. import and sales_manager read this route for the covered flag and get null.
         ImportRequestSplitPreview preview = canFullWrite(ticketId, actor)
             ? splitPreview(ticketId, itemFactories == null ? List.of() : itemFactories) : null;
-        return new ImportRequestCoverageResponse(uncovered, List.copyOf(names.values()), preview);
+        return new ImportRequestCoverageResponse(uncovered, List.copyOf(names.values()), preview, lineCodes(ticketId));
+    }
+
+    public List<ImportRequestDtos.IrLineCodeDto> lineCodes(long ticketId) {
+        return linesToOrder(ticketId).stream().map(l -> {
+            LineFactoryCandidate c = l.line();
+            var lc = c.lineCode();
+            return new ImportRequestDtos.IrLineCodeDto(c.ticketItemId(), lineName(c), c.model(), c.color(), c.texture(),
+                c.size(), c.remainingQty(), c.unit(), l.factoryName(),
+                lc.missing() ? null : c.code(), lc.missing(), lc.askedByName(), lc.askedAt(), lc.savedByName(), lc.savedAt());
+        }).toList();
+    }
+
+    /** What the line is called while it has no code: its brand and model. */
+    static String lineName(LineFactoryCandidate c) {
+        String brand = c.brand() == null ? "" : c.brand().strip();
+        String model = c.model() == null ? "" : c.model().strip();
+        if (model.toLowerCase(java.util.Locale.ROOT).startsWith(brand.toLowerCase(java.util.Locale.ROOT))) {
+            return model.isEmpty() ? "รายการสินค้า" : model;
+        }
+        return (brand + " " + model).strip();
+    }
+
+    /** A line a new IR would carry, with the factory it goes to (null when none is known yet). */
+    public record LineToOrder(LineFactoryCandidate line, String factoryName) {}
+
+    /**
+     * The lines {@link #createDrafts} would put on new IRs: not covered from stock and not at a factory that already has a
+     * live IR. Before the order is confirmed there are no deal lines, so they are the lines of the quotation the create would
+     * confirm (none when it cannot pick one; the create then says so).
+     */
+    public List<LineToOrder> linesToOrder(long ticketId) {
+        List<LineFactoryCandidate> candidates = tickets.hasItems(ticketId)
+            ? repository.factoryResolutionCandidates(ticketId)
+            : quotationToConfirm(ticketId).map(repository::quotationLineCandidates).orElse(List.of());
+        List<FactoryConfigDto> master = factories.findAll();
+        Map<Long, String> nameById = master.stream().collect(Collectors.toMap(FactoryConfigDto::id, FactoryConfigDto::factoryName, (a, b) -> a));
+        Map<String, Long> idByName = master.stream()
+            .collect(Collectors.toMap(f -> normalizeFactoryName(f.factoryName()), FactoryConfigDto::id, (a, b) -> a));
+        Set<Long> covered = stored.findByTicket(ticketId).stream()
+            .filter(r -> ImportRequestStatus.isLive(r.status())).map(ImportRequestDto::factoryId).collect(Collectors.toSet());
+        List<LineToOrder> out = new ArrayList<>();
+        for (LineFactoryCandidate c : candidates) {
+            Long factoryId = c.directFactoryId() != null ? c.directFactoryId()
+                : c.candidateFactoryName() != null ? idByName.get(normalizeFactoryName(c.candidateFactoryName())) : null;
+            if (factoryId == null || !covered.contains(factoryId)) {
+                out.add(new LineToOrder(c, factoryId != null ? nameById.get(factoryId) : c.candidateFactoryName()));
+            }
+        }
+        return out;
+    }
+
+    /** The same pick as OrderAutoConfirm (the only approved one) and PrePortal (the latest approved one). */
+    private Optional<Long> quotationToConfirm(long ticketId) {
+        List<Long> approved = tickets.approvedDirectQuotationIds(ticketId);
+        boolean pick = approved.size() == 1 || !approved.isEmpty() && tickets.isPrePortal(ticketId);
+        return pick ? Optional.of(approved.get(approved.size() - 1)) : Optional.empty();
+    }
+
+    /** 409 prefix the panel parses to open the code step; the names of the lines without a product code follow. */
+    public static final String MISSING_CODE_PREFIX = "กรุณาใส่รหัสสินค้าก่อนออกใบขอซื้อ: ";
+
+    private static void refuseMissingCodes(List<String> lineNames) {
+        if (!lineNames.isEmpty()) {
+            throw new ApiException(HttpStatus.CONFLICT, MISSING_CODE_PREFIX + String.join(", ", lineNames));
+        }
     }
 
     public ImportRequestDto get(long id, UserPrincipal actor) {
@@ -360,6 +425,9 @@ public class ImportRequestService {
         Map<String, ImportRequestRequests.NewFactoryLeadTimeInput> suppliedLeadTimes =
             validatedLeadTimes(request);
         applyItemFactoryChoices(ticketId, request);
+        // V293: a line without a product code is refused before a new factory is created.
+        refuseMissingCodes(linesToOrder(ticketId).stream().filter(l -> l.line().lineCode().missing())
+            .map(l -> lineName(l.line())).toList());
         List<FactoryGroup> groups = resolveFactoryGroups(ticketId, actor.id(), request);
         if (groups.isEmpty()) {
             throw new ApiException(HttpStatus.CONFLICT,
@@ -561,6 +629,15 @@ public class ImportRequestService {
             stored.updateFooter(id, newDerived, null, null, null, null);
         }
 
+        refreshUntouchedEmail(existing);
+        return withPageCount(requireStored(id));
+    }
+
+    /**
+     * After an ISSUED row changed: rewrites its unsent order email from the row as it is now. {@code existing} is the row as
+     * it was before the change. False when a person has edited the email by hand, so it was left as it is.
+     */
+    public boolean refreshUntouchedEmail(ImportRequestDto existing) {
         // The unsent order-email draft must not be regenerated unconditionally or re-signed as
         // THIS method's own caller (import/CEO editing an estimate): that would clobber a
         // hand-edit made via {@link #updateEmailDraft}, and misattribute the email to whoever
@@ -571,29 +648,31 @@ public class ImportRequestService {
         //  2. Always sign with the ORIGINAL issuer ({@code issuedById}/{@code issuedByName}), never
         //     this call's own {@code actor} — an import staffer nudging an estimate must not
         //     silently re-sign an email as themselves.
-        if (existing.emailSentAt() == null) {
-            FactoryConfigDto factory = freshFactoryLookup(existing.factoryId()).orElse(null);
-            // The ORIGINAL signer is a STORED SNAPSHOT (issuedByName/issuedByEmail, V184)
-            // taken at #issue, never re-resolved fresh here — a fresh lookup of
-            // "the issuing user's CURRENT email" could legitimately differ from what was actually
-            // embedded in the text this method compares against (an employee's email can change,
-            // and a UserPrincipal's email is not guaranteed to equal today's hr.employee.email row),
-            // which would make the "still equals the previously generated text" check below
-            // spuriously fail and leave a genuinely stale (not hand-edited) draft un-regenerated.
-            String signerName = existing.issuedByName();
-            String signerEmail = existing.issuedByEmail();
-            String previouslyGeneratedBody = buildEmailDraft(existing, existing.docNumber(),
-                existing.issueDate(), existing.firstIssuedDate(), existing.requiredByNote(), factory,
-                signerName, signerEmail);
-            if (previouslyGeneratedBody.equals(existing.emailBody())) {
-                ImportRequestDto afterLeadTime = requireStored(id);
-                String regeneratedBody = buildEmailDraft(afterLeadTime, afterLeadTime.docNumber(),
-                    afterLeadTime.issueDate(), afterLeadTime.firstIssuedDate(),
-                    afterLeadTime.requiredByNote(), factory, signerName, signerEmail);
-                stored.updateEmailDraft(id, null, null, regeneratedBody);
-            }
+        if (existing.emailSentAt() != null || existing.emailBody() == null || existing.emailBody().isBlank()) {
+            return true; // sent, or no draft at all (an IR loaded from the import sheet): nothing left behind
         }
-        return withPageCount(requireStored(id));
+        FactoryConfigDto factory = freshFactoryLookup(existing.factoryId()).orElse(null);
+        // The ORIGINAL signer is a STORED SNAPSHOT (issuedByName/issuedByEmail, V184)
+        // taken at #issue, never re-resolved fresh here — a fresh lookup of
+        // "the issuing user's CURRENT email" could legitimately differ from what was actually
+        // embedded in the text this method compares against (an employee's email can change,
+        // and a UserPrincipal's email is not guaranteed to equal today's hr.employee.email row),
+        // which would make the "still equals the previously generated text" check below
+        // spuriously fail and leave a genuinely stale (not hand-edited) draft un-regenerated.
+        String signerName = existing.issuedByName();
+        String signerEmail = existing.issuedByEmail();
+        String previouslyGeneratedBody = buildEmailDraft(existing, existing.docNumber(),
+            existing.issueDate(), existing.firstIssuedDate(), existing.requiredByNote(), factory,
+            signerName, signerEmail);
+        if (!previouslyGeneratedBody.equals(existing.emailBody())) {
+            return false;
+        }
+        ImportRequestDto after = requireStored(existing.id());
+        String regeneratedBody = buildEmailDraft(after, after.docNumber(),
+            after.issueDate(), after.firstIssuedDate(),
+            after.requiredByNote(), factory, signerName, signerEmail);
+        stored.updateEmailDraft(existing.id(), null, null, regeneratedBody);
+        return true;
     }
 
     /**
@@ -642,6 +721,8 @@ public class ImportRequestService {
         if (draft.items().isEmpty()) {
             throw new ApiException(HttpStatus.CONFLICT, "ใบขอซื้อยังไม่มีรายการสินค้า");
         }
+        refuseMissingCodes(draft.items().stream().filter(ImportRequestDtos.ImportRequestItemDto::codeMissing)
+            .map(ImportRequestDtos.ImportRequestItemDto::code).toList());
         // A draft made before the order was confirmed can name a line that is now covered from stock; issuing it
         // would order stock the customer already has from the factory.
         if (stored.anyItemCoveredFromStock(id)) {
@@ -1426,11 +1507,16 @@ public class ImportRequestService {
         return OptionalLong.of(ids.get(0));
     }
 
-    /** The one new line this lot belongs to: same deal line, else (no deal line) same code and size. Never by position. */
+    /** The one new line this lot belongs to: same deal line, else (no deal line) same code and size. Never by position.
+     * {@code copied}: the code a line had before one was typed on the draft ({@link ImportRequestRepository#copiedCodes}). */
     private static ImportRequestDtos.ImportRequestItemDto matchLine(ShipmentRoundRepository.LotRow lot,
-                                                                    List<ImportRequestDtos.ImportRequestItemDto> items) {
+                                                                    List<ImportRequestDtos.ImportRequestItemDto> items,
+                                                                    Map<Long, String> copied) {
         java.util.function.Predicate<ImportRequestDtos.ImportRequestItemDto> sameProduct = it ->
-            java.util.Objects.equals(it.code(), lot.code()) && java.util.Objects.equals(it.size(), lot.size());
+            java.util.Objects.equals(copied.getOrDefault(it.id(), it.code()), lot.code()) && java.util.Objects.equals(it.size(), lot.size());
+        if (items.stream().noneMatch(sameProduct)) { // typed on the draft to match a later correction of the predecessor
+            sameProduct = it -> java.util.Objects.equals(it.code(), lot.code()) && java.util.Objects.equals(it.size(), lot.size());
+        }
         List<ImportRequestDtos.ImportRequestItemDto> found = lot.ticketItemId() == null
             ? items.stream().filter(sameProduct).toList()
             : items.stream().filter(it -> lot.ticketItemId().equals(it.ticketItemId())).toList();
@@ -1454,6 +1540,7 @@ public class ImportRequestService {
         boolean whole = roundIds.size() == 1 && rounds.wholeOn(oldId, roundIds.get(0));
         // line -> round -> {qty, received}; the whole case is every new line, in full, on the one round. received is what
         // really arrived (a short arrival carries over: summed when lots merge, capped at the new quantity).
+        Map<Long, String> copied = stored.copiedCodes(oldId, revision.id());
         Map<Long, Map<Long, java.math.BigDecimal[]>> plan = new java.util.LinkedHashMap<>();
         // A round that has left keeps what shipped and what arrived (an increase stays unplanned, a decrease below the lot or a
         // dropped line is refused): every lot follows its own line through matchLine, as for a split. Before departure the
@@ -1461,14 +1548,14 @@ public class ImportRequestService {
         boolean left = ImportRequestStep.indexOf(rounds.stepOfRound(roundIds.get(0))) >= ImportRequestStep.indexOf(ImportRequestStep.IN_TRANSIT);
         if (whole && !left) {
             for (var it : revision.items()) {
-                var old = oldLotFor(lots, it);
+                var old = oldLotFor(lots, it, copied);
                 java.math.BigDecimal received = old.map(ShipmentRoundRepository.LotRow::receivedQty).orElse(null);
                 plan.computeIfAbsent(it.id(), k -> new java.util.LinkedHashMap<>()).put(roundIds.get(0),
                     new java.math.BigDecimal[] {it.qty(), received == null ? it.qty() : received.min(it.qty())});
             }
         } else {
             for (var lot : lots) {
-                var match = matchLine(lot, revision.items());
+                var match = matchLine(lot, revision.items(), copied);
                 java.math.BigDecimal got = lot.receivedQty() != null ? lot.receivedQty() : lot.qty();
                 plan.computeIfAbsent(match.id(), k -> new java.util.LinkedHashMap<>())
                     .merge(lot.roundId(), new java.math.BigDecimal[] {lot.qty(), got},
@@ -1490,10 +1577,11 @@ public class ImportRequestService {
 
     /** The predecessor's lot of the line a revised item stands for: same deal line, else same code and size. */
     private static Optional<ShipmentRoundRepository.LotRow> oldLotFor(List<ShipmentRoundRepository.LotRow> lots,
-                                                                       ImportRequestDtos.ImportRequestItemDto item) {
+                                                                       ImportRequestDtos.ImportRequestItemDto item,
+                                                                       Map<Long, String> copied) {
         var byTicketItem = lots.stream().filter(l -> l.ticketItemId() != null && l.ticketItemId().equals(item.ticketItemId())).findFirst();
         return byTicketItem.isPresent() ? byTicketItem : lots.stream().filter(l -> l.ticketItemId() == null
-            && java.util.Objects.equals(l.code(), item.code()) && java.util.Objects.equals(l.size(), item.size())).findFirst();
+            && java.util.Objects.equals(l.code(), copied.getOrDefault(item.id(), item.code())) && java.util.Objects.equals(l.size(), item.size())).findFirst();
     }
 
     /** Prints the INTERNAL stored form from ITS OWN snapshot — everything, unlike the FACTORY copy.
@@ -1803,8 +1891,7 @@ public class ImportRequestService {
         }
         List<LineFactoryCandidate> effective = candidates.stream()
             .map(c -> pickedNames.containsKey(c.ticketItemId())
-                ? new LineFactoryCandidate(c.ticketItemId(), c.brand(), c.code(), c.model(), c.size(),
-                    c.remainingQty(), c.unit(), null, pickedNames.get(c.ticketItemId()), c.color(), c.texture())
+                ? c.withPickedFactory(pickedNames.get(c.ticketItemId()))
                 : c)
             .toList();
 
@@ -2150,7 +2237,7 @@ public class ImportRequestService {
         }
     }
 
-    private boolean canFullWrite(long ticketId, UserPrincipal actor) {
+    public boolean canFullWrite(long ticketId, UserPrincipal actor) {
         String role = actor.role();
         return "ceo".equals(role) || ownsDeal(ticketId, actor);
     }

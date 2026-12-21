@@ -304,6 +304,9 @@ export const API_ROUTES = {
     issue: (id) => `/api/import-requests/${id}/issue`,
     revise: (id) => `/api/import-requests/${id}/revise`,
     advanceStep: (id) => `/api/import-requests/${id}/advance-step`,
+    lineCode: (lineId) => `/api/import-requests/lines/${lineId}/code`,
+    dealLineCodes: (ticketId) => `/api/tickets/${ticketId}/import-requests/line-codes`,
+    askLineCodes: (ticketId) => `/api/tickets/${ticketId}/import-requests/line-codes/ask`,
     linkLine: (lineId) => `/api/import-requests/lines/${lineId}/link`,
     undoStep: (id) => `/api/import-requests/${id}/advance-step/undo`,
     leadTime: (id) => `/api/import-requests/${id}/lead-time`,
@@ -395,6 +398,7 @@ export const API_ROUTES = {
     file: (id) => `/api/billing-notes/${id}/file`,
   },
   catalog: {
+    codes: (q) => `/api/catalog/codes?q=${encodeURIComponent(q)}`,
     search: (q) => `/api/catalog${q ? `?q=${encodeURIComponent(q)}` : ''}`,
     prices: (q, factoryId, limit) => {
       const p = new URLSearchParams();

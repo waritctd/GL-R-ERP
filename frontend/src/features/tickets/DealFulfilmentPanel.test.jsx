@@ -32,7 +32,10 @@ vi.mock('../../api/index.js', async (importOriginal) => {
         markEmailSent: vi.fn(),
         download: vi.fn(),
         setRequiredByNote: vi.fn(),
+        saveLineCodes: vi.fn(),
+        askLineCodes: vi.fn(),
       },
+      catalog: { codes: vi.fn().mockResolvedValue({ items: [{ code: 'TST-GR', collection: 'รุ่น A', color: 'เทา', size: '60x120', factory: 'โรงงาน' }] }) },
       factoryConfigs: {
         names: vi.fn().mockResolvedValue({ factories: [{ id: 7, factoryName: 'Rex Ceramics' }, { id: 8, factoryName: 'Cotto' }] }),
       },
@@ -86,6 +89,7 @@ function renderPanel(user, rows = [draftRow()], {
   uncoveredFactoryNames = undefined, // undefined = an older backend that sends no names
   procurementSource = undefined,
   events = undefined,
+  lineCodes = undefined, // undefined = a backend before V293
   splitPreview = undefined, // undefined = a backend before slice 6c (no split preview on coverage)
 } = {}) {
   if (rows instanceof Error) api.storedImportRequests.listForTicket.mockRejectedValue(rows);
@@ -98,6 +102,7 @@ function renderPanel(user, rows = [draftRow()], {
     api.storedImportRequests.coverage.mockResolvedValue({
       hasUncoveredFactories, ...(uncoveredFactoryNames === undefined ? {} : { uncoveredFactoryNames }),
       ...(splitPreview === undefined ? {} : { splitPreview }),
+      ...(lineCodes === undefined ? {} : { lineCodes }),
     });
   }
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
@@ -144,7 +149,7 @@ async function settledIrConfirm() {
 // Drawing m-ir: the confirm button reads ออกใบขอซื้อ (was ออกใบขอซื้อ (IR)).
 const IR_CONFIRM_LABEL = 'ออกใบขอซื้อ';
 // Fix round 1, F1: the create confirm's irreversibility warning.
-const IR_IRREVERSIBLE = 'ออกเลข IR แล้วลบไม่ได้ · แก้ได้ด้วยการออกฉบับแก้ไขเท่านั้น';
+const IR_IRREVERSIBLE = 'ออกเลข IR แล้วลบไม่ได้ · ขนาด จำนวน และสินค้าแก้ได้ด้วยการออกฉบับแก้ไขเท่านั้น';
 async function createIrAndConfirm(button) {
   const dialog = await openIrConfirm(button);
   fireEvent.click(within(dialog).getByRole('button', { name: IR_CONFIRM_LABEL }));
@@ -161,6 +166,45 @@ function irConfirmFactories(dialog) {
 describe('DealFulfilmentPanel — ใบขอซื้อรายโรงงาน (V184 stored aggregate)', () => {
   beforeEach(() => vi.clearAllMocks());
 
+  describe('product codes before the IR (V293, board KC2)', () => {
+    const line = (id, over = {}) => ({ ticketItemId: id, name: `แบรนด์ รุ่น ${id}`, model: `รุ่น ${id}`, size: '60x120', qty: 5, unit: 'แผ่น', code: null, missing: true, askedAt: null, askedByName: null, savedAt: null, savedByName: null, ...over });
+    const open = { hasUncoveredFactories: true, uncoveredFactoryNames: ['Cotto'] };
+
+    it('asks only for the missing codes, saves them, then shows the usual confirm; nothing is issued before that', async () => {
+      api.storedImportRequests.saveLineCodes.mockImplementation(() => {
+        api.storedImportRequests.coverage.mockResolvedValue({ ...open, lineCodes: [line(1, { code: 'TST-GR', missing: false })] });
+        return Promise.resolve({ lineCodes: [] });
+      });
+      renderPanel(OWNER, [], { ...open, lineCodes: [line(1), line(2, { code: 'HAS-2', missing: false })] });
+      expect(await screen.findByText('1 รายการยังไม่มีรหัสสินค้า')).toBeTruthy();
+      fireEvent.click(screen.getByTestId('deal-fulfilment-create-ir-drafts'));
+      expect(screen.getByTestId('ir-code-step')).toBeTruthy();
+      expect(screen.queryByTestId('ir-code-line-2')).toBeNull();
+      expect(screen.getByTestId('ir-code-next').disabled).toBe(true);
+      fireEvent.click(await screen.findByText('TST-GR'));
+      fireEvent.click(screen.getByTestId('ir-code-next'));
+      await settledIrConfirm();
+      expect(api.storedImportRequests.saveLineCodes).toHaveBeenCalledWith(1, [{ ticketItemId: 1, code: 'TST-GR' }]);
+      expect(api.storedImportRequests.createDrafts).not.toHaveBeenCalled();
+    });
+
+    it('ไม่รู้รหัส asks import and closes when nothing is left to type; the block then waits for import', async () => {
+      const asked = line(1, { askedAt: '2026-12-21T02:15:00Z', askedByName: 'สมหญิง' });
+      renderPanel(OWNER, [], { ...open, lineCodes: [line(1)] });
+      fireEvent.click(await screen.findByTestId('deal-fulfilment-create-ir-drafts'));
+      await screen.findByTestId('ir-code-step'); // clicked before the coverage read answered: the step still comes
+      api.storedImportRequests.askLineCodes.mockResolvedValue({ lineCodes: [asked] });
+      api.storedImportRequests.coverage.mockResolvedValue({ ...open, lineCodes: [asked] });
+      fireEvent.click(screen.getByTestId('ir-code-ask-1'));
+      expect(await screen.findByText('รอฝ่ายนำเข้าใส่รหัส 1 รายการ')).toBeTruthy();
+      expect(api.storedImportRequests.askLineCodes).toHaveBeenCalledWith(1, [1]);
+      expect(screen.queryByTestId('ir-code-step')).toBeNull();
+      expect(screen.getByTestId('ir-code-hint').textContent).toContain('ถามเมื่อ 21 ธ.ค. 2569 09:15');
+      fireEvent.click(screen.getByTestId('deal-fulfilment-type-codes'));
+      expect(screen.getByTestId('ir-code-step')).toBeTruthy();
+    });
+  });
+
   describe('W3-11 confirm before issuing the ใบขอซื้อ (IR)', () => {
     beforeEach(() => api.storedImportRequests.createDrafts.mockReset());
 
@@ -169,7 +213,7 @@ describe('DealFulfilmentPanel — ใบขอซื้อรายโรงง�
       renderPanel(OWNER, []);
       const dialog = await openIrConfirm();
       expect(dialog.textContent).toContain('หนึ่งใบต่อโรงงาน');
-      // Fix round 1, F1: the irreversibility warning is now "ออกเลข IR แล้วลบไม่ได้ · แก้ได้ด้วยการออกฉบับแก้ไขเท่านั้น"
+      // Fix round 1, F1: the irreversibility warning is IR_IRREVERSIBLE
       // (was "… ย้อนกลับไม่ได้"; an issued IR can be revised, so "cannot be undone" overstated it).
       expect(dialog.textContent).toContain(IR_IRREVERSIBLE);
       expect(api.storedImportRequests.createDrafts).not.toHaveBeenCalled();

@@ -95,7 +95,16 @@ public final class ImportRequestDtos {
      * gate; {@code null} for import and sales_manager, who read this route only for the covered flag.
      */
     public record ImportRequestCoverageResponse(boolean hasUncoveredFactories, List<String> uncoveredFactoryNames,
-                                                ImportRequestSplitPreview splitPreview) {}
+                                                ImportRequestSplitPreview splitPreview, List<IrLineCodeDto> lineCodes) {}
+
+    /**
+     * One line that would go on a new ใบขอซื้อ, and its product code (V293). {@code missing}: no real code yet, so
+     * createDrafts refuses it; {@code code} is then null. {@code ticketItemId} is the quotation line's id on a deal whose
+     * order is not confirmed yet, as everywhere before the confirm.
+     */
+    public record IrLineCodeDto(long ticketItemId, String name, String model, String color, String texture, String size,
+                                BigDecimal qty, String unit, String factoryName, String code, boolean missing,
+                                String askedByName, java.time.Instant askedAt, String savedByName, java.time.Instant savedAt) {}
 
     /**
      * What {@code createDrafts} would issue right now, computed by the same code and saving nothing: one entry per
@@ -144,6 +153,12 @@ public final class ImportRequestDtos {
         /** The line's raw model text, separate from #code — see ImportRequestItemInput's own Javadoc. */
         String model,
         /** Why this line was closed out (goods that will not be on this deal); null while it is open. */
-        String closedOutReason
+        String closedOutReason,
+        /** V293: {@link #code} is only the model name, nobody has given a real product code. */
+        boolean codeMissing,
+        /** V293: the last correction of the code (null when it was never changed). */
+        String previousCode,
+        String codeChangedByName,
+        java.time.Instant codeChangedAt
     ) {}
 }

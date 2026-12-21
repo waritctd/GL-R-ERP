@@ -173,7 +173,10 @@ function toTimestamp(value) {
 // An undo of a per-factory step advance (V216) is written as IMPORT_STEP_ADVANCED with the message
 // "โรงงาน <name>: เลิกทำ <from> → <to>" (ImportRequestService#undoStep / mockApi undoStep) — no event kind of its own.
 const IMPORT_STEP_UNDO_MARKER = ': เลิกทำ ';
+// IrLineCodeService#CODE_EVENT_PREFIX: a product code corrected on an issued IR, also without a kind of its own.
+const IR_CODE_EVENT_PREFIX = 'แก้รหัสสินค้าในใบขอซื้อ ';
 function eventLabel(event) {
+  if (event.kind === 'IMPORT_STEP_ADVANCED' && (event.message ?? '').startsWith(IR_CODE_EVENT_PREFIX)) return 'แก้รหัสสินค้าในใบขอซื้อ';
   if (event.kind === 'IMPORT_STEP_ADVANCED' && (event.message ?? '').includes(IMPORT_STEP_UNDO_MARKER)) {
     return 'ฝ่ายนำเข้าเลิกทำการเลื่อนขั้นตอน';
   }

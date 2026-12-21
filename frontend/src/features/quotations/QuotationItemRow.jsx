@@ -768,7 +768,7 @@ export function QuotationItemRow({
           />
         </FormField>
         <div className={wide}>
-          <FormField label="รหัสสินค้า" htmlFor={`code-${index}`}>
+          <FormField label="รหัสสินค้า" htmlFor={`code-${index}`} optional phoneMarks hint="ต้องใช้ตอนออกใบขอซื้อ (IR)">
             <input id={`code-${index}`} disabled={readOnly} value={item.productCode ?? ''} onChange={(e) => patch({ productCode: e.target.value })} />
           </FormField>
         </div>

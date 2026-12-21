@@ -223,9 +223,9 @@ class ImportRequestFactoryResolutionIntegrationTest extends AbstractPostgresInte
         jdbc.update("""
             INSERT INTO sales.ticket_item
                 (ticket_id, brand, model, size, qty, unit, sort_order, factory, catalog_price_id,
-                 color, texture)
+                 color, texture, catalog_product_code)
             VALUES (:t, :brand, :model, :size, :qty, :unit, :sort, :factory, :catalogPriceId,
-                    :color, :texture)
+                    :color, :texture, :model)
             """, new MapSqlParameterSource().addValue("t", ticket).addValue("brand", brand)
                 .addValue("model", model).addValue("size", size)
                 .addValue("qty", new BigDecimal(qty)).addValue("unit", unit)
