@@ -24,7 +24,7 @@ export const EVENT_KIND_LABEL = {
   MARKED_LOST:        'เสียงาน',
   REOPENED:           'เปิดงานอีกครั้ง',
   ON_HOLD:            'พักงานไว้',
-  DORMANT:            'พัก dormant',
+  DORMANT:            'พักยาว',
   RESUMED:            'ดำเนินการต่อ',
   POLICY_CHANGED:     'เปลี่ยนนโยบายงาน',
   PAYMENT_RECORDED:   'บันทึกรับชำระเงิน',
@@ -55,6 +55,12 @@ export const EVENT_KIND_LABEL = {
   DEAL_PROMOTED_FROM_QUOTATION: 'ยืนยันคำสั่งซื้อจากใบเสนอราคา',
   // DealQuotationService#undoOrderConfirmation: the order confirmation was taken back.
   ORDER_CONFIRMATION_UNDONE: 'ยกเลิกการยืนยันคำสั่งซื้อ',
+  BID_OUTCOME_RECORDED: 'บันทึกผลประมูล',
+  BID_OUTCOME_UNDONE: 'ยกเลิกผลประมูล',
+  BID_WINNER_UNDONE: 'ยกเลิกผลของรายนี้',
+  DEAL_SPLIT_FROM_PARENT: 'แยกงานจากผลประมูล',
+  LINE_NOT_DELIVERED: 'บันทึกว่าไม่ได้รับของ',
+  LINE_NOT_DELIVERED_CLEARED: 'ยกเลิกการบันทึกไม่ได้รับของ',
   // DealPartyService#createAddOnOrder: on the root and on the new add-on order.
   ADD_ON_ORDER_CREATED: 'เปิดออเดอร์เพิ่ม',
   // DeliveryRequestService: a round's request, and the warehouse / invoice steps that follow it.
@@ -63,7 +69,11 @@ export const EVENT_KIND_LABEL = {
   DELIVERY_REQUEST_FORWARDED: 'คลังส่งต่อให้ออกใบกำกับ',
   TAX_INVOICE_CONFIRMED: 'ยืนยันใบกำกับภาษี',
   TAX_INVOICE_VOIDED: 'ยกเลิกใบกำกับภาษี',
-  TAX_INVOICE_FILE_REPLACED: 'เปลี่ยนไฟล์ใบกำกับภาษี',
+  TAX_INVOICE_FILE_REPLACED: 'แนบหรือเปลี่ยนไฟล์ใบกำกับภาษี',
+  DELIVERY_CUSTOMER_CODE_SET: 'ระบุรหัสลูกค้าของคำขอส่งของ',
+  // Spec 0023: a request filed on a trip, delayed, moved, or its trip edited or cancelled; a proof of delivery replaced or removed.
+  DELIVERY_TRIP_CHANGED: 'รอบรถของคำขอส่งของ',
+  DELIVERY_PROOF_CHANGED: 'แก้หลักฐานส่งมอบ',
   CLOSED:             'ปิดเรื่อง',
   CANCELLED:          'ยกเลิก',
   EDITED:             'แก้ไขรายการสินค้า',
@@ -99,19 +109,20 @@ export const EVENT_KIND_LABEL = {
 
 // The backend writes "kind=…, amount=…, paid=…, payable=… — note" (TicketService#recordPayment); old rows
 // keep it, so it is formatted here. Anything not in that shape is shown as written.
-// TicketService.cancel / markLost write "ยกเลิกดีล (CODE)[ — note]" / "เสียงาน (CODE)[ — note]". This is the one place
+// TicketService.cancel / markLost write "ยกเลิกงาน (CODE)[ — note]" (older rows: ยกเลิกดีล) / "เสียงาน (CODE)[ — note]". This is the one place
 // a cancelled or lost deal's reason is displayed, so the code reads as its label: the cancel codes offered since
 // 2026-11-16 and the retired ones already-cancelled deals carry (CANCEL_REASON_LABEL holds both), and the lost codes
 // with their F1–F8 tag. A message not in that shape, or an unknown code, is shown as written.
-const REASON_MESSAGE = /^(ยกเลิกดีล|เสียงาน) \(([A-Z_]+)\)(?: — (.*))?$/s;
+const REASON_MESSAGE = /^(ยกเลิกดีล|ยกเลิกงาน|เสียงาน) \(([A-Z_]+)\)(?: — (.*))?$/s;
 
 function reasonMessage(event) {
-  const m = REASON_MESSAGE.exec(event.message ?? '');
-  if (!m) return event.message;
+  const message = event.message?.replace(/^ยกเลิกดีล/, 'ยกเลิกงาน'); // rows stored before the wording change
+  const m = REASON_MESSAGE.exec(message ?? '');
+  if (!m) return message;
   const label = event.kind === 'CANCELLED'
     ? CANCEL_REASON_LABEL[m[2]]
     : (LOST_REASON_LABEL[m[2]] ? `${LOST_REASON_F_CODE[m[2]] ?? ''} ${LOST_REASON_LABEL[m[2]]}`.trim() : null);
-  if (!label) return event.message;
+  if (!label) return message;
   return m[3] ? `${label} — ${m[3]}` : label;
 }
 
@@ -162,7 +173,10 @@ function toTimestamp(value) {
 // An undo of a per-factory step advance (V216) is written as IMPORT_STEP_ADVANCED with the message
 // "โรงงาน <name>: เลิกทำ <from> → <to>" (ImportRequestService#undoStep / mockApi undoStep) — no event kind of its own.
 const IMPORT_STEP_UNDO_MARKER = ': เลิกทำ ';
+// IrLineCodeService#CODE_EVENT_PREFIX: a product code corrected on an issued IR, also without a kind of its own.
+const IR_CODE_EVENT_PREFIX = 'แก้รหัสสินค้าในใบขอซื้อ ';
 function eventLabel(event) {
+  if (event.kind === 'IMPORT_STEP_ADVANCED' && (event.message ?? '').startsWith(IR_CODE_EVENT_PREFIX)) return 'แก้รหัสสินค้าในใบขอซื้อ';
   if (event.kind === 'IMPORT_STEP_ADVANCED' && (event.message ?? '').includes(IMPORT_STEP_UNDO_MARKER)) {
     return 'ฝ่ายนำเข้าเลิกทำการเลื่อนขั้นตอน';
   }

@@ -123,6 +123,7 @@ public class NotificationRepository {
         Map.entry("REJECTED", "ราคาถูกตีกลับ"),
         Map.entry("REVISION_REQUESTED", "ขอแก้ไขเอกสาร"),
         Map.entry("EDITED", "แก้ไขเอกสารที่ออกเลขแล้ว"),
+        Map.entry("DEPOSIT_NOTICE_CANCELLED", "ยกเลิกใบแจ้งมัดจำแล้ว — ไม่ต้องติดตามเงิน"),
         // PricingRequestService.submit()/pickup() — added distinct from the legacy "SUBMITTED" entry above (which
         // collides with TicketEventKind.SUBMITTED) so a pricing-request notification is no longer indistinguishable
         // from a ticket-submitted one.
@@ -160,6 +161,9 @@ public class NotificationRepository {
         Map.entry("DISCOUNT_APPROVED", "CEO อนุมัติส่วนลดแล้ว"),
         Map.entry("DISCOUNT_REJECTED", "CEO ปฏิเสธส่วนลด"),
         // Deposit, payment, and order confirmation.
+        Map.entry("PAYMENT_DUE_TODAY", "ครบกำหนดชำระวันนี้"),
+        Map.entry("PAYMENT_OVERDUE", "เกินกำหนดชำระ"),
+        Map.entry("SUPPLIER_INVOICE_DUE", "ใบแจ้งหนี้โรงงานใกล้ครบกำหนดจ่าย"),
         Map.entry("ORDER_CONFIRMED", "ลูกค้ายืนยันคำสั่งซื้อแล้ว"),
         Map.entry("DEPOSIT_NOTICE_DRAFTED_FROM_QUOTATION", "สร้างร่างใบแจ้งยอดเงินรับมัดจำแล้ว"),
         // DepositNoticeService.issue notifies the account role. TicketEventKind.DEPOSIT_NOTICE_ISSUED
@@ -173,8 +177,9 @@ public class NotificationRepository {
         // DeliveryRequestService#send: the sales rep asks the warehouse to check the round's documents.
         Map.entry("DELIVERY_REQUEST_SENT", "ตรวจเอกสารขอออกใบกำกับ"),
         // DeliveryRequestService#forward / #sendBack: the warehouse's two outcomes.
-        Map.entry("DELIVERY_REQUEST_FORWARDED", "ออกใบกำกับภาษี รอบส่งนี้รอคุณ"),
+        Map.entry("DELIVERY_REQUEST_FORWARDED", "ออกใบกำกับภาษี คำขอนี้รอคุณ"),
         Map.entry("DELIVERY_REQUEST_RETURNED", "คลังส่งเอกสารกลับ แก้ไขแล้วส่งอีกครั้ง"),
+        Map.entry("DELIVERY_REQUEST_RETURNED_BY_ISSUER", "ฝ่ายบัญชีส่งกลับ แก้ไขแล้วส่งอีกครั้ง"),
         // DealQuotationService#undoOrderConfirmation: the sales side withdrew the order, so a round the warehouse may be
         // reviewing was deleted.
         Map.entry("DELIVERY_REQUEST_REMOVED", "ฝ่ายขายยกเลิกคำขอส่งของ"),
@@ -182,7 +187,10 @@ public class NotificationRepository {
         Map.entry("TAX_INVOICE_CONFIRMED", "ออกใบกำกับภาษีแล้ว ส่งของได้"),
         // TicketService#recordDeliveryInternal: goods recorded against a round by someone other than the deal's owner.
         Map.entry("DELIVERY_RECORDED", "บันทึกการส่งของแล้ว"),
-        Map.entry("TAX_INVOICE_VOIDED", "ยกเลิกใบกำกับภาษี รอบส่งนี้รอออกใบกำกับใหม่"),
+        Map.entry("DELIVERY_STATUS_CHANGED", "สถานะการส่งของเปลี่ยนแล้ว"),
+        Map.entry("DELIVERY_CANCELLED", "คลังยกเลิกคำขอส่งของ"),
+        Map.entry("DELIVERY_DOC_CORRECTED", "แก้ไขเอกสารคำขอส่งของแล้ว"),
+        Map.entry("TAX_INVOICE_VOIDED", "ยกเลิกใบกำกับภาษี คำขอนี้รอออกใบกำกับใหม่"),
         // profile/ProfileRequestService#create — the HR-facing submit notification only.
         // The employee-facing approve/reject notification does NOT read this map: routing it through
         // notifyEmployeeOfProfileRequest -> notifyEmployeeAt -> SalesNotificationMailRouter would
@@ -205,6 +213,9 @@ public class NotificationRepository {
         // See TicketEventKind.DEAL_QUOTATION_REVISION_SUBMITTED.
         Map.entry("DEAL_QUOTATION_REVISION_SUBMITTED", "ใบเสนอราคาฉบับแก้ไขรออนุมัติ"),
         // Hand-off notifications (see TicketEventKind): who must act next on each pipeline hand-off.
+        Map.entry("IMPORT_MESSAGE", "ข้อความจากฝ่ายขายถึงฝ่ายนำเข้า"),
+        Map.entry("IMPORT_CODE_REQUESTED", "เซลล์ขอรหัสสินค้า — รอใส่รหัส"),
+        Map.entry("IMPORT_CODE_FILLED", "ฝ่ายนำเข้าใส่รหัสสินค้าให้แล้ว"),
         Map.entry("IMPORT_REQUEST_ISSUED", "ใบขอซื้อ (IR) ใหม่ — รอสั่งซื้อกับโรงงาน"),
         Map.entry("IMPORT_REQUEST_REVISED", "ใบขอซื้อ (IR) ฉบับแก้ไข — กรุณาตรวจสอบ"),
         Map.entry("DEPOSIT_PAYMENT_CONFIRMED", "ฝ่ายบัญชียืนยันรับเงินมัดจำแล้ว"),
@@ -215,21 +226,29 @@ public class NotificationRepository {
         Map.entry("IMPORT_ORDER_WITHDRAWN", "ผู้สั่งยกเลิกคำขอสั่งของ"),
         Map.entry("DELIVERY_COMPLETED", "ส่งสินค้าครบแล้ว — รอฝ่ายบัญชีดำเนินการ"),
         Map.entry("REMAINING_INVOICE_ISSUED", "ออกใบแจ้งหนี้ (ยอดคงเหลือ) แล้ว — รอยืนยันรับชำระ"),
-        Map.entry("CLOSE_READY_FOR_CEO", "ดีลพร้อมปิด — รอ CEO ตรวจสอบ"),
+        Map.entry("CLOSE_READY_FOR_CEO", "งานพร้อมปิด — รอ CEO ตรวจสอบ"),
         Map.entry("DEAL_PRE_PORTAL", "งานที่เดินมาก่อนใช้ระบบ — รับมัดจำแล้วนอกระบบ"),
-        Map.entry("ORDER_CONFIRMED_NO_DEPOSIT", "ยืนยันคำสั่งซื้อแล้ว — ดีลนี้ไม่เก็บมัดจำ"),
+        Map.entry("ORDER_CONFIRMED_NO_DEPOSIT", "ยืนยันคำสั่งซื้อแล้ว — งานนี้ไม่เก็บมัดจำ"),
+        Map.entry("DEPOSIT_WAIVER_REQUESTED", "ขอไม่เก็บมัดจำ — รออนุมัติ"),
+        Map.entry("DEPOSIT_WAIVER_APPROVED", "อนุมัติไม่เก็บมัดจำแล้ว"),
+        Map.entry("DEPOSIT_WAIVER_REJECTED", "ไม่อนุมัติคำขอไม่เก็บมัดจำ"),
+        Map.entry("STAGE_CORRECTION_REQUESTED", "ขอปรับสถานะงาน — รออนุมัติ"),
+        Map.entry("STAGE_CORRECTION_APPROVED", "อนุมัติปรับสถานะงานแล้ว"),
+        Map.entry("STAGE_CORRECTION_REJECTED", "ไม่อนุมัติคำขอปรับสถานะงาน"),
+        Map.entry("NO_ORDER_NEEDED", "สินค้าถึงแล้ว ไม่ต้องสั่งซื้อ"),
         // Payment and deal-lifecycle notifications (see TicketEventKind).
         Map.entry("PAYMENT_RECEIVED", "ฝ่ายบัญชีรับชำระเงินเพิ่มแล้ว"),
         Map.entry("PAYMENT_FULLY_PAID", "ลูกค้าชำระเงินครบแล้ว"),
-        Map.entry("DEAL_CLOSED", "ดีลปิดเรียบร้อยแล้ว"),
-        Map.entry("DEAL_OWNER_CHANGED", "คุณได้รับดีลเป็นเจ้าของงาน"),
-        Map.entry("CLOSE_CONFIRMATION_REVOKED", "ถอนการยืนยันพร้อมปิดดีลแล้ว"),
-        Map.entry("DEAL_LOST", "ดีลเสียงาน"),
-        Map.entry("DEAL_CANCELLED", "ดีลถูกยกเลิก"),
-        Map.entry("DEAL_ON_HOLD", "ดีลถูกพักไว้ชั่วคราว"),
-        Map.entry("DEAL_DORMANT", "ดีลถูกพักไว้ระยะยาว"),
-        Map.entry("DEAL_RESUMED", "ดีลกลับมาดำเนินการต่อแล้ว"),
-        Map.entry("DEAL_REOPENED", "ดีลที่เสียงานถูกเปิดกลับมาอีกครั้ง"),
+        Map.entry("CREDIT_NOTE_ISSUED", "ออกใบลดหนี้แล้ว"),
+        Map.entry("DEAL_CLOSED", "งานปิดเรียบร้อยแล้ว"),
+        Map.entry("DEAL_OWNER_CHANGED", "คุณได้เป็นเจ้าของงาน"),
+        Map.entry("CLOSE_CONFIRMATION_REVOKED", "ถอนการยืนยันพร้อมปิดงานแล้ว"),
+        Map.entry("DEAL_LOST", "งานถูกบันทึกว่าเสียงาน"),
+        Map.entry("DEAL_CANCELLED", "งานถูกยกเลิก"),
+        Map.entry("DEAL_ON_HOLD", "งานถูกพักไว้ชั่วคราว"),
+        Map.entry("DEAL_DORMANT", "งานถูกพักไว้ระยะยาว"),
+        Map.entry("DEAL_RESUMED", "งานกลับมาดำเนินการต่อแล้ว"),
+        Map.entry("DEAL_REOPENED", "งานที่บันทึกว่าเสียงานถูกเปิดกลับมาอีกครั้ง"),
         Map.entry("DEAL_QUOTATION_CANCELLED", "ใบเสนอราคาถูกยกเลิก — ไม่ต้องอนุมัติแล้ว"),
         Map.entry("DEAL_QUOTATION_DECIDED", "มีผู้พิจารณาใบเสนอราคาแล้ว — ไม่ต้องดำเนินการ"),
         Map.entry("PRICING_REQUEST_CANCELLED", "คำขอราคาถูกยกเลิก")
@@ -250,10 +269,32 @@ public class NotificationRepository {
         notifyEmployeeAt(employeeId, type, message, link);
     }
 
-    /** Every active employee holding the can_issue_tax_invoice grant (read live, any role but import). */
+    /** The warehouse's document check: a bell per manager, and a mail addressed to the post with the configured cc. */
+    public void notifyDocumentCheck(List<Long> managerIds, String type, String message, String link) {
+        if (managerIds.isEmpty()) {
+            return;
+        }
+        managerIds.forEach(id -> insertEmployeeNotification(id, type, message, link));
+        salesMailer.emailDocumentCheck(managerIds, ticketEventTitle(type), message, link);
+    }
+
+    /**
+     * A new job in the warehouse manager's queue (request #141): one bell with {@code bellTitle} and one mail with {@code mailSubject}
+     * per manager, whoever caused it. The configured cc rides along only when {@code withCc} (the document check keeps it).
+     */
+    public void notifyWarehouseAlert(List<Long> managerIds, String type, String bellTitle, String mailSubject, String message,
+                                     String link, boolean withCc) {
+        if (managerIds.isEmpty()) {
+            return;
+        }
+        managerIds.forEach(id -> insertEmployeeNotification(id, type, bellTitle, message, link));
+        salesMailer.emailWarehouseAlert(managerIds, mailSubject, message, link, withCc);
+    }
+
+    /** Every active employee holding the ISSUE_TAX_INVOICE grant (read live, any role but import). */
     public List<Long> taxInvoiceIssuerIds() {
         return jdbc.queryForList("SELECT e.employee_id FROM hr.employee e LEFT JOIN hr.division d ON d.division_id = e.division_id"
-            + " WHERE e.is_active AND e.can_issue_tax_invoice AND " + th.co.glr.hr.auth.EmployeeAuthRepository.NOT_IMPORT_DIVISION,
+            + " WHERE e.is_active AND " + th.co.glr.hr.auth.EmployeeGrants.holds("e", th.co.glr.hr.auth.Capability.ISSUE_TAX_INVOICE) + " AND " + th.co.glr.hr.auth.EmployeeAuthRepository.NOT_IMPORT_DIVISION,
             Map.of(), Long.class);
     }
 
@@ -295,6 +336,12 @@ public class NotificationRepository {
     public void notifyEmployeeAtLinkTitled(long employeeId, String type, String title, String message, String link) {
         insertEmployeeNotification(employeeId, type, title, message, link);
         salesMailer.emailForEmployee(employeeId, title, message, link);
+    }
+
+    /** As {@link #notifyEmployeeAtLinkTitled}, but the mail goes only to the employee's own address (never a shared box or their manager). */
+    public void notifyEmployeeAtLinkTitledOwnMail(long employeeId, String type, String title, String message, String link) {
+        insertEmployeeNotification(employeeId, type, title, message, link);
+        salesMailer.emailForEmployeeOwnAddress(employeeId, title, message, link);
     }
 
     private void notifyEmployeeAt(long employeeId, String type, String message, String link) {

@@ -83,7 +83,7 @@ import th.co.glr.hr.ticket.TicketSummaryDto;
  * <p>Every authz decision lives here, not in {@link DealQuotationController} (which only calls
  * {@code sessions.requireUser} and delegates).
  *
- * <p><strong>Per-employee grant:</strong> {@code hr.employee.can_create_quotation} lets someone outside ฝ่ายขาย
+ * <p><strong>Per-employee grant:</strong> {@code hr.employee_grant CREATE_QUOTATION} lets someone outside ฝ่ายขาย
  * (e.g. QC&amp;ISO) create quotations. It is a plain boolean capability read LIVE via
  * {@link EmployeeAuthRepository#canCreateQuotation}, never inferred from the session principal. A grant lets its
  * holder create/edit/submit/cancel/revise and view/list/download on ANY deal ({@link #requireEditAccess} /
@@ -299,6 +299,7 @@ public class DealQuotationService {
             priceMode, documentLanguage, currency,
             printedByDisplayId, salesRepDisplayId,
             resolveOmitContactHonorific(request.omitContactHonorific()), fullPaymentTerm,
+            resolveDepositKind(request.depositKind()),
             // Neither a revision (parentQuotationId) nor a reorder clone (derivedFromQuotationId): both null. revisionNo is
             // the deal family's next suffix, not a hardcoded 1.
             subtotal, null, quotationNumber.revisionNo(), null, items,
@@ -384,7 +385,7 @@ public class DealQuotationService {
         if (!(DealOwnership.isOwnerOrKeyer(summary.ticketCreatedById(), summary.ticketKeyedById(), actor.id()) || employeeAuth.canManageAllSalesDocuments(actor))) {
             throw new ApiException(HttpStatus.FORBIDDEN, "ไม่มีสิทธิ์เข้าถึงรายการนี้");
         }
-        TicketSummaryDto ticket = requireTicketSummary(summary.ticketId());
+        TicketSummaryDto ticket = requireTicketSummary(summary.requireTicketId());
         if (!th.co.glr.hr.ticket.DealLifecycle.ACTIVE.equals(ticket.lifecycle())) {
             throw new ApiException(HttpStatus.CONFLICT, "งานต้นทางต้องอยู่ในสถานะ ACTIVE");
         }
@@ -397,7 +398,7 @@ public class DealQuotationService {
             customerQuotations.lockPricingRequest(pricingRequestId);
         }
         // PR lock first, then the deal's advisory lock (see DealQuotationRepository#lockTicket); never reverse.
-        quotations.lockTicket(summary.ticketId());
+        quotations.lockTicket(summary.requireTicketId());
         // QUOTATION_ISSUED is tolerated at the STATUS level only, so an EXPIRED quotation does not dead-end the request:
         // sales may write a FRESH quotation from the same approved decision (the expired one stays as an audit record,
         // never revived). The pricing request never rolls back from QUOTATION_ISSUED, and recordOutcome leaves it there
@@ -468,7 +469,7 @@ public class DealQuotationService {
                 // (PricingDecisionService), so this should be unreachable.
                 throw new ApiException(HttpStatus.CONFLICT, "ข้อมูลคำขอราคาไม่ครบถ้วน (รายการที่ผูกไว้หายไป)");
             }
-            ItemInput input = buildItemInputFromDecisionItem(pri, di, decision.priceMode());
+            ItemInput input = buildItemInputFromDecisionItem(pri, di, decision);
             NewItem built = buildItem(input, rowNumber, decision.priceMode(),
                 WastageCalculator.DOCUMENT_LANGUAGE_TH, BigDecimal.ZERO);
             items.add(withDecisionLink(built, pri.id(), di.id()));
@@ -476,8 +477,10 @@ public class DealQuotationService {
         }
         BigDecimal subtotal = WastageCalculator.subtotal(items.stream().map(NewItem::lineAmount).toList());
 
-        ContactSnapshot contact = resolveContact(summary.recipientContactId(), null, ticket);
-        CustomerSnapshot customerSnap = customerSnapshot(ticket);
+        // V281: a request made for one bidding contractor is quoted to THAT contractor, in its own number family.
+        DealQuotationRepository.PartyRef party = resolvePartyForCreate(summary.requireTicketId(), summary.partyId());
+        ContactSnapshot contact = resolveContact(summary.recipientContactId(), null, ticket, partyCustomerId(party));
+        CustomerSnapshot customerSnap = customerSnapshot(ticket, partyCustomerId(party));
         // Header terms carried over from the pricing request; editable afterwards like every other draft header field.
         Integer creditDays = "CREDIT".equals(summary.paymentTermMode()) ? summary.creditDays() : null;
 
@@ -486,9 +489,11 @@ public class DealQuotationService {
         // (.design/quote-stage-gates/VERSIONING.md) and is continued across pricing requests and origins by the same
         // counter #create and #insertCopyOf use. prReadyForReplacementAfterExpiry only decides whether an expired round
         // may be re-created; it does not affect numbering.
-        DealQuotationRepository.QuotationNumber quotationNumber = quotations.nextNumberOnDeal(summary.ticketId());
+        DealQuotationRepository.QuotationNumber quotationNumber = party != null
+            ? quotations.nextNumberOnDealForParty(summary.requireTicketId(), party.partyId())
+            : quotations.nextNumberOnDeal(summary.requireTicketId());
         long id = quotations.insertDraft(new InsertDraftParams(
-            summary.ticketId(), quotationNumber.number(), actor.id(), ticket.createdById(),
+            summary.requireTicketId(), quotationNumber.number(), actor.id(), ticket.createdById(),
             customerSnap.name(), customerSnap.address(), customerSnap.taxId(), customerSnap.phone(),
             contact,
             ticket.projectName(), blankToNull(summary.deptCode()), blankToNull(summary.unitCode()),
@@ -500,22 +505,26 @@ public class DealQuotationService {
             blankToNull(summary.note()),
             decision.priceMode(), WastageCalculator.DOCUMENT_LANGUAGE_TH, "THB",
             summary.printedByDisplayId(), summary.salesRepDisplayId(),
-            summary.omitContactHonorific(), null,
+            summary.omitContactHonorific(), null, null,
             subtotal, null, quotationNumber.revisionNo(), null, items,
             "PRICING_REQUEST", summary.recipientType(), summary.recipientLabel(),
             summary.id(), decision.id(),
             // ordered_by_name = the recipient contact's name, as #create writes it (never printed); no phone or email.
             contact.name(), null, null,
-            // V204: a PRICING_REQUEST-origin document belongs to the deal's one party when it has exactly one.
-            quotations.findDefaultPartyId(summary.ticketId(), ticket.customerId(), summary.recipientType()).orElse(null)));
+            // V204: no contractor named on the request: the document belongs to the deal's default party.
+            party != null ? Long.valueOf(party.partyId())
+                : quotations.findDefaultPartyId(summary.requireTicketId(), ticket.customerId(), summary.recipientType()).orElse(null)));
+        if (party != null) {
+            quotations.markPartyQuoted(party.partyId());
+        }
         // The same creation-time advance #create performs, on the recipient carried over from the source คำขอราคา; this
         // is the call that gets a PCR-route deal to ขั้น 4.
-        advanceDealToRecipientStage(summary.ticketId(), summary.recipientType(), actor);
+        advanceDealToRecipientStage(summary.requireTicketId(), summary.recipientType(), actor);
 
-        pricingRequests.addEvent(summary.id(), summary.ticketId(), actor.id(), actor.name(),
+        pricingRequests.addEvent(summary.id(), summary.requireTicketId(), actor.id(), actor.name(),
             PricingRequestEventKind.CUSTOMER_QUOTATION_CREATED, summary.status(), summary.status(),
             "สร้างร่างใบเสนอราคาลูกค้า (เครื่องมือใบเสนอราคาแบบ direct)", null);
-        tickets.addEvent(summary.ticketId(), actor.id(), actor.name(), TicketEventKind.EDITED, null, null,
+        tickets.addEvent(summary.requireTicketId(), actor.id(), actor.name(), TicketEventKind.EDITED, null, null,
             "สร้างร่างใบเสนอราคา " + quotationNumber.number() + " จากคำขอราคา " + summary.requestCode());
         return requireQuotation(id);
     }
@@ -542,11 +551,16 @@ public class DealQuotationService {
 
     /** One decision item's CEO-approved price, expressed as the {@link ItemInput} fields {@link #buildItem} expects
      * for the decision's {@code priceMode}. Mirrors {@code QuotationEditorPage.jsx}'s per-mode input mapping so
-     * {@link NewItem#netUnitPrice()} comes out EQUAL to {@code di.netUnitPrice()} (asserted in
-     * {@code PricingRequestQuotationIntegrationTest}). Every other field is the physical data Sales typed on the
+     * {@link NewItem#netUnitPrice()} comes out EQUAL to {@code di.netUnitPrice()} for a THB decision or SPECIAL_SQM
+     * (always baht), else about {@code di.netUnitPrice() x fxRateUsed}: NET / DIRECT_NET prices are in the decision's
+     * currency and the quotation is always THB, so they are converted here. Every other field is the physical data Sales typed on the
      * pricing request, see {@link PricingRequestItemDto}. */
     private ItemInput buildItemInputFromDecisionItem(PricingRequestItemDto pri, PricingDecisionItemDto di,
-                                                      String priceMode) {
+                                                      PricingDecisionDto decision) {
+        String priceMode = decision.priceMode();
+        // NET / DIRECT_NET figures are in the decision currency; SPECIAL_SQM is always baht (no FX). The document is THB.
+        boolean convert = !"THB".equals(decision.currency())
+            && !WastageCalculator.PRICE_MODE_SPECIAL_SQM.equals(priceMode);
         // unitPrice ("ราคา") is set for EVERY mode: WastageCalculator#requirePriceValidForType needs a positive unitPrice
         // on every non-perSqm TILE row, and buildTileItem only READS it for NET's math.
         // Under SPECIAL_SQM / DIRECT_NET the printed ราคา is the net (the CEO's figure), so the cost x margin list price
@@ -565,6 +579,10 @@ public class DealQuotationService {
         } else if (WastageCalculator.PRICE_MODE_DIRECT_NET.equals(priceMode)) {
             directNetPrice = di.directNetPrice();
         }
+        if (convert) {
+            unitPrice = toBaht(unitPrice, decision.fxRateUsed());
+            directNetPrice = toBaht(directNetPrice, decision.fxRateUsed());
+        }
         return new ItemInput(
             null, // locationLabel: not on the pricing request; rep fills in on the draft.
             pri.catalogPriceId(), pri.productCode(), pri.brand(), pri.model(), pri.color(), pri.texture(),
@@ -575,6 +593,10 @@ public class DealQuotationService {
             WastageCalculator.LINE_TYPE_TILE, null, null, null,
             specialPriceSqm, directNetPrice, null, null, null,
             null, pri.sqmPerBox(), pri.roundToFullBox());
+    }
+
+    private static BigDecimal toBaht(BigDecimal amount, BigDecimal fx) {
+        return amount == null ? null : amount.multiply(fx).setScale(2, RoundingMode.HALF_UP);
     }
 
     /** {@code item} carrying {@code prItemId}/{@code decItemId} as its {@link NewItem#pricingRequestItemId()}/
@@ -597,7 +619,7 @@ public class DealQuotationService {
             // a rule rather than an accident of this constructor.
             item.priceMode(),
             // A revision copies the declaration; a PRICING_REQUEST row's INSERT re-reads it from its pricing-request line.
-            item.stockSource(), item.sourceQuotationItemId());
+            item.stockSource(), item.sourceQuotationItemId(), item.leadTimeNote());
     }
 
     /** Refuses changing a CEO-linked line's TYPE (must stay TILE, the only type {@link #createFromPricingRequest}
@@ -675,7 +697,7 @@ public class DealQuotationService {
         TicketSummaryDto ticket = requireTicketSummary(ticketId);
         // account is row-scoped: before the grant bypass, like #requireViewAccess.
         if (hasAllDocumentsGrant(actor)) {
-            // a can_manage_all_sales_documents holder (sales / sales_manager only) acts as owner of every deal
+            // a MANAGE_ALL_SALES_DOCUMENTS holder (sales / sales_manager only) acts as owner of every deal
         } else if ("account".equals(actor.role())) {
             requireAccountScope(ticketId);
         } else if (isOversightReader(actor)) {
@@ -838,7 +860,7 @@ public class DealQuotationService {
         DealQuotationDto existing = requireQuotation(id);
         TicketSummaryDto ticket = requireTicketSummary(existing.ticketId());
         // #requireEditAccessForQuotation is origin-aware (it uses `existing`, loaded above); the raw
-        // #requireEditAccess(actor, ticket) would let a `can_create_quotation` grant holder of ANY role update a
+        // #requireEditAccess(actor, ticket) would let a `CREATE_QUOTATION` grant holder of ANY role update a
         // PRICING_REQUEST-origin quotation.
         requireEditAccessForQuotation(actor, existing);
         // ผู้รับ on update. Omitted/null keeps the stored value (an old client, or the editor on a PRICING_REQUEST row,
@@ -947,7 +969,7 @@ public class DealQuotationService {
             // An editable header field: the editor always sends its CURRENT value, so there is no "missing keeps stored"
             // case; blankToNull(null) clears it, like every other free-text header field on this call.
             blankToNull(request.projectName()),
-            omitContactHonorific, fullPaymentTerm,
+            omitContactHonorific, fullPaymentTerm, resolveDepositKind(request.depositKind()),
             // Re-derived from the resolved contact on every DRAFT save, as in #create; request.orderedByName() is ignored.
             contact.name(),
             // Likewise a blank phone and a blank email.
@@ -1106,8 +1128,8 @@ public class DealQuotationService {
                 "คืนรายการไม่ได้ — เอกสารนี้เปลี่ยนวิธีกรอกราคาไปจาก CEO แล้ว (CEO เลือก: " + decision.priceMode()
                     + ", ปัจจุบัน: " + existing.priceMode() + ") กรุณาเปลี่ยนวิธีกรอกราคากลับก่อนจึงจะคืนรายการได้");
         }
-        // The CEO's decision price is always THB (pricing_decision has no currency); an EN/USD document has no valid
-        // conversion. Like the TH<->EN switch rule (QuotationEditorPage#changeLanguage / quotationMeta#rowsWithPricesCleared),
+        // The line is built in baht (a USD decision's price is converted at its fx rate); an EN/USD document has no
+        // valid conversion for it. Like the TH<->EN switch rule (QuotationEditorPage#changeLanguage / quotationMeta#rowsWithPricesCleared),
         // a raw THB figure must not be injected into a USD row: REFUSED for the same reason as the price-mode case; the rep
         // switches the whole document back to TH first.
         if (!WastageCalculator.DOCUMENT_LANGUAGE_TH.equals(existing.documentLanguage())) {
@@ -1122,7 +1144,7 @@ public class DealQuotationService {
             .filter(pri -> pri.id() == decisionItem.pricingRequestItemId())
             .findFirst()
             .orElseThrow(() -> new ApiException(HttpStatus.CONFLICT, "ข้อมูลคำขอราคาไม่ครบถ้วน (รายการที่ผูกไว้หายไป)"));
-        ItemInput input = buildItemInputFromDecisionItem(requestItem, decisionItem, existing.priceMode());
+        ItemInput input = buildItemInputFromDecisionItem(requestItem, decisionItem, decision);
         int nextSeq = existing.items().size() + 1;
         NewItem built = buildItem(input, nextSeq, existing.priceMode(), existing.documentLanguage(), BigDecimal.ZERO);
         NewItem linked = withDecisionLink(built, requestItem.id(), decisionItem.id());
@@ -1190,13 +1212,6 @@ public class DealQuotationService {
         }
         // ผู้ติดต่อ is optional: it is picked per quotation (the server stores its name in ordered_by_name, never
         // printed); the deal's own contact is never inherited (see #resolveContact).
-        // A zero-deposit ("ไม่รับมัดจำ") document must name ONE of the three payment terms before an approver sees it:
-        // create/update let a DRAFT save with no term, so submit is the gate ("create/update permissive, submit strict",
-        // like #requireEveryTileItemHasALeadTime and the DATE-mode check below). Not re-checked for a row whose
-        // depositPercent is not exactly 0: #resolveFullPaymentTerm already keeps such a row's fullPaymentTerm null.
-        if (isZeroDeposit(quotation.depositPercent()) && isBlank(quotation.fullPaymentTerm())) {
-            throw new ApiException(HttpStatus.BAD_REQUEST, "กรุณาเลือกเงื่อนไขการชำระเงินเต็มจำนวน");
-        }
         // Submit-time half of the credit-days rule: create/update refuse an explicit invalid VALUE
         // (#requireValidCreditDays) but let a CREDIT-remainder draft save with creditDays BLANK; submit requires it. Not
         // re-checked for a non-null value: one already accepted by create/update is never invalid.
@@ -1354,6 +1369,18 @@ public class DealQuotationService {
     public DealQuotationDto approve(long id, ApproveRequest request, UserPrincipal actor) {
         requireApproveAccess(actor);
         DealQuotationDto quotation = requireQuotation(id);
+        // A file can be removed while this waits (#91): the approver approves the files they saw.
+        if (request.attachmentIds() != null) {
+            // PR lock before the deal's lock, as everywhere; the delete takes the deal's.
+            if (quotation.pricingRequestId() != null && "PRICING_REQUEST".equals(quotation.origin())) {
+                customerQuotations.lockPricingRequest(quotation.pricingRequestId());
+            }
+            quotations.lockTicket(quotation.ticketId());
+            quotations.lockQuotationRow(id); // an upload holds this row shared: wait for it, and block later ones
+            if (!quotations.ownAttachmentIds(id).equals(new java.util.HashSet<>(request.attachmentIds()))) {
+                throw new ApiException(HttpStatus.CONFLICT, "เอกสารแนบเปลี่ยนไปแล้ว กรุณาตรวจเอกสารแนบอีกครั้งก่อนอนุมัติ");
+            }
+        }
         // A PRICING_REQUEST-origin quotation still branches out: the compare-and-set is shared (DealQuotationRepository
         // #approve covers both origins), but the extra issue hooks (PR status transition, stage advance, PR event) and
         // the CEO-required-when-changed gate are unique to it. requireReorderAllowedForOrigin is NOT called on this branch
@@ -1501,6 +1528,7 @@ public class DealQuotationService {
             // I2: the printed delivery promise is part of what is sold: a changed lead time or stock source needs approval.
             && java.util.Objects.equals(a.leadTimeMinDays(), b.leadTimeMinDays())
             && java.util.Objects.equals(a.leadTimeMaxDays(), b.leadTimeMaxDays())
+            && sameText(a.leadTimeNote(), b.leadTimeNote())
             && sameText(a.stockSource(), b.stockSource())
             // Free text nobody approved must not ride a rule-approved quotation: the printed ตำแหน่งติดตั้ง heading and the
             // line note (editor-only today, compared anyway) must equal the source line's.
@@ -1548,6 +1576,7 @@ public class DealQuotationService {
                 || !sameText(reference.remainderMode(), q.remainderMode())
                 || !java.util.Objects.equals(reference.creditDays(), q.creditDays())
                 || !sameText(reference.fullPaymentTerm(), q.fullPaymentTerm())
+                || !java.util.Objects.equals(reference.depositKind(), q.depositKind())
                 || WastageCalculator.VALIDITY_MODE_DATE.equals(q.validityMode())
                 || !isBlank(q.customerNotes())) {
             return false;
@@ -1608,7 +1637,7 @@ public class DealQuotationService {
         DealQuotationDto reference = referenceQuotation(ticketId, sources);
         return new ReusableApprovedItemsDto(reference == null ? null : reference.depositPercent(),
             reference == null ? null : new DealQuotationDtos.SourceTermsDto(reference.depositPercent(),
-                reference.remainderMode(), reference.creditDays(), reference.fullPaymentTerm()), items);
+                reference.remainderMode(), reference.creditDays(), reference.fullPaymentTerm(), reference.depositKind()), items);
     }
 
     private static String sameKey(String value) {
@@ -1623,7 +1652,7 @@ public class DealQuotationService {
             i.wastageMode(), i.wastageValue(), i.piecesPerBox(), i.unitPrice(), i.discountPct(), i.originCountry(),
             i.leadTimeMinDays(), i.leadTimeMaxDays(), i.itemNotes(), i.lineType(), i.descriptionLine(), i.quantity(), i.unit(),
             i.specialPriceSqm(), null, null, null, null, null, i.sqmPerBox(), i.roundToFullBox(), i.listPriceSqm(),
-            i.directNetPriceSqm(), i.priceMode(), i.stockSource(), i.id());
+            i.directNetPriceSqm(), i.priceMode(), i.stockSource(), i.id(), i.leadTimeNote());
     }
 
     /**
@@ -1756,7 +1785,7 @@ public class DealQuotationService {
         // it is idempotent under forward-only and covers a recipient changed between draft and approval on a path
         // #update's hook does not reach.
         // Review H1/M5c: the same fill as a DEAL_DIRECT approval (stage + party names from a real source).
-        ticketService.applyApprovedQuotation(summary.ticketId(), issued.id(), issued.recipientType(), actor);
+        ticketService.applyApprovedQuotation(summary.requireTicketId(), issued.id(), issued.recipientType(), actor);
         supersedeOtherLiveOnTicket(issued, actor);
         // Issuing a REVISION replaces its parent chain. Each hop is its own compare-and-set (supersede() only flips an
         // ISSUED/REVISION_REQUESTED row), so already-terminal ancestors are a safe no-op.
@@ -1768,7 +1797,7 @@ public class DealQuotationService {
         }
         tickets.addEventWithDocument(issued.ticketId(), actor.id(), actor.name(), TicketEventKind.QUOTATION_ISSUED,
             null, null, "อนุมัติและออกใบเสนอราคา " + issued.number(), RelatedDocumentType.QUOTATION, issued.id());
-        pricingRequests.addEvent(summary.id(), summary.ticketId(), actor.id(), actor.name(),
+        pricingRequests.addEvent(summary.id(), summary.requireTicketId(), actor.id(), actor.name(),
             PricingRequestEventKind.CUSTOMER_QUOTATION_ISSUED, summary.status(),
             PricingRequestStatus.QUOTATION_ISSUED, "ออกใบเสนอราคา " + issued.number(), null);
         // Parity with CustomerQuotationService#issue's "customer notification" substitute: there is no customer user to
@@ -1903,7 +1932,7 @@ public class DealQuotationService {
         }
 
         String eventKind = outcomeEventKind(request.outcome());
-        pricingRequests.addEvent(summary.id(), summary.ticketId(), actor.id(), actor.name(),
+        pricingRequests.addEvent(summary.id(), summary.requireTicketId(), actor.id(), actor.name(),
             eventKind, summary.status(), summary.status(),
             "บันทึกผลใบเสนอราคาลูกค้า " + fresh.number() + ": " + request.outcome()
                 + (request.customerNote() != null && !request.customerNote().isBlank()
@@ -1989,7 +2018,7 @@ public class DealQuotationService {
      *
      * <p><strong>Order of checks</strong>: quotation exists on this engine (404; a LEGACY {@code origin IS NULL} id is
      * a 404 too, via {@link #requireQuotation}) → authz {@link #requireEditAccess} against the deal (403: the owning
-     * {@code sales} rep, any {@code sales_manager}, or a {@code can_create_quotation} grantee; before any 409, so a
+     * {@code sales} rep, any {@code sales_manager}, or a {@code CREATE_QUOTATION} grantee; before any 409, so a
      * caller with no access learns nothing about the quotation's state) → {@code origin = DEAL_DIRECT} (409) → [lock]
      * → idempotent replay: a {@link TicketEventKind#DEAL_PROMOTED_FROM_QUOTATION} event already exists → return the
      * current state, write nothing → {@code doc_status = APPROVED} (409) → deal lifecycle {@code ACTIVE} (409) → deal
@@ -2109,15 +2138,23 @@ public class DealQuotationService {
                 }
             }
         }
+        // The price requests still open on the deal go with them, with a notice to the import person on each.
+        ticketService.cancelPricingRequestsForConfirmedOrder(ticketId, fresh.number(), actor);
         // The quotation is the agreed order, so it REPLACES whatever preliminary lines the deal carried. Safe: the deal is
         // still pre-order (status draft, so no delivery or stock reservation exists; both key on quotation_issued or
         // later), and the only other reference to a ticket_item, pricing_request_item.source_ticket_item_id, is ON DELETE
         // SET NULL.
         tickets.replaceItems(ticketId, ticketItemsFromQuotation(fresh));
+        tickets.linkItemsToQuotation(ticketId, fresh.id());
         // A จากสต็อก line is covered in full, as the pricing-request route does at order confirmation, so the routing below sees it.
         tickets.coverSourcedFromStockLines(ticketId);
         int depositPercent = DealQuotationRenderAdapter.effectiveDepositPercent(fresh.depositPercent());
         ticketService.confirmCustomerForPromotedQuotation(ticketId, fresh.number(), depositPercent, actor, keepStatus);
+        // Money recorded before the confirm catches up now that the rep's confirm is final. The caller-authorized path
+        // (OrderAutoConfirm, PrePortal) catches up itself, after its own last step.
+        if (checkEditAccess && locked.paymentStatus() == null) {
+            ticketService.catchUpPayments(ticketId, actor);
+        }
         ticketService.notifySalesManagerOfStockCoverOnConfirm(ticketId, actor);
         // FYI to the CEO (the pricing-request path keeps its own notice in OrderConfirmationService).
         notifications.notifyByRoleAtLink("ceo", PricingRequestEventKind.ORDER_CONFIRMED,
@@ -2158,7 +2195,7 @@ public class DealQuotationService {
      *
      * <p><strong>Deliberately not restored</strong>: {@code quotation_only} (provenance only, nothing reads it); the
      * deal's lines from before the confirmation (replaced by the quotation's, by owner ruling); sibling quotations the
-     * confirmation auto-cancelled (they stay cancelled); the notifications the confirmation sent. Afterwards the
+     * confirmation auto-cancelled, and price requests it cancelled (they stay cancelled); the notifications the confirmation sent. Afterwards the
      * quotation can be revised again and the order confirmed again.
      *
      * <p><strong>Stage and its timestamp</strong>: {@code sales_stage} is restored only from an automatic stage move the
@@ -2197,11 +2234,48 @@ public class DealQuotationService {
         if (!tickets.isOrderConfirmedFromQuotation(ticketId, quotationId)) {
             throw new ApiException(HttpStatus.CONFLICT, "คำสั่งซื้อของงานนี้ยืนยันจากใบเสนอราคาฉบับอื่น");
         }
-        String refusal = undoRefusal(locked);
+        String refusal = undoRefusal(locked, false);
         if (refusal != null) {
             throw new ApiException(HttpStatus.CONFLICT, refusal);
         }
 
+        Reverted reverted = revertConfirmation(locked, quotation, promotion);
+        List<Integer> removedRounds = reverted.removedRounds();
+
+        String when = UNDO_NOTE_TIME.format(promotion.at());
+        String note = "ยกเลิกการยืนยันคำสั่งซื้อจากใบเสนอราคา " + quotation.number()
+            + " (ยืนยันโดย " + promotion.actorName() + " เมื่อ " + when + ")"
+            + (reason == null || reason.isBlank() ? "" : " · เหตุผล: " + reason.trim())
+            + deletedNote(reverted);
+        tickets.addEventWithDocument(ticketId, actor.id(), actor.name(), TicketEventKind.ORDER_CONFIRMATION_UNDONE,
+            TicketStatus.QUOTATION_ISSUED, TicketStatus.DRAFT, note, RelatedDocumentType.QUOTATION, quotationId);
+        if (!removedRounds.isEmpty()) {
+            // The warehouse may have been reviewing a sent request: tell them it is gone.
+            for (long id : th.co.glr.hr.auth.WarehouseStaff.recipientIds(employeeAuth)) {
+                for (int round : removedRounds) {
+                    notifications.notifyEmployeeAtLink(id, "DELIVERY_REQUEST_REMOVED", locked.code() + " คำขอส่งของ ครั้งที่ " + round
+                        + " · ฝ่ายขายยกเลิกการยืนยันคำสั่งซื้อ คำขอนี้ถูกยกเลิก", "/tickets/" + ticketId);
+                }
+            }
+        }
+        return promotionResult(ticketId, quotationId);
+    }
+
+    private record Reverted(int draftNotices, List<Integer> removedRounds, boolean prePortal, BigDecimal prePortalDeposit) {}
+
+    private static String deletedNote(Reverted r) {
+        return (r.draftNotices() > 0 ? " · ลบใบแจ้งรับมัดจำฉบับร่างแล้ว" : "")
+            + (r.removedRounds().isEmpty() ? "" : " · ลบคำขอส่งของครั้งที่ "
+                + r.removedRounds().stream().map(String::valueOf).collect(java.util.stream.Collectors.joining(", ")) + " (ไฟล์ยังอยู่ในงาน)")
+            + (r.prePortal() ? " · ยกเลิกการตั้งเป็นงานที่เดินมาก่อนใช้ระบบ"
+                + (r.prePortalDeposit().signum() > 0 ? " และลบมัดจำที่รับแล้ว ฿" + r.prePortalDeposit().toPlainString() : "") : "");
+    }
+
+    /** The writes that take a confirmation back, shared by the single undo and the bid-result undo. The caller holds
+     * the deal's locks, has checked {@link #undoRefusal} and writes its own event. */
+    private Reverted revertConfirmation(TicketSummaryDto locked, DealQuotationDto quotation,
+                                        TicketRepository.PromotionEvent promotion) {
+        long ticketId = locked.id();
         String restoreStage = tickets.firstAutoStageFromAfter(ticketId, promotion.eventId()).orElse(null);
         Instant restoreStageAt = restoreStage == null ? null
             : tickets.latestStageChangeAtBefore(ticketId, promotion.eventId()).orElse(null);
@@ -2240,28 +2314,28 @@ public class DealQuotationService {
             quotations.restorePartyBeforeAward(quotation.partyId());
         }
         tickets.deleteConfirmationEvents(ticketId, promotion.eventId(), quotation.number());
+        return new Reverted(draftNotices, removedRounds, prePortal, prePortalDeposit);
+    }
 
-        String when = UNDO_NOTE_TIME.format(promotion.at());
-        String note = "ยกเลิกการยืนยันคำสั่งซื้อจากใบเสนอราคา " + quotation.number()
-            + " (ยืนยันโดย " + promotion.actorName() + " เมื่อ " + when + ")"
-            + (reason == null || reason.isBlank() ? "" : " · เหตุผล: " + reason.trim())
-            + (draftNotices > 0 ? " · ลบใบแจ้งรับมัดจำฉบับร่างแล้ว" : "")
-            + (removedRounds.isEmpty() ? "" : " · ลบคำขอส่งของรอบที่ "
-                + removedRounds.stream().map(String::valueOf).collect(java.util.stream.Collectors.joining(", ")) + " (ไฟล์ยังอยู่ในงาน)")
-            + (prePortal ? " · ยกเลิกการตั้งเป็นงานที่เดินมาก่อนใช้ระบบ"
-                + (prePortalDeposit.signum() > 0 ? " และลบมัดจำที่รับแล้ว ฿" + prePortalDeposit.toPlainString() : "") : "");
-        tickets.addEventWithDocument(ticketId, actor.id(), actor.name(), TicketEventKind.ORDER_CONFIRMATION_UNDONE,
-            TicketStatus.QUOTATION_ISSUED, TicketStatus.DRAFT, note, RelatedDocumentType.QUOTATION, quotationId);
-        if (!removedRounds.isEmpty()) {
-            // The warehouse may have been reviewing a sent request: tell them it is gone.
-            for (long id : th.co.glr.hr.auth.WarehouseStaff.recipientIds(employeeAuth)) {
-                for (int round : removedRounds) {
-                    notifications.notifyEmployeeAtLink(id, "DELIVERY_REQUEST_REMOVED", locked.code() + " รอบส่งที่ " + round
-                        + " · ฝ่ายขายยกเลิกการยืนยันคำสั่งซื้อ คำขอนี้ถูกยกเลิก", "/tickets/" + ticketId);
-                }
-            }
-        }
-        return promotionResult(ticketId, quotationId);
+    /** The confirm/undo lock pair (advisory, then ticket row), for the bid-result undo. */
+    public void lockDeal(long ticketId) {
+        quotations.lockTicket(ticketId);
+        tickets.lockTicketForUpdate(ticketId);
+    }
+
+    /** {@link #undoRefusal} without its bid-or-split rule, for each deal a bid-result undo would take back. */
+    public String bidUndoRefusal(TicketSummaryDto summary) {
+        return undoRefusal(summary, true);
+    }
+
+    /** Takes one deal's order confirmation back as part of a bid-result undo: no event of its own, no notification.
+     * The caller holds the locks and has checked {@link #bidUndoRefusal}. Returns what was deleted, for the caller's
+     * event note ("" when nothing). */
+    public String revertOrderForBidUndo(long ticketId) {
+        TicketRepository.PromotionEvent promotion = tickets.findPromotionEvent(ticketId).orElseThrow();
+        long quotationId = tickets.findOrderConfirmedQuotationId(ticketId).orElseThrow();
+        TicketSummaryDto deal = requireTicketSummary(ticketId);
+        return deletedNote(revertConfirmation(deal, requireQuotation(quotationId), promotion));
     }
 
     private static final java.time.format.DateTimeFormatter UNDO_NOTE_TIME =
@@ -2269,14 +2343,14 @@ public class DealQuotationService {
             .withChronology(java.time.chrono.ThaiBuddhistChronology.INSTANCE).withZone(BANGKOK);
 
     /**
-     * Read-only twin of {@link #undoOrderConfirmation}'s state checks, for {@code DocumentChainDto.Order#undoable}:
-     * {@link #undoRefusal} finds nothing in the way of the deal {@code summary} describes. The caller calls it only for a
+     * Read-only twin of {@link #undoOrderConfirmation}'s state checks, for {@code DocumentChainDto.Order#undoable}
+     * and {@code #undoRefusal}: the refusal {@link #undoRefusal} finds in the way of, or null when nothing is in the way of the deal {@code summary} describes. The caller calls it only for a
      * deal whose confirmation event exists (the chain's {@code promoted} flag): that event is written only by
      * {@link #confirmOrderFromDirectQuotation} and names the direct quotation, so no origin lookup is repeated here. No
      * lock, no authz (the identity half is {@link #hasEditAccess}).
      */
-    public boolean isOrderConfirmationUndoable(TicketSummaryDto summary) {
-        return undoRefusal(summary) == null;
+    public String orderConfirmationUndoRefusal(TicketSummaryDto summary) {
+        return undoRefusal(summary, false);
     }
 
     /**
@@ -2287,19 +2361,51 @@ public class DealQuotationService {
      * earlier as a manual stock decision), and only while no person changed the deposit policy after the confirmation
      * ({@link #routedByTheConfirmationItself}: a waiver also routes an all-stock deposit deal there).
      */
-    private String undoRefusal(TicketSummaryDto s) {
+    private String undoRefusal(TicketSummaryDto s, boolean ignoreBidOrSplit) {
         if (!DealLifecycle.ACTIVE.equals(s.lifecycle())) {
-            return "งานไม่ได้อยู่ในสถานะ ACTIVE (" + s.lifecycle() + ") จึงยกเลิกการยืนยันคำสั่งซื้อไม่ได้";
+            return "งานถูกยกเลิกหรือปิดแล้ว จึงยกเลิกการยืนยันคำสั่งซื้อไม่ได้";
+        }
+        // An issued document also moves the payment status: the bid undo names the document, not the status codes.
+        String issued = ignoreBidOrSplit ? documentRefusal(tickets.undoConfirmationFacts(s.id())) : null;
+        if (issued != null) {
+            return issued;
         }
         if (!TicketStatus.QUOTATION_ISSUED.equals(s.status()) || !"CUSTOMER_CONFIRMED".equals(s.paymentStatus())) {
-            return "งานเดินหน้าเกินขั้นยืนยันคำสั่งซื้อแล้ว (สถานะ " + s.status() + ", การชำระเงิน "
-                + s.paymentStatus() + ") จึงยกเลิกการยืนยันไม่ได้";
+            return "งานเดินหน้าเกินขั้นยืนยันคำสั่งซื้อแล้ว จึงยกเลิกการยืนยันไม่ได้";
         }
         TicketRepository.UndoFacts f = tickets.undoConfirmationFacts(s.id());
         boolean prePortal = tickets.isPrePortal(s.id());
-        if (f.bidOrSplit()) {
+        if (f.bidOrSplit() && !ignoreBidOrSplit) {
             return "คำสั่งซื้อนี้มาจากการบันทึกผลประมูลหรือการแยกงาน จึงยกเลิกการยืนยันจากหน้านี้ไม่ได้";
         }
+        String document = documentRefusal(f);
+        if (document != null) {
+            return document;
+        }
+        if (tickets.hasForwardedDeliveryRound(s.id())) {
+            return "มีคำขอที่ส่งต่อให้ออกใบกำกับแล้ว ยกเลิกการยืนยันคำสั่งซื้อไม่ได้";
+        }
+        if (f.manualStockDecision()) {
+            return "มีการระบุที่มาสินค้า (สต็อก/นำเข้า) หลังยืนยันคำสั่งซื้อแล้ว จึงยกเลิกการยืนยันไม่ได้";
+        }
+        boolean autoRoutedFromStock = DealStage.DELIVERY_SCHEDULING.equals(s.salesStage())
+            && FulfilmentStatus.FROM_STOCK.equals(s.fulfillmentStatus()) && routedByTheConfirmationItself(s.id());
+        // A pre-portal deal's confirm keeps the stage the deal was at (it never moved it), so there is no stage to refuse on.
+        // An approved no-deposit request also moves a confirmed order to รอส่ง with nothing procured yet (spec 0008).
+        boolean movedByWaiver = DealStage.DELIVERY_SCHEDULING.equals(s.salesStage())
+            && (s.fulfillmentStatus() == null || FulfilmentStatus.FROM_STOCK.equals(s.fulfillmentStatus()))
+            && tickets.latestDepositWaiver(s.id()).filter(w -> "APPROVED".equals(w.status())).isPresent();
+        if (!prePortal && !DealStage.ORDER_RECEIVED.equals(s.salesStage()) && !autoRoutedFromStock && !movedByWaiver) {
+            return "งานเดินหน้าไปขั้นถัดไปแล้ว จึงยกเลิกการยืนยันคำสั่งซื้อไม่ได้";
+        }
+        if (s.fulfillmentStatus() != null && !FulfilmentStatus.FROM_STOCK.equals(s.fulfillmentStatus())) {
+            return "งานเริ่มขั้นตอนจัดหาสินค้าแล้ว จึงยกเลิกการยืนยันคำสั่งซื้อไม่ได้";
+        }
+        return null;
+    }
+
+    /** The refusals for a document or money record that already exists. */
+    private static String documentRefusal(TicketRepository.UndoFacts f) {
         if (f.nonDraftDepositNotice()) {
             return "ออกใบแจ้งรับมัดจำแล้ว จึงยกเลิกการยืนยันคำสั่งซื้อไม่ได้";
         }
@@ -2317,21 +2423,6 @@ public class DealQuotationService {
         }
         if (f.deliveryRecord()) {
             return "มีการบันทึกส่งสินค้าแล้ว จึงยกเลิกการยืนยันคำสั่งซื้อไม่ได้";
-        }
-        if (tickets.hasForwardedDeliveryRound(s.id())) {
-            return "มีคำขอที่ส่งต่อให้ออกใบกำกับแล้ว ยกเลิกการยืนยันคำสั่งซื้อไม่ได้";
-        }
-        if (f.manualStockDecision()) {
-            return "มีการระบุที่มาสินค้า (สต็อก/นำเข้า) หลังยืนยันคำสั่งซื้อแล้ว จึงยกเลิกการยืนยันไม่ได้";
-        }
-        boolean autoRoutedFromStock = DealStage.DELIVERY_SCHEDULING.equals(s.salesStage())
-            && FulfilmentStatus.FROM_STOCK.equals(s.fulfillmentStatus()) && routedByTheConfirmationItself(s.id());
-        // A pre-portal deal's confirm keeps the stage the deal was at (it never moved it), so there is no stage to refuse on.
-        if (!prePortal && !DealStage.ORDER_RECEIVED.equals(s.salesStage()) && !autoRoutedFromStock) {
-            return "งานเดินหน้าไปขั้น " + s.salesStage() + " แล้ว จึงยกเลิกการยืนยันคำสั่งซื้อไม่ได้";
-        }
-        if (s.fulfillmentStatus() != null && !FulfilmentStatus.FROM_STOCK.equals(s.fulfillmentStatus())) {
-            return "งานเริ่มขั้นตอนจัดหาสินค้าแล้ว (" + s.fulfillmentStatus() + ") จึงยกเลิกการยืนยันคำสั่งซื้อไม่ได้";
         }
         return null;
     }
@@ -2438,18 +2529,18 @@ public class DealQuotationService {
         List<DealQuotationRepository.ExpiredQuotationRow> expired = quotations.expireOverdueQuotations();
         for (DealQuotationRepository.ExpiredQuotationRow row : expired) {
             pricingRequests.findSummary(row.pricingRequestId()).ifPresent(summary -> {
-                pricingRequests.addEvent(summary.id(), summary.ticketId(), null, "System (quotation expiry sweep)",
+                pricingRequests.addEvent(summary.id(), summary.requireTicketId(), null, "System (quotation expiry sweep)",
                     PricingRequestEventKind.CUSTOMER_QUOTATION_EXPIRED, summary.status(), summary.status(),
                     "ใบเสนอราคา " + row.number() + " หมดอายุ", null);
                 notifications.notifyByRoleForPricingRequest("ceo", summary.id(),
                     PricingRequestEventKind.CUSTOMER_QUOTATION_EXPIRED, "ใบเสนอราคา " + row.number() + " หมดอายุ");
                 // The rep who owns the deal chases the customer or re-quotes, unless the deal is lost/cancelled.
-                if (!tickets.isDeadDeal(summary.ticketId())) {
+                if (!tickets.isDeadDeal(summary.requireTicketId())) {
                     notifications.notifyEmployeeAtLink(summary.ticketCreatedById(),
                         PricingRequestEventKind.CUSTOMER_QUOTATION_EXPIRED,
                         DealNoticeText.quotationExpired(row.number(), summary.ticketCode(),
                             quotationCustomerName(row.quotationId(), summary.customerName())),
-                        "/tickets/" + summary.ticketId());
+                        "/tickets/" + summary.requireTicketId());
                 }
             });
         }
@@ -2633,7 +2724,7 @@ public class DealQuotationService {
             source.printedByDisplayId(), source.salesRepDisplayId(),
             // The copy inherits the honorific flag and full-payment term VERBATIM: copying must not re-add "คุณ" or drop a
             // chosen zero-deposit term.
-            source.omitContactHonorific(), source.fullPaymentTerm(),
+            source.omitContactHonorific(), source.fullPaymentTerm(), source.depositKind(),
             source.subtotalAmount(), parentQuotationId,
             nextRevisionNo, derivedFromQuotationId, items,
             // The copy inherits the source's ผู้รับ VERBATIM, so a DESIGNER quotation's revision stays DESIGNER
@@ -2740,7 +2831,7 @@ public class DealQuotationService {
     //
     // AUTHZ is the same rule as editing the quotation: every write goes through #requireEditablePicture, which calls
     // the same #requireEditAccessForQuotation as #update/#submit/#cancel (sales on their OWN deal; sales_manager or the
-    // live can_create_quotation grant on any deal, the set DealEntryAccess#canEnterDeal admits), then refuses anything
+    // live CREATE_QUOTATION grant on any deal, the set DealEntryAccess#canEnterDeal admits), then refuses anything
     // not DRAFT as #update does (409). The repository re-states DRAFT in every UPDATE's WHERE, so a submit racing an
     // upload cannot put a picture on a PENDING_APPROVAL document. Reads use #requireViewAccess, as
     // GET /deal-quotations/{id} does.
@@ -2831,7 +2922,7 @@ public class DealQuotationService {
      * a SUPERSEDED one: this does NOT go through {@link #renderPdf}'s view gate. The one exception is a
      * PRICING_REQUEST-origin quotation, which carries the CEO-approved prices: it needs
      * {@link #canViewPricingRequestOriginRow} (403 otherwise), which admits owner/sales_manager/ceo, a
-     * {@code can_manage_all_sales_documents} holder and account inside its list scope, with no status filter. */
+     * {@code MANAGE_ALL_SALES_DOCUMENTS} holder and account inside its list scope, with no status filter. */
     public byte[] renderPdfForDealDocument(long id, long ticketId, UserPrincipal actor) {
         DealQuotationDto quotation = requireQuotation(id);
         if (quotation.ticketId() != ticketId) {
@@ -3287,9 +3378,14 @@ public class DealQuotationService {
     /**
      * A {@code fullPaymentTerm} only applies to a zero-deposit document; on any other (including a null depositPercent,
      * which defaults to 30%, see {@link #isZeroDeposit}) it is forced to null, so unticking "ไม่รับมัดจำ" never leaves a
-     * stale term. On a zero-deposit document null/blank passes through: a DRAFT may be saved before the rep picks one;
-     * only {@link #submit} refuses to advance it. An unrecognised code never reaches here ({@code @Pattern} 400s it).
+     * stale term. On a zero-deposit document null/blank passes through: the term is optional (feedback #123): with none, the
+     * document prints no payment-term remark. An unrecognised code never reaches here ({@code @Pattern} 400s it).
      */
+    /** V278: null/blank keeps the stored kind on update (the repository COALESCEs) and means ORDER on create. */
+    private String resolveDepositKind(String kind) {
+        return blankToNull(kind);
+    }
+
     private String resolveFullPaymentTerm(Integer depositPercent, String fullPaymentTerm) {
         return isZeroDeposit(depositPercent) ? blankToNull(fullPaymentTerm) : null;
     }
@@ -3345,8 +3441,8 @@ public class DealQuotationService {
      * did it themselves).
      */
     private void moveOwnerToSalesRep(TicketSummaryDto ticket, Long salesRepId, UserPrincipal actor) {
-        // A can_manage_all_sales_documents holder may set the printed พนักงานขาย but does not MOVE the deal (Ploy 2026-11-19):
-        // only who could move it before the grant: the real owner/keyer, sales_manager, ceo or a can_create_quotation holder.
+        // A MANAGE_ALL_SALES_DOCUMENTS holder may set the printed พนักงานขาย but does not MOVE the deal (Ploy 2026-11-19):
+        // only who could move it before the grant: the real owner/keyer, sales_manager, ceo or a CREATE_QUOTATION holder.
         boolean mayMove = DealOwnership.isOwnerOrKeyer(ticket, actor.id()) || "sales_manager".equals(actor.role())
             || "ceo".equals(actor.role()) || hasQuotationGrant(actor);
         if (!mayMove || salesRepId == null || tickets.moveOwnerToSalesRep(ticket.id(), salesRepId) == 0) {
@@ -3359,7 +3455,7 @@ public class DealQuotationService {
             TicketRepository.OWNER_CHANGED_MESSAGE_PREFIX + oldOwner + " → " + newOwner + " (ตามพนักงานขายในใบเสนอราคา)");
         if (salesRepId != actor.id()) {
             notifications.notifyEmployeeAtLink(salesRepId, th.co.glr.hr.ticket.TicketEventKind.DEAL_OWNER_CHANGED,
-                "คุณได้รับดีล " + ticket.code() + " เป็นเจ้าของงาน", "/tickets/" + ticket.id());
+                "คุณได้เป็นเจ้าของงาน " + ticket.code(), "/tickets/" + ticket.id());
         }
     }
 
@@ -3372,7 +3468,7 @@ public class DealQuotationService {
      * Validates a {@code printedByDisplayId}/{@code salesRepDisplayId} candidate before it is written. Null passes
      * (it means "use the real name"). A non-null id must be in the SAME eligible union
      * {@link #findQuotationDisplayNameOptions} lists (active AND a sales-division member OR a
-     * {@code can_create_quotation} grant holder), checked by {@link DealQuotationRepository#isEligibleQuotationDisplayName},
+     * {@code CREATE_QUOTATION} grant holder), checked by {@link DealQuotationRepository#isEligibleQuotationDisplayName},
      * which shares its predicate with the options query. Used by both {@link #create} and {@link #update}.
      */
     private Long requireEligibleDisplayEmployeeId(Long employeeId) {
@@ -3388,7 +3484,7 @@ public class DealQuotationService {
 
     /**
      * The option list for the ผู้พิมพ์/พนักงานขาย print-name selectors. Gated like every other quotation WRITE action
-     * ({@link #EDIT_ROLES} or the live {@code can_create_quotation} grant), not {@link #requireEditAccess}'s per-deal
+     * ({@link #EDIT_ROLES} or the live {@code CREATE_QUOTATION} grant), not {@link #requireEditAccess}'s per-deal
      * ownership rule: the list has no single deal's context (the dropdown can open before a quotation is loaded), and
      * anyone who may set the field on SOME deal may see who they can choose from.
      */
@@ -3460,7 +3556,7 @@ public class DealQuotationService {
         // v3b: the stored per-item vat/line_total columns follow the DOCUMENT's language, so an EN row stores 0.00 VAT
         // rather than a 7% figure nothing on that document ever charges.
         BigDecimal vatRate = WastageCalculator.vatRateFor(documentLanguage);
-        return switch (lineType) {
+        NewItem built = switch (lineType) {
             case WastageCalculator.LINE_TYPE_PLAIN -> buildPlainItem(input, rowNumber, vatRate);
             case WastageCalculator.LINE_TYPE_ADJUSTMENT ->
                 buildAdjustmentItem(input, rowNumber, adjustmentBase, vatRate);
@@ -3468,6 +3564,8 @@ public class DealQuotationService {
             default -> throw new ApiException(HttpStatus.BAD_REQUEST,
                 "ประเภทรายการไม่ถูกต้อง: " + lineType);
         };
+        // V251: the optional note after the import lead time; trimmed, blank = null. An ADJUSTMENT row has no lead time.
+        return WastageCalculator.LINE_TYPE_ADJUSTMENT.equals(lineType) ? built : built.withLeadTimeNote(blankToNull(input.leadTimeNote()));
     }
 
     /**
@@ -3831,7 +3929,7 @@ public class DealQuotationService {
             // every row as NET.
             item.priceMode(),
             // A revision copies the declaration; a PRICING_REQUEST row's INSERT re-reads it from its pricing-request line.
-            item.stockSource(), item.sourceQuotationItemId());
+            item.stockSource(), item.sourceQuotationItemId(), item.leadTimeNote());
     }
 
     // price_catalog.product_prices' price_unit for a linear-metre trim (V153). Its sqm_per_piece is LINEAR METRES per
@@ -4172,7 +4270,7 @@ public class DealQuotationService {
             DealQuotationLines.flatAdjustmentAmount(item.lineType(), item.adjustmentPct(), item.unitPrice()))
             .withSqmPerBox(item.sqmPerBox()).withRoundToFullBox(item.roundToFullBox())
             // Echoed so the preview says which per-ตร.ม. figures its per-แผ่น unitPrice/netUnitPrice were derived from.
-            .withPerSqmPrices(item.listPriceSqm(), item.directNetPriceSqm());
+            .withPerSqmPrices(item.listPriceSqm(), item.directNetPriceSqm()).withLeadTimeNote(item.leadTimeNote());
     }
 
     // Authz — every decision lives here (see class Javadoc).
@@ -4217,7 +4315,7 @@ public class DealQuotationService {
 
     private void requireEditAccessForQuotation(UserPrincipal actor, DealQuotationDto quotation) {
         // Origin-aware, mirroring requireViewAccess's branch below. The grant bypasses EDIT_ROLES in #requireEditAccess, so an
-        // `account` holder of `can_create_quotation` could update/cancel/restore a PRICING_REQUEST row while GET 403s for
+        // `account` holder of `CREATE_QUOTATION` could update/cancel/restore a PRICING_REQUEST row while GET 403s for
         // them: a write-without-read hole exposing every ceo* field in the write response (#update/#restoreRemovedItem
         // return #requireQuotation(id) with no view check). EDIT_ROLES (sales, sales_manager) is unchanged; only the grant
         // bypass and its "any deal regardless of role" shortcut are removed for PRICING_REQUEST rows. Covers every write path
@@ -4318,7 +4416,7 @@ public class DealQuotationService {
         return employeeAuth.canManageAllSalesDocuments(actor);
     }
 
-    /** Owner/keyer of the deal, or a live {@code can_manage_all_sales_documents} holder (acts as owner of every deal). */
+    /** Owner/keyer of the deal, or a live {@code MANAGE_ALL_SALES_DOCUMENTS} holder (acts as owner of every deal). */
     private boolean ownsDealOrHolder(TicketSummaryDto ticket, UserPrincipal actor) {
         return DealOwnership.isOwnerOrKeyer(ticket, actor.id()) || employeeAuth.canManageAllSalesDocuments(actor);
     }

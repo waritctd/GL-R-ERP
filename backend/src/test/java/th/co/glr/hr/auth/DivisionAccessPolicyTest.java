@@ -25,7 +25,7 @@ class DivisionAccessPolicyTest {
         assertThat(DivisionAccessPolicy.roleFor(record("SA", "SA-ฝ่ายขาย", "ผู้ช่วยผู้จัดการฝ่ายขาย"))).isEqualTo("sales_manager");
     }
 
-    // ── can_create_quotation grant: an employee-tier role acts as sales (owner ruling 2026-10-14) ──
+    // ── CREATE_QUOTATION grant: an employee-tier role acts as sales (owner ruling 2026-10-14) ──
 
     @Test
     void grantHolderInQcWarehouseOrUnmappedDivisionActsAsSales() {

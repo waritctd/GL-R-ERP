@@ -6,9 +6,13 @@ import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import org.apache.pdfbox.pdmodel.font.PDFont;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 import th.co.glr.hr.common.PdfDocumentWriter;
+import th.co.glr.hr.salarydocument.SalarySignatory;
 
 /** Employee-facing payslip PDF. This class only renders. Every figure is read verbatim from the
  * already-computed PayrollLineDto; no payroll math happens here. */
@@ -21,9 +25,25 @@ public class PayslipRenderer {
         "ก.ค.", "ส.ค.", "ก.ย.", "ต.ค.", "พ.ย.", "ธ.ค."
     };
 
+    /** The calculator's warning that a declared allowance was cut to its cap: label, then cap. */
+    private static final Pattern CLAMPED_ALLOWANCE =
+        Pattern.compile("WARNING: (\\S+) [\\d.]+ > cap ([\\d.]+) \\(per");
+
     private static final float BODY = 10f;
     private static final float COL_GAP = 20f;
     private static final float ROW_H = 15f;
+
+    private final SalarySignatory signatory;
+
+    /** No signer configured: the signature block prints blank. */
+    public PayslipRenderer() {
+        this(SalarySignatory.unconfigured());
+    }
+
+    @Autowired
+    public PayslipRenderer(SalarySignatory signatory) {
+        this.signatory = signatory;
+    }
 
     public byte[] toPdf(PayrollLineDto line, PayrollPeriodDto period) {
         try (PdfDocumentWriter pdf = new PdfDocumentWriter()) {
@@ -135,59 +155,45 @@ public class PayslipRenderer {
             pdf.moveTo(pdf.cursorY() - 55f);
 
             // --- Signature ----------------------------------------------------------------
-            pdf.textAt(regular, BODY, left + 18, "……………………………………   ผู้รับเงิน");
-            pdf.textAt(regular, BODY, mid + 18, "……………………………………   วันที่");
-            pdf.moveTo(pdf.cursorY() - 25f);
-
-            // --- Over-withholding notice ---------------------------------------------------
-            // Printed only when an excess exists, and printed as prose rather than a deduction row,
-            // because it is neither an earning nor a deduction: it is money already remitted to the RD
-            // in an earlier period of this tax year that exceeds the year's assessed liability.
-            //
-            // The spec forbids printing the baht figure: "Do not print the excess amount. Keep
-            // persisting excess_withheld_to_date for the ภ.ง.ด.1 working papers and
-            // reconciliation." So the printed text is the owner-approved wording, which never
-            // states a figure, only that the withholding shown is an estimate (normal/mid-year) or
-            // a year-end true-up (December). line.excessWithheldToDate() is still computed and
-            // stored for the ภ.ง.ด.1 working papers; the nonZero(excessWithheldToDate()) gate only
-            // decides when the notice appears.
-            if (nonZero(line.excessWithheldToDate())) {
-                float noticeWidth = pdf.right() - left;
-                // FINAL vs PROVISIONAL. excessWithheldToDate is measured
-                // against the CURRENT period's projected annual tax, so before the last period of the
-                // year it is an estimate that later periods can still absorb by withholding less.
-                // Derived from the payroll month rather than carried on the line: PayrollService
-                // computes จำนวนคราวที่ต้องจ่าย as 13 - month, so December IS the final period, and
-                // reading it off the period keeps the renderer from needing a field it would only use
-                // here. (A leaver's final period is not detected -- ป.96 ข้อ 2.10 is a known gap.)
-                boolean finalPeriodOfYear = period.payrollMonth() != null
-                    && period.payrollMonth().getMonthValue() >= 12;
-                // Owner-approved wording, reproduced verbatim -- neither variant
-                // states a baht figure. December names both ภ.ง.ด.90 and ภ.ง.ด.91 (never 91
-                // unconditionally: only a 40(1)-only employee ever needs 91 alone; the
-                // renderer has no way to know an employee's other income types, so it names both).
-                String notice = finalPeriodOfYear
-                    ? "ภาษีหัก ณ ที่จ่ายเดือนธันวาคมเป็นการปรับปรุงยอดปลายปีจากเงินได้ที่บริษัทจ่ายจริง "
-                        + "รายการลดหย่อนที่พนักงานแจ้ง และภาษีที่หักไว้แล้ว "
-                        + "ทั้งนี้ พนักงานยังต้องยื่นแบบ ภ.ง.ด.90 หรือ ภ.ง.ด.91 ตามเงินได้ทั้งหมดของตน"
-                    : "ภาษีหัก ณ ที่จ่ายงวดนี้คำนวณจากเงินได้และรายการลดหย่อนที่บริษัทมีข้อมูลในขณะประมวลผล "
-                        + "จึงเป็นยอดประมาณการ และอาจเปลี่ยนแปลงเมื่อเงินได้หรือรายการลดหย่อนเปลี่ยนแปลง";
-                for (String noticeLine : wrapToWidth(pdf, regular, 9, noticeWidth, notice)) {
-                    pdf.textAt(regular, 9, left, noticeLine);
-                    pdf.moveTo(pdf.cursorY() - 11f);
-                }
-                pdf.moveTo(pdf.cursorY() - 4f);
+            // Left: the employee signs. Right: the paymaster's signature, stamped from configuration.
+            float leftCentre = (left + mid) / 2f;
+            float rightCentre = (mid + right) / 2f;
+            float signingLine = pdf.cursorY() - 8f;
+            String dots = "……………………………………";
+            pdf.moveTo(signingLine);
+            centred(pdf, regular, leftCentre, dots);
+            if (signatory.signature().isPresent()) {
+                pdf.image(signatory.signature().get(), rightCentre, signingLine, 140f, 38f);
+            } else {
+                centred(pdf, regular, rightCentre, dots);
             }
+            float signerLine = signingLine - 15f;
+            pdf.moveTo(signerLine);
+            centred(pdf, regular, leftCentre, "ผู้รับเงิน");
+            if (!signatory.name("th").isBlank()) {
+                centred(pdf, regular, rightCentre, "(" + signatory.name("th") + ")");
+                signerLine -= 14f;
+                pdf.moveTo(signerLine);
+                if (!signatory.title("th").isBlank()) {
+                    centred(pdf, regular, rightCentre, signatory.title("th"));
+                    signerLine -= 14f;
+                    pdf.moveTo(signerLine);
+                }
+            }
+            centred(pdf, regular, rightCentre, "ผู้จ่ายเงิน");
+            pdf.moveTo(signerLine - 23f);
 
-            // --- Optional note ------------------------------------------------------------
-            // The note is wrapped: PDFBox draws past the page edge without complaining, and the
-            // ป.96 note is long (a withholding-override or clamp warning can triple it) -- text that
-            // runs off the right edge is not a note, it is a note that is gone.
-            if (line.calculationNote() != null && !line.calculationNote().isBlank()) {
-                float noteWidth = pdf.right() - left;
-                for (String noteLine : wrapToWidth(pdf, regular, 9, noteWidth, "หมายเหตุ: " + line.calculationNote())) {
-                    pdf.textAt(regular, 9, left, noteLine);
-                    pdf.moveTo(pdf.cursorY() - 11f);
+            // --- Notes --------------------------------------------------------------------
+            // Wrapped: PDFBox draws past the page edge without complaining, and text off the edge is gone.
+            List<String> notes = notes(line);
+            if (!notes.isEmpty()) {
+                pdf.textAt(regular, 9, left, "หมายเหตุ");
+                pdf.moveTo(pdf.cursorY() - 12f);
+                for (String note : notes) {
+                    for (String noteLine : wrapToWidth(pdf, regular, 9, right - left, "- " + note)) {
+                        pdf.textAt(regular, 9, left, noteLine);
+                        pdf.moveTo(pdf.cursorY() - 12f);
+                    }
                 }
             }
 
@@ -195,6 +201,32 @@ public class PayslipRenderer {
         } catch (IOException e) {
             throw new RuntimeException("Payslip PDF render failed: " + e.getMessage(), e);
         }
+    }
+
+    /** What the employee reads under หมายเหตุ: short Thai lines. The stored calculation note is the calculator's own
+     * English working note, kept for HR, so only the parts that matter to the employee are said here. A note the
+     * calculator did not write (an imported month) is printed as it is. */
+    static List<String> notes(PayrollLineDto line) {
+        List<String> notes = new ArrayList<>();
+        String stored = line.calculationNote() == null ? "" : line.calculationNote().trim();
+        if (stored.startsWith("Classified per-component withholding") || stored.startsWith("ป.96/2543 withholding")) {
+            notes.add("คำนวณภาษีและประกันสังคมตามเกณฑ์ที่กฎหมายกำหนด");
+            Matcher clamp = CLAMPED_ALLOWANCE.matcher(stored);
+            while (clamp.find()) {
+                notes.add(clamp.group(1) + "คิดให้ไม่เกิน " + String.format(Locale.US, "%,.2f", new BigDecimal(clamp.group(2)))
+                    + " บาท ตามจำนวนคนที่แจ้งใน ล.ย.01");
+            }
+            if (stored.contains("Withholding tax overridden by HR")) {
+                notes.add("ภาษีงวดนี้ฝ่ายบุคคลเป็นผู้กำหนด");
+            }
+        } else if (!stored.isEmpty()) {
+            notes.add(stored);
+        }
+        return notes;
+    }
+
+    private void centred(PdfDocumentWriter pdf, PDFont font, float centre, String value) throws IOException {
+        pdf.textAt(font, BODY, centre - pdf.width(font, BODY, value) / 2f, value);
     }
 
     /** Greedy word wrap to a pixel width, measured with the real font rather than guessed from a character count —

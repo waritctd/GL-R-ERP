@@ -32,12 +32,20 @@ public class SalesAnalyticsController {
         return service.latest();
     }
 
-    /** The latest ended week's figures computed inside the portal (analytics.metric_weekly); ceo + sales_manager. */
+    /** The current week's figures computed inside the portal each morning (analytics.metric_weekly); ceo + sales_manager. */
     @GetMapping("/metrics")
     MetricsDto metrics(HttpSession session) {
         UserPrincipal user = sessions.requireUser(session);
         sessions.requireAnyRole(user, "ceo", "sales_manager");
         return service.metrics();
+    }
+
+    /** Figures computed live from the sales tables on every request (spec 0020); ceo + sales_manager, as /metrics. */
+    @GetMapping("/erp")
+    SalesErpRepository.ErpInsightDto erp(HttpSession session) {
+        UserPrincipal user = sessions.requireUser(session);
+        sessions.requireAnyRole(user, "ceo", "sales_manager");
+        return service.erp();
     }
 
     /** The raw stream, not a parsed body, so the service can cap how much of it is ever read. */

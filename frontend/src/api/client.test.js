@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { apiRequest, ApiError } from './client.js';
+import { apiRequest, ApiError, apiFetch } from './client.js';
 
 function fakeResponse({ status = 200, json, text, contentType = 'application/json' }) {
   return {
@@ -83,10 +83,28 @@ describe('apiRequest', () => {
     await expect(apiRequest('/api/ping')).resolves.toBe('pong');
   });
 
+  it('says a gateway error page, or an English 5xx, in one short Thai line', async () => {
+    fetch.mockResolvedValue(fakeResponse({ status: 502, text: '<!DOCTYPE html><html><body>Bad gateway cloudflare</body></html>', contentType: 'text/html' }));
+    await expect(apiRequest('/api/x')).rejects.toMatchObject({ status: 502, message: 'ระบบขัดข้องชั่วคราว ลองอีกครั้งในอีกสักครู่' });
+
+    fetch.mockResolvedValue(fakeResponse({ status: 500, json: { message: 'Internal Server Error' } }));
+    await expect(apiRequest('/api/x')).rejects.toMatchObject({ status: 500, message: 'ระบบขัดข้องชั่วคราว ลองอีกครั้งในอีกสักครู่' });
+
+    fetch.mockResolvedValue(fakeResponse({ status: 500, json: { message: 'บันทึกไม่ได้ ลองใหม่' } }));
+    await expect(apiRequest('/api/x')).rejects.toMatchObject({ message: 'บันทึกไม่ได้ ลองใหม่' });
+  });
+
   it('exposes ApiError as an Error subclass', () => {
     const error = new ApiError('boom', 500, { detail: true });
     expect(error).toBeInstanceOf(Error);
     expect(error.status).toBe(500);
     expect(error.details).toEqual({ detail: true });
+  });
+});
+
+describe('apiFetch', () => {
+  it('says a request that never reached the server in Thai, not "Failed to fetch"', async () => {
+    globalThis.fetch = vi.fn().mockRejectedValue(new TypeError('Failed to fetch'));
+    await expect(apiFetch('/api/x')).rejects.toMatchObject({ name: 'ApiError', status: 0, message: expect.stringContaining('เชื่อมต่อ') });
   });
 });

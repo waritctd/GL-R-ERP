@@ -10,6 +10,8 @@ import {
   addDaysIso, bangkokTodayIso, dealStageLabel, OFFERED_TO_LABEL, ticketPriorityLabel,
 } from '../../utils/format.js';
 // Imported, not modified: the quotation editor's ผู้ออกแบบ directory picker, with its own "+ เพิ่มผู้ออกแบบใหม่".
+import { PhoneCallout } from '../../components/common/phone.jsx';
+import { useIsMobile } from '../../hooks/useIsMobile.js';
 import { DesignerPicker } from '../quotations/DesignerPicker.jsx';
 import {
   canEditDealItemsAfterCreate, CreateDealItems, createItemsPayload, validateCreateItems,
@@ -41,13 +43,14 @@ import { PRE_DEPOSIT_ERROR, PreDepositField, parsePreDeposit, preDepositDateErro
  */
 
 const START_OPTIONS = [
-  { value: 'LEAD_APPROACH', title: 'S1 · อยู่ระหว่างเสนอสินค้า', sub: 'เพิ่งเริ่มคุยหรือส่งตัวอย่าง' },
-  { value: 'SPEC_APPROVED', title: 'S2 · ผู้ออกแบบตกลงสเปค', sub: 'เลือกสินค้าได้แล้ว รอทำราคา' },
+  { value: 'LEAD_APPROACH', title: 'S1 · อยู่ระหว่างเสนอสินค้า', sub: 'เพิ่งเริ่มคุยหรือส่งตัวอย่าง', phone: { title: 'เสนอสินค้า' } },
+  { value: 'SPEC_APPROVED', title: 'S2 · ผู้ออกแบบตกลงสเปค', sub: 'เลือกสินค้าได้แล้ว รอทำราคา', phone: { title: 'ตกลงสเปคแล้ว' } },
   // A deal ordered before the portal (pre_portal): starts at the import stage and may ask for an invoice at once.
   {
     value: 'PROCUREMENT',
-    title: 'สั่งซื้อแล้ว / งานที่เดินมาก่อนใช้ระบบ',
-    sub: 'ไปที่ขั้นนำเข้า / ส่งของเลย ไม่ต้องย้อนทำใบเสนอราคาหรือรับมัดจำในระบบ ออกใบขอซื้อ (IR) หรือขอออกใบกำกับได้ทันที',
+    title: 'สั่งซื้อแล้ว',
+    sub: 'งานที่เดินมาก่อนใช้ระบบ ไปที่ขั้นนำเข้า / ส่งของเลย',
+    note: 'ไม่ต้องย้อนทำใบเสนอราคาหรือรับมัดจำในระบบ ออกใบขอซื้อ (IR) หรือขอออกใบกำกับได้ทันที',
   },
 ];
 
@@ -136,6 +139,7 @@ function CustomerSearch({ value, onSelect, onCreateNew, error, errorId }) {
               className="flex min-h-11 cursor-pointer flex-col justify-center border-b border-surface-subtle px-3 py-2 text-sm hover:bg-surface-muted"
             >
               <span className="font-semibold">{option.name}</span>
+              {option.customerCode ? <span className="text-2xs text-text-muted">รหัส {option.customerCode}</span> : null}
               {option.taxId ? <span className="text-2xs text-text-muted">เลขภาษี {option.taxId}</span> : null}
             </div>
           ))}
@@ -154,6 +158,7 @@ export function TicketCreateModal({ user, onClose, onSubmit, initialStartStage =
   const [customerSaving, setCustomerSaving] = useState(false);
   const [designerCode, setDesignerCode] = useState('');
   const [estimatedValue, setEstimatedValue] = useState('');
+  const isMobile = useIsMobile();
   const [startStage, setStartStage] = useState(initialStartStage);
   const [preDeposit, setPreDeposit] = useState('');
   const [preDepositDate, setPreDepositDate] = useState('');
@@ -317,7 +322,6 @@ export function TicketCreateModal({ user, onClose, onSubmit, initialStartStage =
       subtitle="กรอกเท่าที่รู้ตอนนี้ ที่เหลือเติมจากใบเสนอราคาเอง"
       onClose={onClose}
       testId="ticket-create-modal"
-      placement="sheet-on-phone"
       footer={(
         <>
           <Button type="button" variant="secondary" onClick={onClose} disabled={loading}>ยกเลิก</Button>
@@ -457,15 +461,20 @@ export function TicketCreateModal({ user, onClose, onSubmit, initialStartStage =
 
         <RadioCards
           label="เริ่มที่"
+          columns={3}
           // Starting at S2 needs the stage write access a hand move to S2 needs (TicketService.requireStageWriteAccess:
           // sales owner/keyer, sales_manager, ceo); offered to no one the server would refuse.
           options={START_OPTIONS.map((option) => ({
             ...option,
+            ...(isMobile ? option.phone : null),
             disabled: option.value !== 'LEAD_APPROACH' && !['sales', 'sales_manager', 'ceo'].includes(user?.role),
           }))}
           value={startStage}
           onChange={setStartStage}
         />
+        {startStage === 'PROCUREMENT' ? (
+          <PhoneCallout tone="info" icon="info">{START_OPTIONS.find((option) => option.value === startStage).note}</PhoneCallout>
+        ) : null}
         {startStage === 'PROCUREMENT' ? (
           <PreDepositField
             id="deal-pre-deposit"

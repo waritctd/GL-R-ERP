@@ -37,6 +37,7 @@ import th.co.glr.hr.pricingrequest.PricingRequestRequests.CreatePricingRequestRe
 import th.co.glr.hr.pricingrequest.PricingRequestRequests.CustomerChangeRevisionRequest;
 import th.co.glr.hr.pricingrequest.PricingRequestRequests.PricingRequestItemRequest;
 import th.co.glr.hr.pricingrequest.PricingRequestRequests.SetItemFactoryRequest;
+import th.co.glr.hr.pricingrequest.PricingRequestRequests.UpdatePricingRequestItemsRequest;
 import th.co.glr.hr.pricingrequest.PricingRequestRequests.UpdatePricingRequestAttachmentRequest;
 import th.co.glr.hr.pricingrequest.PricingRequestRequests.UpdatePricingRequestRequest;
 import th.co.glr.hr.ticket.DealLifecycle;
@@ -97,32 +98,40 @@ public class PricingRequestService {
     }
 
     @Transactional
-    public PricingRequestDetailDto createDraft(long ticketId, CreatePricingRequestRequest request, UserPrincipal actor) {
+    public PricingRequestDetailDto createDraft(Long ticketId, CreatePricingRequestRequest request, UserPrincipal actor) {
         requireRole(actor, SALES_ROLES);
-        TicketSummaryDto ticket = requireTicket(ticketId);
-        if (!(DealOwnership.isOwnerOrKeyer(ticket, actor.id()) || tickets.holdsAllSalesDocumentsGrant(actor))) {
+        // ticketId null = a request raised before its job is known (V283); #link ties it on later.
+        TicketSummaryDto ticket = ticketId == null ? null : requireTicket(ticketId);
+        if (ticket != null && !canActOnDeal(ticket, actor)) {
             throw new ApiException(HttpStatus.FORBIDDEN, "ไม่มีสิทธิ์เข้าถึงรายการนี้");
         }
+        // Whose request it is (requested_by): the caller, or, for Sales Support raising one with no job, the rep named.
+        long ownerId = requestOwner(ticketId, request.ownerEmployeeId(), actor);
         String clientRequestId = validateClientRequestId(request.clientRequestId());
-        PricingRequestSummaryDto existing = existingForClientRequest(actor.id(), clientRequestId);
+        PricingRequestSummaryDto existing = existingForClientRequest(ownerId, clientRequestId);
         if (existing != null) {
             return detail(requireSameTicket(existing, ticketId).id());
         }
         requireActive(ticket);
         requireOrderNotConfirmed(ticket);
-        // A deal with a LIVE direct (DEAL_DIRECT) quotation is priced by hand on that quotation; a
-        // pricing request on top would make it a mixed-origin deal. Keyed on the live quotation, not
-        // on the quotation_only flag (provenance only). Placed after the owner check and the replay
-        // short-circuit, so a non-owner still gets 403 and an idempotent replay still returns its
-        // original result.
-        th.co.glr.hr.ticket.DirectQuotationLocks.requireNoLiveDirectQuotation(tickets, ticketId);
+        if (ticketId == null && request.partyId() != null) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "เลือกผู้รับเหมาได้เมื่อระบุงานแล้วเท่านั้น");
+        }
+        // A deal that already has a direct quotation may ask for a price too (owner ruling 2026-12-14, request
+        // #129): that quotation stays usable while the request runs, the quotation made from the request replaces it
+        // when approved (DealQuotationRepository#supersedeOtherLiveOnTicket), and confirming the order from it
+        // cancels the request (#cancelOpenForTicket, ORDER_CONFIRMED). The reverse stays refused: no NEW direct
+        // quotation while a request is live (DirectQuotationLocks#requireNoLivePricingRequest).
         // Validate BEFORE persisting — an unvalidated value hits a CHECK constraint in the repository and fails closed
         // (500), same reasoning as TicketService.create's Priority guard.
         validateRecipient(request.recipientType());
         validateItems(request.items());
         validateCurrency(request.targetCurrency());
         validateRecipientIdentifiable(request.recipientContactId(), request.recipientLabel());
-        validateRecipientContactBelongsToCustomer(request.recipientContactId(), ticket);
+        if (ticketId != null) {
+            validateParty(ticketId, request.partyId(), request.recipientType());
+        }
+        validateRecipientContactBelongsToCustomer(request.recipientContactId(), ticket, request.partyId());
         validateSourceItemsBelongToTicket(ticketId, request.items());
         validateHeaderTerms(request.paymentTermMode(), request.creditDays(),
             request.printedByDisplayId(), request.salesRepDisplayId());
@@ -131,9 +140,9 @@ public class PricingRequestService {
         request = withResolvedItems(request, resolveItems(request.items()));
 
         String requestCode = requests.nextRequestCode();
-        long id = requests.create(ticketId, requestCode, request, actor.id());
+        long id = requests.create(ticketId, requestCode, request, ownerId);
         if (id == 0L) {
-            existing = existingForClientRequest(actor.id(), clientRequestId);
+            existing = existingForClientRequest(ownerId, clientRequestId);
             if (existing != null) {
                 return detail(requireSameTicket(existing, ticketId).id());
             }
@@ -177,7 +186,7 @@ public class PricingRequestService {
         if (status != null && !PricingRequestStatus.isValid(status)) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "ไม่รองรับสถานะ '" + status + "'");
         }
-        // a can_manage_all_sales_documents holder acts as owner of every deal: all requests, drafts included
+        // a MANAGE_ALL_SALES_DOCUMENTS holder acts as owner of every deal: all requests, drafts included
         boolean holder = tickets.holdsAllSalesDocumentsGrant(actor);
         Long createdByFilter = "sales".equals(actor.role()) && !holder && !reader ? actor.id() : null;
         boolean draftOversight = "ceo".equals(actor.role()) || "sales_manager".equals(actor.role()) || holder || reader;
@@ -196,7 +205,7 @@ public class PricingRequestService {
             throw new ApiException(HttpStatus.CONFLICT,
                 "ต้องเป็นคำขอราคาที่อยู่ในสถานะ 'DRAFT' เท่านั้น (สถานะปัจจุบัน: '" + summary.status() + "')");
         }
-        TicketSummaryDto ticket = requireTicket(summary.ticketId());
+        TicketSummaryDto ticket = ticketOrNull(summary);
         requireActive(ticket);
 
         // PricingRequestRepository.updateDraft is now a FULL REPLACEMENT of the draft's editable fields: the request
@@ -221,11 +230,12 @@ public class PricingRequestService {
         // PricingRequestStatus.ALLOWED has no DRAFT -> SUPERSEDED edge (DRAFT only goes to
         // SUBMITTED/CANCELLED) — so a DRAFT root cannot have spawned a revision child or own any
         // downstream quotation. There is nothing yet for a recipient change to orphan.
-        if (summary.parentPricingRequestId() != null) {
+        // A request for one contractor (V281) keeps that contractor's role too.
+        if (summary.parentPricingRequestId() != null || summary.partyId() != null) {
             requireUnchangedRecipientType(request.recipientType(), summary.recipientType());
         }
         validateRecipientIdentifiable(request.recipientContactId(), request.recipientLabel());
-        validateRecipientContactBelongsToCustomer(request.recipientContactId(), ticket);
+        validateRecipientContactBelongsToCustomer(request.recipientContactId(), ticket, summary.partyId());
         validateCurrency(request.targetCurrency());
         validateHeaderTerms(request.paymentTermMode(), request.creditDays(),
             request.printedByDisplayId(), request.salesRepDisplayId());
@@ -257,7 +267,7 @@ public class PricingRequestService {
             throw new ApiException(HttpStatus.CONFLICT,
                 "ต้องเป็นคำขอราคาที่อยู่ในสถานะ 'DRAFT' เท่านั้น (สถานะปัจจุบัน: '" + summary.status() + "')");
         }
-        TicketSummaryDto ticket = requireTicket(summary.ticketId());
+        TicketSummaryDto ticket = ticketOrNull(summary);
         requireActive(ticket);
         requireOrderNotConfirmed(ticket);
 
@@ -298,7 +308,7 @@ public class PricingRequestService {
         }
         // Re-check against the PERSISTED recipientContactId, not a request payload — submit() takes no body, so this
         // is the only re-validation point.
-        validateRecipientContactBelongsToCustomer(summary.recipientContactId(), ticket);
+        validateRecipientContactBelongsToCustomer(summary.recipientContactId(), ticket, summary.partyId());
         if (summary.requiredDate() != null && summary.requiredDate().isBefore(LocalDate.now())) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "วันที่ต้องการต้องไม่ใช่วันที่ผ่านมาแล้ว");
         }
@@ -399,6 +409,41 @@ public class PricingRequestService {
         return true;
     }
 
+    /**
+     * Ties a request that has no job (V283) to one. Allowed at any status: a quotation cannot exist yet, because
+     * every quotation path refuses a request without a job. Only someone who could raise a request on that job may
+     * link it, and only to a live job whose order is not yet confirmed (an add-on order is itself a job to pick).
+     * A paused or lost job is woken by the caller first, as when a request is created on one.
+     */
+    @Transactional
+    public PricingRequestDetailDto link(long id, long ticketId, Long partyId, UserPrincipal actor) {
+        requireRole(actor, SALES_ROLES);
+        PricingRequestSummaryDto summary = requireViewable(id, actor);
+        if (!canActOnDeal(summary.ticketCreatedById(), summary.ticketKeyedById(), actor)) {
+            throw new ApiException(HttpStatus.FORBIDDEN, "ไม่มีสิทธิ์เข้าถึงรายการนี้");
+        }
+        if (summary.ticketId() != null) {
+            throw new ApiException(HttpStatus.CONFLICT, "คำขอราคานี้ผูกกับงานแล้ว");
+        }
+        TicketSummaryDto ticket = requireTicket(ticketId);
+        if (!canActOnDeal(ticket, actor)) {
+            throw new ApiException(HttpStatus.FORBIDDEN, "ไม่มีสิทธิ์เข้าถึงรายการนี้");
+        }
+        requireActive(ticket);
+        if (ticket.paymentStatus() != null) {
+            throw new ApiException(HttpStatus.CONFLICT, "งานนี้ยืนยันคำสั่งซื้อแล้ว ให้เลือกออเดอร์เพิ่มของงานนี้");
+        }
+        validateParty(ticketId, partyId, summary.recipientType());
+        validateRecipientContactBelongsToCustomer(summary.recipientContactId(), ticket, partyId);
+        if (requests.linkToTicket(id, ticketId, partyId) == 0) {
+            throw new ApiException(HttpStatus.CONFLICT, "คำขอราคาถูกแก้ไขโดยผู้ใช้อื่น กรุณาโหลดข้อมูลใหม่แล้วลองอีกครั้ง");
+        }
+        requests.addEvent(id, ticketId, actor.id(), actor.name(),
+            PricingRequestEventKind.PRICING_REQUEST_UPDATED, summary.status(), summary.status(),
+            "ผูกกับงาน " + ticket.code(), null);
+        return detail(id);
+    }
+
     @Transactional
     public PricingRequestDetailDto pickup(long id, UserPrincipal actor) {
         requireRole(actor, IMPORT_ROLES);
@@ -406,7 +451,7 @@ public class PricingRequestService {
         if (!PricingRequestStatus.SUBMITTED.equals(summary.status())) {
             throw new ApiException(HttpStatus.CONFLICT, "รับเรื่องได้เฉพาะคำขอราคาที่ถูกยื่นแล้วเท่านั้น");
         }
-        TicketSummaryDto ticket = requireTicket(summary.ticketId());
+        TicketSummaryDto ticket = ticketOrNull(summary);
         requireActive(ticket);
         // Stock lines (V194, R4): an all-in-Thailand request never belongs to Import's queue.
         if (allInThailand(requests.findItems(id))) {
@@ -475,7 +520,7 @@ public class PricingRequestService {
                 "ระบุโรงงานได้เฉพาะคำขอราคาที่อยู่ระหว่างการดำเนินการของฝ่ายนำเข้าเท่านั้น (สถานะปัจจุบัน: '"
                     + summary.status() + "')");
         }
-        requireActive(requireTicket(summary.ticketId()));
+        requireActive(ticketOrNull(summary));
 
         long factoryId = request.factoryId();
         String factory = requests.findFactoryNameById(factoryId)
@@ -533,9 +578,130 @@ public class PricingRequestService {
         return detail(id);
     }
 
+    /**
+     * Import / CEO corrects the typed specs of EXISTING lines after submission. UPDATE in place (ids stay, so factory
+     * quotes, costings and decisions keep pointing at the line); no add/remove; nothing downstream is reset. Same
+     * validation and derived quantities as the draft path. Source/product/variant/stock source are kept from the row.
+     */
+    @Transactional
+    public PricingRequestDetailDto editItems(long id, UpdatePricingRequestItemsRequest request, UserPrincipal actor) {
+        if (!"import".equals(actor.role()) && !"ceo".equals(actor.role())) {
+            throw new ApiException(HttpStatus.FORBIDDEN, "ไม่มีสิทธิ์เข้าถึงรายการนี้");
+        }
+        PricingRequestSummaryDto summary = requireViewable(id, actor);
+        if (!FACTORY_ROUTING_STATUSES.contains(summary.status())) {
+            throw new ApiException(HttpStatus.CONFLICT,
+                "แก้ไขรายการสินค้าได้เฉพาะคำขอราคาที่อยู่ระหว่างการดำเนินการของฝ่ายนำเข้าเท่านั้น (สถานะปัจจุบัน: '"
+                    + summary.status() + "')");
+        }
+        requireActive(ticketOrNull(summary));
+        Map<Long, PricingRequestItemDto> existing = new java.util.HashMap<>();
+        requests.findItems(id).forEach(i -> existing.put(i.id(), i));
+        Set<Long> seen = new HashSet<>();
+        List<PricingRequestItemRequest> raw = new ArrayList<>();
+        for (var edit : request.items()) {
+            PricingRequestItemDto old = existing.get(edit.pricingRequestItemId());
+            if (old == null) {
+                throw new ApiException(HttpStatus.BAD_REQUEST,
+                    "ไม่พบรายการสินค้า " + edit.pricingRequestItemId() + " ในคำขอราคานี้");
+            }
+            if (!seen.add(old.id())) {
+                throw new ApiException(HttpStatus.BAD_REQUEST, "มีรายการสินค้าซ้ำกัน");
+            }
+            raw.add(withPersistedIdentity(edit.item(), old));
+        }
+        validateItems(raw);
+        List<PricingRequestItemRequest> resolved = resolveItems(raw);
+        List<String> changes = new ArrayList<>();
+        for (int i = 0; i < resolved.size(); i++) {
+            PricingRequestItemDto old = existing.get(request.items().get(i).pricingRequestItemId());
+            List<String> fields = changedFields(old, resolved.get(i));
+            if (fields.isEmpty()) {
+                continue;
+            }
+            if (!requests.updateItemInPlace(id, old.id(), resolved.get(i))) {
+                throw new ApiException(HttpStatus.CONFLICT, "คำขอราคาถูกแก้ไขโดยผู้ใช้อื่น กรุณาโหลดข้อมูลใหม่แล้วลองอีกครั้ง");
+            }
+            changes.add(old.displayName() + " (" + String.join(", ", fields) + ")");
+        }
+        if (!changes.isEmpty()) {
+            if (!requests.touchWhileIn(id, FACTORY_ROUTING_STATUSES)) {
+                throw new ApiException(HttpStatus.CONFLICT, "คำขอราคาถูกแก้ไขโดยผู้ใช้อื่น กรุณาโหลดข้อมูลใหม่แล้วลองอีกครั้ง");
+            }
+            requests.addEvent(id, summary.ticketId(), actor.id(), actor.name(),
+                PricingRequestEventKind.PRICING_REQUEST_ITEMS_EDITED, summary.status(), summary.status(),
+                "แก้ไขรายการสินค้า: " + String.join(", ", changes), null);
+        }
+        return detail(id);
+    }
+
+    /** Identity and routing stay as persisted; a stock line is resolved as a stock line (its source is not editable). */
+    private static PricingRequestItemRequest withPersistedIdentity(PricingRequestItemRequest i, PricingRequestItemDto o) {
+        return new PricingRequestItemRequest(
+            o.sourceTicketItemId(), o.productId(), o.variantId(), i.brand(), i.model(),
+            i.productDescription(), i.color(), i.texture(), i.size(), o.factory(), i.requestedQty(),
+            i.requestedQtySqm(), i.requestedUnit(), i.requestedUnitBasis(), i.quantityType(),
+            i.targetDeliveryDate(), i.deliveryLocation(), i.specialRequirement(), i.productCode(),
+            i.thicknessMm(), i.sqmPerPiece(), i.quantityMode(), i.areaSqm(), i.piecesInput(),
+            i.wastageMode(), i.wastageValue(), i.piecesPerBox(), i.sqmPerBox(), i.roundToFullBox(),
+            i.originCountry(), i.leadTimeMinDays(), i.leadTimeMaxDays(), i.piecesBeforeWastage(),
+            i.piecesAfterWastage(), i.boxes(), i.originCountryOther(),
+            o.stockSource() == null ? null : STOCK_IN_THAILAND,
+            i.requestedCurrency(), i.requestedPriceUnitBasis());
+    }
+
+    private static List<String> changedFields(PricingRequestItemDto o, PricingRequestItemRequest n) {
+        List<String> out = new ArrayList<>();
+        diff(out, "ยี่ห้อ", o.brand(), n.brand());
+        diff(out, "รุ่น", o.model(), n.model());
+        diff(out, "รายละเอียด", o.productDescription(), n.productDescription());
+        diff(out, "สี", o.color(), n.color());
+        diff(out, "พื้นผิว", o.texture(), n.texture());
+        diff(out, "ขนาด", o.size(), n.size());
+        diff(out, "รหัสสินค้า", o.productCode(), n.productCode());
+        diff(out, "ความหนา", o.thicknessMm(), n.thicknessMm());
+        diff(out, "ตร.ม./แผ่น", o.sqmPerPiece(), n.sqmPerPiece());
+        diff(out, "จำนวน", o.requestedQty(), n.requestedQty());
+        diff(out, "ตร.ม.", o.requestedQtySqm(), n.requestedQtySqm());
+        diff(out, "หน่วยจำนวน", o.requestedUnit(), n.requestedUnit());
+        diff(out, "หน่วยจำนวน (basis)", o.requestedUnitBasis(), n.requestedUnitBasis());
+        diff(out, "ก่อนเผื่อ", o.piecesBeforeWastage(), n.piecesBeforeWastage());
+        diff(out, "หลังเผื่อ", o.piecesAfterWastage(), n.piecesAfterWastage());
+        diff(out, "กล่อง", o.boxes(), n.boxes());
+        diff(out, "วิธีกรอกจำนวน", o.quantityMode(), n.quantityMode());
+        diff(out, "พื้นที่", o.areaSqm(), n.areaSqm());
+        diff(out, "จำนวนแผ่น", o.piecesInput(), n.piecesInput());
+        diff(out, "เผื่อ", o.wastageMode() + "/" + o.wastageValue(), n.wastageMode() + "/" + n.wastageValue());
+        diff(out, "แผ่น/กล่อง", o.piecesPerBox(), n.piecesPerBox());
+        diff(out, "ตร.ม./กล่อง", o.sqmPerBox(), n.sqmPerBox());
+        diff(out, "ปัดเต็มกล่อง", o.roundToFullBox(), n.roundToFullBox() == null || n.roundToFullBox());
+        diff(out, "ประเภทจำนวน", o.quantityType(), n.quantityType());
+        diff(out, "วันที่ต้องการ", o.targetDeliveryDate(), n.targetDeliveryDate());
+        diff(out, "สถานที่ส่ง", o.deliveryLocation(), n.deliveryLocation());
+        diff(out, "ข้อกำหนดพิเศษ", o.specialRequirement(), n.specialRequirement());
+        diff(out, "ประเทศต้นทาง", o.originCountry(), n.originCountry());
+        diff(out, "ประเทศต้นทาง (ระบุ)", o.originCountryOther(), n.originCountryOther());
+        diff(out, "ระยะเวลานำเข้า", o.leadTimeMinDays() + "-" + o.leadTimeMaxDays(),
+            n.leadTimeMinDays() + "-" + n.leadTimeMaxDays());
+        diff(out, "สกุลเงิน", o.requestedCurrency(), n.requestedCurrency());
+        diff(out, "หน่วยราคา", o.requestedPriceUnitBasis(), n.requestedPriceUnitBasis());
+        return out;
+    }
+
+    private static void diff(List<String> out, String label, Object a, Object b) {
+        if (a instanceof BigDecimal x && b instanceof BigDecimal y ? x.compareTo(y) != 0
+                : !java.util.Objects.equals(blankToNull(a), blankToNull(b))) {
+            out.add(label);
+        }
+    }
+
+    private static Object blankToNull(Object v) {
+        return v instanceof String s && s.isBlank() ? null : v;
+    }
+
     /** Once the customer's order is confirmed (payment track started) no new pricing round may start on the deal. */
     private static void requireOrderNotConfirmed(TicketSummaryDto ticket) {
-        if (ticket.paymentStatus() != null) {
+        if (ticket != null && ticket.paymentStatus() != null) {
             throw new ApiException(HttpStatus.CONFLICT,
                 "ยืนยันคำสั่งซื้อของงานนี้แล้ว จึงเริ่มรอบราคาใหม่ไม่ได้ — การเปลี่ยนแปลงหลังยืนยันต้องทำเป็นการแก้ไขคำสั่งซื้อ");
         }
@@ -610,7 +776,7 @@ public class PricingRequestService {
             throw new ApiException(HttpStatus.CONFLICT,
                 "สร้าง revision จากการเปลี่ยนแปลงของลูกค้าได้เฉพาะจากคำขอราคาที่ยื่นและยังดำเนินการอยู่เท่านั้น");
         }
-        TicketSummaryDto ticket = requireTicket(parent.ticketId());
+        TicketSummaryDto ticket = ticketOrNull(parent);
         requireActive(ticket);
         requireOrderNotConfirmed(ticket);
         validateClientRequestId(request.clientRequestId());
@@ -639,7 +805,7 @@ public class PricingRequestService {
         // recipient itself.
         requireUnchangedRecipientType(request.recipientType(), parent.recipientType());
         validateRecipientIdentifiable(request.recipientContactId(), request.recipientLabel());
-        validateRecipientContactBelongsToCustomer(request.recipientContactId(), ticket);
+        validateRecipientContactBelongsToCustomer(request.recipientContactId(), ticket, parent.partyId());
         validateCurrency(request.targetCurrency());
         validateHeaderTerms(request.paymentTermMode(), request.creditDays(),
             request.printedByDisplayId(), request.salesRepDisplayId());
@@ -721,7 +887,7 @@ public class PricingRequestService {
             throw new ApiException(HttpStatus.CONFLICT,
                 "แนบไฟล์ได้เฉพาะเมื่อคำขอราคายังเป็นแบบร่างเท่านั้น");
         }
-        TicketSummaryDto ticket = requireTicket(summary.ticketId());
+        TicketSummaryDto ticket = ticketOrNull(summary);
         requireActive(ticket);
         FileStorageService.StoredFile stored = fileStorage.store("pricing-request", id, file, Set.of());
         // The disk copy above is NOT part of this transaction. saveAttachment and addEvent below can both still fail,
@@ -813,7 +979,10 @@ public class PricingRequestService {
 
     /** Internal cascade: when a deal reaches a terminal lifecycle state (lost or cancelled — see
      * TicketService.markLost/cancel), any pricing requests still open on it can never be priced, so they are
-     * cancelled here too rather than left stranded in the Import queue forever. */
+     * cancelled here too rather than left stranded in the Import queue forever.
+     *
+     * <p>{@code ORDER_CONFIRMED}: the customer ordered from a direct quotation while a request was still open (request
+     * #129), so that price is no longer needed. {@code reason} is then the whole sentence import reads. */
     @Transactional
     public CancelOpenForTicketResult cancelOpenForTicket(long ticketId, String reason, DeadDealCause cause,
                                                          UserPrincipal actor) {
@@ -825,7 +994,8 @@ public class PricingRequestService {
         int cancelledCount = 0;
         List<Long> abandonedIds = new ArrayList<>();
         // A deal with an ISSUED IR already tells import via DEAL_LOST / DEAL_CANCELLED: one notice, not two.
-        boolean importToldByDealNotice = tickets.hasIssuedImportRequest(ticketId);
+        boolean orderConfirmed = cause == DeadDealCause.ORDER_CONFIRMED;
+        boolean importToldByDealNotice = !orderConfirmed && tickets.hasIssuedImportRequest(ticketId);
         for (Long id : openIds) {
             boolean settled = false;
             for (int attempt = 1; attempt <= CANCEL_MAX_ATTEMPTS; attempt++) {
@@ -841,6 +1011,11 @@ public class PricingRequestService {
                 if (PricingRequestStatus.CANCELLED.equals(summary.status())) {
                     // Already cancelled by whatever raced us — the wanted end state already holds. Not a new cancellation of ours,
                     // so it does not add to cancelledCount, but it is settled, not abandoned.
+                    settled = true;
+                    break;
+                }
+                if (orderConfirmed && PricingRequestStatus.SUPERSEDED.equals(summary.status())) {
+                    // The deal lives on, so a replaced round keeps its own history.
                     settled = true;
                     break;
                 }
@@ -863,7 +1038,7 @@ public class PricingRequestService {
                     // superseded parent was already told "รอบแก้ไขใหม่", a quotation-issued one is finished.
                     if (IMPORT_LIVE_STATUSES.contains(summary.status()) && !importToldByDealNotice) {
                         notifyAssignedImport(summary, actor, PricingRequestEventKind.PRICING_REQUEST_CANCELLED,
-                            (cause == DeadDealCause.LOST ? "ดีลถูกบันทึกว่าเสียงาน" : "ดีลถูกยกเลิก")
+                            (orderConfirmed ? reason : cause == DeadDealCause.LOST ? "งานถูกบันทึกว่าเสียงาน" : "งานถูกยกเลิก")
                                 + " — คำขอราคา " + summary.requestCode() + " จึงถูกยกเลิกอัตโนมัติ",
                             STOP_REQUEST_LINE);
                     }
@@ -970,7 +1145,7 @@ public class PricingRequestService {
     }
 
     /** Why a deal's open requests are being cascade-cancelled: it was marked lost, or cancelled. */
-    public enum DeadDealCause { LOST, CANCELLED }
+    public enum DeadDealCause { LOST, CANCELLED, ORDER_CONFIRMED }
 
     /** Statuses in which Import (or the CEO, on Import's factory work) still has a live request. */
     private static final Set<String> IMPORT_LIVE_STATUSES = Set.of(
@@ -1005,7 +1180,37 @@ public class PricingRequestService {
             .summary();
     }
 
+    /** The request's job, or null while it has none yet. */
+    private TicketSummaryDto ticketOrNull(PricingRequestSummaryDto summary) {
+        return summary.ticketId() == null ? null : requireTicket(summary.ticketId());
+    }
+
+    /** Same rule every create/link path applies to a job: its owner or keyer, or a holder of the all-documents grant. */
+    private long requestOwner(Long ticketId, Long ownerEmployeeId, UserPrincipal actor) {
+        if (ownerEmployeeId == null || ownerEmployeeId == actor.id()) {
+            return actor.id();
+        }
+        if (ticketId != null || !tickets.holdsAllSalesDocumentsGrant(actor)) {
+            throw new ApiException(HttpStatus.FORBIDDEN, "ไม่มีสิทธิ์สร้างคำขอราคาแทนพนักงานขายคนอื่น");
+        }
+        if (!tickets.isEligibleDealOwner(ownerEmployeeId)) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "ผู้ที่เลือกไม่สามารถเป็นเจ้าของคำขอราคาได้");
+        }
+        return ownerEmployeeId;
+    }
+
+    private boolean canActOnDeal(TicketSummaryDto ticket, UserPrincipal actor) {
+        return canActOnDeal(ticket.createdById(), ticket.keyedById(), actor);
+    }
+
+    private boolean canActOnDeal(long createdById, Long keyedById, UserPrincipal actor) {
+        return DealOwnership.isOwnerOrKeyer(createdById, keyedById, actor.id()) || tickets.holdsAllSalesDocumentsGrant(actor);
+    }
+
     private void requireActive(TicketSummaryDto ticket) {
+        if (ticket == null) {
+            return;
+        }
         if (!DealLifecycle.ACTIVE.equals(ticket.lifecycle())) {
             throw new ApiException(HttpStatus.CONFLICT,
                 "งานไม่ได้อยู่ในสถานะ ACTIVE (" + ticket.lifecycle() + ") จึงสร้าง/แก้ไขคำขอราคาไม่ได้");
@@ -1063,7 +1268,7 @@ public class PricingRequestService {
         // printedByDisplayId/salesRepDisplayId must be checked before the repository: an unknown id
         // would 500 on the sales.pricing_request FK constraint instead of a clean 400, and an
         // active-but-ineligible employee (any id at all, sales division or not, holding no
-        // can_create_quotation grant) would be silently accepted.
+        // CREATE_QUOTATION grant) would be silently accepted.
         // requireEligibleDisplayEmployeeId reuses the exact eligibility predicate
         // direct-deal's DealQuotationService#requireEligibleDisplayEmployeeId already enforces for
         // the identically-named fields on sales.quotation (see
@@ -1351,7 +1556,7 @@ public class PricingRequestService {
             request.targetCurrency(), request.note(), request.clientRequestId(),
             request.paymentTermMode(), request.creditDays(), request.validityDays(),
             request.printedByDisplayId(), request.salesRepDisplayId(), request.deptCode(),
-            request.unitCode(), request.omitContactHonorific(), items);
+            request.unitCode(), request.omitContactHonorific(), items, request.partyId(), request.ownerEmployeeId());
     }
 
     private UpdatePricingRequestRequest withResolvedItems(UpdatePricingRequestRequest request,
@@ -1392,13 +1597,19 @@ public class PricingRequestService {
         }
     }
 
+    /** The actor's own request already created under this clientRequestId, if any (AddOnPricingRequestService's retry guard). */
+    public java.util.Optional<PricingRequestDetailDto> findOwnByClientRequestId(String clientRequestId, UserPrincipal actor) {
+        PricingRequestSummaryDto existing = existingForClientRequest(actor.id(), validateClientRequestId(clientRequestId));
+        return existing == null ? java.util.Optional.empty() : java.util.Optional.of(detail(existing.id()));
+    }
+
     private PricingRequestSummaryDto existingForClientRequest(long requestedBy, String clientRequestId) {
         var existing = requests.findByClientRequestId(requestedBy, clientRequestId);
         return existing == null ? null : existing.orElse(null);
     }
 
-    private PricingRequestSummaryDto requireSameTicket(PricingRequestSummaryDto existing, long ticketId) {
-        if (existing.ticketId() != ticketId) {
+    private PricingRequestSummaryDto requireSameTicket(PricingRequestSummaryDto existing, Long ticketId) {
+        if (!java.util.Objects.equals(existing.ticketId(), ticketId)) {
             throw new ApiException(HttpStatus.CONFLICT,
                 "clientRequestId นี้ถูกใช้ไปแล้วกับงานอื่น");
         }
@@ -1414,15 +1625,37 @@ public class PricingRequestService {
             + ": ต้องระบุสินค้าที่ต้องการเสนอราคา (เลือกจากรายการในงาน หรือระบุรุ่น/รายละเอียด)";
     }
 
+    /** A named contractor must be on this deal, still in the running, and in the role the request is addressed to. */
+    private void validateParty(long ticketId, Long partyId, String recipientType) {
+        if (partyId == null) {
+            return;
+        }
+        PricingRequestRepository.RequestParty party = requests.findParty(ticketId, partyId)
+            .orElseThrow(() -> new ApiException(HttpStatus.BAD_REQUEST, "ไม่พบผู้รับเหมารายนี้ในงาน"));
+        if (!party.role().equals(recipientType)) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "ผู้รับคำขอราคาไม่ตรงกับรายที่เลือก");
+        }
+        if (Set.of("NOT_AWARDED", "WITHDRAWN", "AWARDED_SPLIT").contains(party.status())) {
+            throw new ApiException(HttpStatus.CONFLICT, "ผู้รับเหมารายนี้ไม่ได้อยู่ในการประมูลแล้ว จึงขอราคาให้ไม่ได้");
+        }
+    }
+
     /** Part 2 of the review-remediation plan: a recipientContactId must belong to the SAME customer as the deal
      * itself — otherwise a pricing request on Customer A's deal could name Customer B's contact, which would later
-     * put the wrong recipient on a quotation. */
-    private void validateRecipientContactBelongsToCustomer(Long recipientContactId, TicketSummaryDto ticket) {
-        if (recipientContactId == null || ticket.customerId() == null) {
+     * put the wrong recipient on a quotation.
+     *
+     * <p>{@code partyId}: a request for one contractor takes THAT contractor's contacts, not the deal customer's. */
+    private void validateRecipientContactBelongsToCustomer(Long recipientContactId, TicketSummaryDto ticket, Long partyId) {
+        if (recipientContactId == null || ticket == null) {
+            return;
+        }
+        Long customerId = partyId == null ? ticket.customerId()
+            : requests.findParty(ticket.id(), partyId).map(PricingRequestRepository.RequestParty::customerId).orElse(null);
+        if (customerId == null) {
             return;
         }
         ContactDto contact = contacts.findById(recipientContactId).orElse(null);
-        if (contact == null || contact.customerId() != ticket.customerId()) {
+        if (contact == null || contact.customerId() != customerId) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "ผู้รับที่เลือกไม่ได้อยู่ในลูกค้าของงานนี้");
         }
     }
@@ -1443,8 +1676,8 @@ public class PricingRequestService {
         }
     }
 
-    private void validateSourceItemsBelongToTicket(long ticketId, List<PricingRequestItemRequest> items) {
-        List<Long> validItemIds = requests.findItemIdsForTicket(ticketId);
+    private void validateSourceItemsBelongToTicket(Long ticketId, List<PricingRequestItemRequest> items) {
+        List<Long> validItemIds = ticketId == null ? List.of() : requests.findItemIdsForTicket(ticketId);
         for (PricingRequestItemRequest item : items) {
             Long sourceTicketItemId = item.sourceTicketItemId();
             if (sourceTicketItemId != null && !validItemIds.contains(sourceTicketItemId)) {

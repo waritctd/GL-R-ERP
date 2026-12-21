@@ -47,17 +47,34 @@ Code pointers are short. `hr/<package>` means `backend/src/main/java/th/co/glr/h
 | 32 | Finance workspace and receipts import | Finance | existing |
 | 33 | Add on orders | Slice 1 | planned |
 | 34 | Document generators follow the quotation editor | Slice 2 | planned |
-| 35 | Weekly report replacement | Slice 3 | planned |
+| 35 | Weekly report replacement | Slice 3 | in-progress |
 | 36 | Import adds or moves a line on a contacted factory | Slice 4 | in-progress |
+| 37 | Import treasury (การเงินนำเข้า) | Import and fulfilment | in-progress |
+| 38 | การขนส่ง tidy up: one switch, clear round names, lighter deal tab | Import and fulfilment | in-progress |
+| 39 | Remove the order of work guards from the sales flow | Slice 5 | in-progress |
+| 40 | Money and delivery work lists (requests #136 and #140) | Slice 6 | done |
+| 41 | Goods issue, loan and return documents (request #140) | Slice 6 | planned |
+| 42 | การรับเงิน opens the source document (request #136) | Slice 6 | done |
+| 43 | The remaining invoice deducts a deposit taken outside the portal | Slice 7 | done |
+| 44 | Speed measurements and a 10 times test database | Slice 8 | in-progress |
+| 45 | Lighter first open | Slice 8 | planned |
+| 46 | Database indexes for the lookups we really do | Slice 8 | planned |
+| 47 | The งาน list, page by page | Slice 9 | planned |
+| 48 | Finding a งาน in a form | Slice 9 | planned |
+| 49 | The ใบเสนอราคา list, page by page | Slice 9 | planned |
+| 50 | การรับเงิน and การขนส่ง, page by page | Slice 9 | planned |
+| 51 | Dashboard figures worked out by the server | Slice 10 | planned |
+| 52 | ส่งของออก works out each round once | Slice 8 | planned |
 
 ## Epics
 
 - [Platform](platform.md): features 1 to 9, all existing.
 - [HR](hr.md): features 10 to 15, all existing.
 - [Payroll](payroll.md): features 16 to 19, all existing.
-- [Sales](sales.md): features 20 to 26 existing, 33 to 35 planned, 36 in progress.
-- [Import and fulfilment](import-fulfilment.md): features 27 to 29 existing, 30 in progress.
+- [Sales](sales.md): features 20 to 26 existing, 33, 34 and 41 planned, 35, 36 and 39 in progress, 40, 42 and 43 done.
+- [Import and fulfilment](import-fulfilment.md): features 27 to 29 existing, 30, 37 and 38 in progress.
 - [Finance](finance.md): features 31 and 32, both existing.
+- [Speed and growth](performance.md): feature 44 in progress, 45 to 52 planned.
 
 ## Deferred
 

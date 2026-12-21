@@ -5,6 +5,9 @@ import { Modal } from '../../components/common/Modal.jsx';
 import { SafeForm } from '../../components/common/SafeForm.jsx';
 import { StatusBadge } from '../../components/common/StatusBadge.jsx';
 import { ThaiDateInput } from '../../components/common/ThaiDateInput.jsx';
+import { PHONE_PAD, PhoneCallout, PhoneCard, PhoneKv } from '../../components/common/phone.jsx';
+import { useIsMobile } from '../../hooks/useIsMobile.js';
+import { formatThaiDate } from '../../utils/format.js';
 
 /** Create/edit modal for one hr.holiday row. `onUseExisting` is present only for the 409 case: it lets the
  * caller offer "แก้ไขรายการเดิม" right where the conflict was discovered. */
@@ -16,6 +19,7 @@ export function HolidayFormModal({
   busy,
   formError,
   onUseExisting,
+  onDelete,
   onClose,
   onSubmit,
 }) {
@@ -25,6 +29,7 @@ export function HolidayFormModal({
   const [nameError, setNameError] = useState('');
 
   const isEdit = mode === 'edit';
+  const isMobile = useIsMobile();
 
   function handleSubmit(event) {
     event.preventDefault();
@@ -54,7 +59,7 @@ export function HolidayFormModal({
   return (
     <Modal
       title={isEdit ? 'แก้ไขวันหยุด' : 'เพิ่มวันหยุดบริษัท'}
-      subtitle={isEdit ? `วันที่ ${initialDate}` : undefined}
+      subtitle={isEdit ? `วันที่ ${isMobile ? formatThaiDate(initialDate) : initialDate}` : undefined}
       onClose={busy ? undefined : onClose}
       footer={(
         <>
@@ -66,7 +71,12 @@ export function HolidayFormModal({
       )}
     >
       <SafeForm id="holiday-form" onSubmit={handleSubmit} className="grid gap-3.5">
-        {isEdit ? (
+        {isEdit && isMobile ? (
+          <PhoneCard className={PHONE_PAD}>
+            <PhoneKv label="แหล่งที่มาปัจจุบัน">{source === 'BANK' ? 'ธนาคารแห่งประเทศไทย (BANK)' : 'วันหยุดบริษัท (COMPANY)'}</PhoneKv>
+          </PhoneCard>
+        ) : null}
+        {isEdit && !isMobile ? (
           <div>
             <span className="mb-1 block text-xs font-bold text-text-muted">แหล่งที่มาปัจจุบัน</span>
             <StatusBadge tone={source === 'BANK' ? 'info' : 'neutral'}>
@@ -75,7 +85,7 @@ export function HolidayFormModal({
           </div>
         ) : null}
 
-        <FormField label="วันที่" htmlFor="holiday-date" error={dateError} required>
+        <FormField phoneMarks="paren" label="วันที่" htmlFor="holiday-date" error={dateError} required>
           <ThaiDateInput
             id="holiday-date"
             value={holidayDate}
@@ -84,7 +94,7 @@ export function HolidayFormModal({
           />
         </FormField>
 
-        <FormField label="ชื่อวันหยุด" htmlFor="holiday-name" error={nameError} required>
+        <FormField phoneMarks="paren" label="ชื่อวันหยุด" htmlFor="holiday-name" requiredNote="ไม่เกิน 500 ตัวอักษร" hint={isMobile ? 'ตัวอย่างชื่อ: วันหยุดชดเชยสงกรานต์' : undefined} error={nameError} required>
           <input
             id="holiday-name"
             type="text"
@@ -95,6 +105,12 @@ export function HolidayFormModal({
           />
         </FormField>
 
+        {isEdit && isMobile && source === 'BANK' ? (
+          <PhoneCallout tone="warn" icon="triangleAlert">
+            การแก้ไขชื่อจะเปลี่ยนแหล่งที่มาเป็น “วันหยุดบริษัท (COMPANY)” อย่างถาวร การดึงข้อมูลจาก ธปท. ครั้งต่อไปจะไม่เขียนทับวันที่นี้อีก
+          </PhoneCallout>
+        ) : null}
+
         {formError ? (
           <div className="grid gap-2 rounded-md border border-danger-border bg-surface p-3">
             <p role="alert" className="m-0 text-xs font-bold text-danger">{formError}</p>
@@ -104,6 +120,9 @@ export function HolidayFormModal({
               </Button>
             ) : null}
           </div>
+        ) : null}
+        {isEdit && isMobile && onDelete ? (
+          <Button type="button" variant="danger" className="min-h-12 w-full !text-danger-dark" onClick={onDelete} disabled={busy}>ลบวันหยุดนี้</Button>
         ) : null}
       </SafeForm>
     </Modal>

@@ -14,8 +14,8 @@ import { apiSessionFor, apiWrite, disposeSessions } from './helpers/api.js';
 // LeaveRequestPage.jsx or ReviewQueueTab.jsx at all, so this file does not duplicate it.
 //
 // HOW A WARNING IS RAISED: PERSONAL (ลากิจ) requires 1 day of advance notice, VACATION (ลาพักร้อน)
-// requires 3 -- see V116__leave_type_rule_columns.sql. A same-day PERSONAL request on a weekday
-// (or a next-working-day VACATION one on a weekend, see NOTICE_SHORT) therefore always
+// requires 3 -- see V116__leave_type_rule_columns.sql. A PERSONAL request on the first working day
+// on or after today (see NOTICE_SHORT) therefore always
 // trips ADVANCE_NOTICE (WARN_UNPAID_ALL, LeaveRuleCode.java) for the seeded `employee` persona,
 // whose hire_date (V139) is three years back -- well past every other categorical gate (probation,
 // min-service, once-per-employment), so ADVANCE_NOTICE is the ONE gate this persona can trip via a
@@ -33,7 +33,7 @@ const OWNER_ROLE = 'employee'; // DEMO-EMP01
 // Design tokens actually rendered for each LeaveRulePanel tone (frontend/src/index.css) -- read as real
 // computed `color` on the panel's own heading (`style.accent`, LeaveRulePanel.jsx), never as a class-name
 // match.
-const DANGER_HEADING_COLOR = 'rgb(220, 38, 38)'; // --color-danger
+const DANGER_HEADING_COLOR = 'rgb(185, 28, 28)'; // --color-danger-dark, the desktop note
 
 /** Today in Asia/Bangkok, the zone the app runs leave periods in (mirrors write-leave-review.spec.js). */
 function todayInBangkok() {
@@ -92,42 +92,33 @@ function firstWorkingDayOnOrAfterToday() {
   throw new Error('no Mon-Fri day found within 10 days of today');
 }
 
-/** Today in Asia/Bangkok is a Saturday or Sunday. */
-function weekendInBangkok() {
-  const dow = new Date(`${todayInBangkok()}T00:00:00Z`).getUTCDay();
-  return dow === 0 || dow === 6;
-}
-
 /**
- * A one-working-day request that is short of its type's advance notice, so ADVANCE_NOTICE fires.
+ * A one-working-day PERSONAL request that is short of its 1 day of notice, so ADVANCE_NOTICE fires.
  *
- * Notice counts the employee's WORKING days after today up to the leave's first working day
- * (LeaveService). On a weekday a PERSONAL request starting today has 0
- * days -- under PERSONAL's 1. On a Sat/Sun there is no such PERSONAL request: the earliest working
- * day is Monday, and Monday itself already counts as 1 day of notice. So on a weekend this uses
- * VACATION (3 days' notice) on that Monday instead: 1 < 3, the same warning and pay consequence.
+ * Notice counts the employee's WORKING days after today and before the leave starts (LeaveService).
+ * The first working day on or after today has none: today on a weekday, Monday on a weekend.
  */
-const NOTICE_SHORT = weekendInBangkok()
-  ? { typeCode: 'VACATION', typeNameTh: 'ลาพักร้อน', date: firstWorkingDayOnOrAfterToday() }
-  : { typeCode: 'PERSONAL', typeNameTh: 'ลากิจ', date: todayInBangkok() };
+const NOTICE_SHORT = { typeCode: 'PERSONAL', typeNameTh: 'ลากิจ', date: firstWorkingDayOnOrAfterToday() };
 
 // ── Composer navigation helpers ─────────────────────────────────────────────
 
+// The suite runs at Desktop Chrome width, where /leave/new is ONE page (no steps): the pre-submit check sits in
+// the right rail and follows the form.
 async function gotoComposer(page) {
   await page.goto('/leave/new');
-  await expect(page.getByRole('heading', { name: /เลือกประเภทการลา/ })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1, name: 'ยื่นคำขอลา' })).toBeVisible();
 }
 
-/** Step 1: pick a type by its exact Thai name and advance to step 2. */
-async function chooseTypeAndAdvance(page, typeNameTh) {
-  await page.getByRole('button', { name: typeNameTh, exact: true }).click();
-  await page.getByRole('button', { name: 'ถัดไป', exact: true }).click();
-  await expect(page.getByRole('heading', { name: /วันที่และรายละเอียด/ })).toBeVisible();
+/** Pick a type by its Thai name; the card's accessible name also carries the remaining balance. */
+async function chooseType(page, typeNameTh) {
+  const card = page.getByRole('group', { name: 'ประเภทการลา' }).getByRole('button', { name: new RegExp(`^${typeNameTh}`) });
+  await card.click();
+  await expect(card).toHaveAttribute('aria-pressed', 'true');
 }
 
-/** Step 2: set dates (defaults are already today/today -- only call this to change them), fill the required
- * reason, and optionally set the PERSONAL purpose select. */
-async function fillStep2({
+/** Set dates (defaults are today/today -- only call this to change them), fill the required reason, and
+ * optionally set the PERSONAL purpose select. */
+async function fillDetails({
   page, startDate, endDate, reason, purposeCode,
 }) {
   if (startDate) await page.locator('#leave-start-date').fill(startDate);
@@ -136,17 +127,10 @@ async function fillStep2({
   await page.locator('#leave-reason').fill(reason);
 }
 
-/** Step 2 -> Step 3, waiting for the terminal FULL preview to resolve past its skeleton. */
-async function advanceToStep3(page) {
-  await page.getByRole('button', { name: 'ถัดไป: ตรวจสอบก่อนส่ง', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'ตรวจสอบก่อนส่ง' })).toBeVisible();
-  await expect(page.getByLabel('กำลังตรวจสอบคำขอ')).toHaveCount(0);
-}
-
 /** The real computed heading colour of a rendered LeaveRulePanel, located by its RULE_META label text
- * (`getByText`, never a class name -- see this file's header). */
-function panelHeadingColor(page, label) {
-  return page.getByText(label, { exact: true }).evaluate((el) => getComputedStyle(el).color);
+ * (never a class name -- see this file's header). */
+function panelHeadingColor(heading) {
+  return heading.evaluate((el) => getComputedStyle(el).color);
 }
 
 /** Neither MyLeaveTab nor ReviewQueueTab passes `searchable` to DataTable, so there is no search box to filter
@@ -175,19 +159,18 @@ test.describe('leave composer: a BLOCK gate still blocks (contrast case)', () =>
 
       await loginAs(page, OWNER_ROLE);
       await gotoComposer(page);
-      await chooseTypeAndAdvance(page, 'ลากิจ'); // PERSONAL -- CONTIGUOUS_LEAVE_PAIR's other half
-      await fillStep2({
+      await chooseType(page, 'ลากิจ'); // PERSONAL -- CONTIGUOUS_LEAVE_PAIR's other half
+      await fillDetails({
         page, startDate: personalDay, endDate: personalDay,
         reason: 'e2e-real: case5 contiguous-block PERSONAL attempt',
       });
-      await advanceToStep3(page);
-
+      const check = page.getByRole('complementary', { name: 'ตรวจสอบก่อนส่ง' });
       const label = 'ลาต่อเนื่องกับวันลาอื่น';
-      await expect(page.getByText(label, { exact: true })).toBeVisible();
       // BLOCK renders inside role="alert" (step3Blocking) -- the structural contrast with the WARN_UNPAID_* path,
-      // which never gets that wrapper.
-      await expect(page.getByRole('alert').getByText(label, { exact: true })).toBeVisible();
-      expect(await panelHeadingColor(page, label)).toBe(DANGER_HEADING_COLOR);
+      // which never gets that wrapper. The same note may also sit beside its field, so scope to the check rail.
+      const blocked = check.getByRole('alert').getByText(label, { exact: true });
+      await expect(blocked).toBeVisible();
+      expect(await panelHeadingColor(blocked)).toBe(DANGER_HEADING_COLOR);
 
       await expect(page.getByRole('button', { name: /ส่งคำขอ/ })).toBeDisabled();
     } finally {

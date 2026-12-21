@@ -1,10 +1,17 @@
-const thaiMonths = ['ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.', 'ก.ค.', 'ส.ค.', 'ก.ย.', 'ต.ค.', 'พ.ย.', 'ธ.ค.'];
+export const thaiMonths = ['ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.', 'ก.ค.', 'ส.ค.', 'ก.ย.', 'ต.ค.', 'พ.ย.', 'ธ.ค.'];
 
 export function formatThaiDate(value) {
   if (!value) return '-';
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return '-';
   return `${date.getDate()} ${thaiMonths[date.getMonth()]} ${date.getFullYear() + 543}`;
+}
+
+/** "21 ธ.ค. 2569 10:42", in Bangkok time. */
+export function formatThaiDateTime(value) {
+  if (!value || Number.isNaN(new Date(value).getTime())) return '-';
+  const day = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Bangkok' }).format(new Date(value));
+  return `${formatThaiDate(`${day}T12:00:00`)} ${formatBangkokTime(value)}`;
 }
 
 // Buddhist-era month/year for an `<input type="month">` value ("YYYY-MM"); display only.
@@ -84,6 +91,11 @@ export function greetingName(name) {
   return THAI_HONORIFICS.some((title) => trimmed.startsWith(title)) ? trimmed : `คุณ${trimmed}`;
 }
 
+/** The server's initials, unless it built them from the "-" it stores for a blank English name. */
+export function employeeInitials(employee, name) {
+  return employee?.initials && employee.initials !== '-' ? employee.initials : initialsFromName(name || employee?.nameTh);
+}
+
 export function initialsFromName(name = '') {
   return name
     .split(/\s+/)
@@ -114,6 +126,13 @@ export const ROLE_LABEL_KEYS = Object.keys(ROLE_LABELS);
 // What the person is shown as: operator is a display identity layered over the permission role.
 export function displayRole(user) {
   return user?.operator ? 'operator' : user?.role;
+}
+
+/** The label under the product name. Display only: a QC person the portal treats as a sales rep (by their quotation grant)
+ * still reads as QC. */
+export function headerRoleLabel(user, employee) {
+  if (user?.role === 'sales' && !user.operator && employee?.divisionTh?.startsWith('QC')) return 'QC';
+  return roleLabel(displayRole(user));
 }
 
 export function roleLabel(role) {
@@ -462,7 +481,7 @@ export function dealLifecycleLabel(value) {
   const map = {
     ACTIVE:      { label: 'กำลังดำเนินการ', tone: 'success' },
     ON_HOLD:     { label: 'พักไว้ชั่วคราว', tone: 'warning' },
-    DORMANT:     { label: 'พักยาว (dormant)', tone: 'neutral' },
+    DORMANT:     { label: 'พักยาว', tone: 'neutral' },
     CLOSED_LOST: { label: 'เสียงาน', tone: 'danger' },
     CANCELLED:   { label: 'ยกเลิก', tone: 'danger' },
     COMPLETED:   { label: 'เสร็จสมบูรณ์', tone: 'success' },
@@ -593,6 +612,7 @@ export function depositNoticeStatusLabel(value) {
     DRAFT: { label: 'ฉบับร่าง', tone: 'neutral' },
     ISSUED: { label: 'ออกแล้ว', tone: 'success' },
     SUPERSEDED: { label: 'ถูกแทนที่', tone: 'neutral' },
+    CANCELLED: { label: 'ยกเลิก', tone: 'danger' },
   };
   return map[value] ?? { label: value || '-', tone: 'neutral' };
 }
@@ -616,6 +636,8 @@ export function payrollStatusLabel(status) {
     PROCESSED: { label: 'ประมวลผลแล้ว', tone: 'success' },
     CLOSED: { label: 'ปิดรอบ', tone: 'neutral' },
     VOID: { label: 'ยกเลิก', tone: 'danger' },
+    // Paid outside the ERP, loaded only so payslips can be downloaded (backend PayrollPeriodStatus).
+    HISTORICAL: { label: 'ข้อมูลย้อนหลัง', tone: 'neutral' },
   };
   return map[status] ?? { label: status || '-', tone: 'neutral' };
 }

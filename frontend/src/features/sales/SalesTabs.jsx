@@ -11,15 +11,15 @@ const DEAL_LIST_TAB = { path: '/tickets', label: 'งานทั้งหมด
 
 const PRICING_QUEUE_TAB = { path: '/pricing-requests', label: 'คิวขอราคา' };
 
-export function SalesTabs({ role }) {
+export function SalesTabs({ role, salesSupport = false }) {
   // Import's cross-deal PricingRequest queue is its own tab, shown only to roles that may view it
-  // (import/ceo/sales_manager) — mirrors ROLE_PERMISSIONS.canViewPricingRequestQueue / app/permissions.js
+  // (import/ceo/sales_manager, and Sales Support by the 2026-12-09 ruling) — mirrors ROLE_PERMISSIONS.canViewPricingRequestQueue / app/permissions.js
   // PATH_GUARDS for '/pricing-requests'.
   const canViewPipeline = hasPermission(role, 'canViewDealPipeline');
   const pipelineTabs = canViewPipeline ? [DEAL_LIST_TAB] : [];
   // Phase A: import's day starts at the pricing queue, not the deal list, so it leads the tab order when both
   // are present.
-  const canViewQueue = hasPermission(role, 'canViewPricingRequestQueue');
+  const canViewQueue = hasPermission(role, 'canViewPricingRequestQueue') || salesSupport;
   const tabs = canViewQueue
     ? (role === 'import' ? [PRICING_QUEUE_TAB, ...pipelineTabs] : [...pipelineTabs, PRICING_QUEUE_TAB])
     : pipelineTabs;

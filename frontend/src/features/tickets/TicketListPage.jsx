@@ -4,7 +4,7 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tansta
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { api, ROLE_PERMISSIONS } from '../../api/index.js';
 import { queryKeys } from '../../api/queryKeys.js';
-import { isOversightReader } from '../../app/permissions.js';
+import { isOversightReader, isSalesSupport } from '../../app/permissions.js';
 import { Button } from '../../components/common/Button.jsx';
 import { DataTable } from '../../components/common/DataTable.jsx';
 import { Icon } from '../../components/common/Icon.jsx';
@@ -604,8 +604,8 @@ function buildDealColumns({ role, isManagerView, catalog }) {
           </Link>
           <span className="block truncate text-2xs text-text-muted">
             {[deal.projectName, deal.code].filter(Boolean).join(' · ')}
-            {deal.orderCount > 1 ? <span className="text-xs font-bold text-text-secondary">{` · ${deal.orderCount} ออเดอร์`}</span> : null}
           </span>
+          {deal.orderCount > 1 ? <span className="mt-0.5 inline-block w-fit self-start rounded-full bg-surface-subtle px-2 text-xs font-bold text-text-secondary">{`${deal.orderCount} ออเดอร์`}</span> : null}
         </span>
       ),
     },
@@ -1022,13 +1022,13 @@ export function TicketListPage({ user, showToast, viewSwitch = null }) {
 
   return (
     <div
-      className="grid w-full grid-cols-1 gap-[18px] min-w-0 max-w-[1320px] ticket-list-page"
+      className="grid w-full grid-cols-1 gap-[18px] min-w-0 max-w-page ticket-list-page"
       // `inert` removes the page behind the sheet from focus order, pointer hit-testing and the
       // accessibility tree. React 18 has no boolean-prop support for it, so the empty string emits
       // the bare HTML attribute; aria-hidden covers browsers without inert.
       {...(mobileSheetOpen ? { inert: '', 'aria-hidden': 'true' } : {})}
     >
-      <SalesTabs role={user.role} />
+      <SalesTabs role={user.role} salesSupport={isSalesSupport(user)} />
       <PageHeader
         title="งานทั้งหมด"
         subtitle="ติดตามงานตามขอบเขตบทบาทและตัวกรองที่เลือก"

@@ -9,6 +9,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -30,6 +31,7 @@ import th.co.glr.hr.ticket.DealLifecycle;
 import th.co.glr.hr.ticket.DepositPolicy;
 import th.co.glr.hr.ticket.PaymentReceiptDto;
 import th.co.glr.hr.ticket.PaymentTrack;
+import th.co.glr.hr.ticket.TicketAccessPolicy;
 import th.co.glr.hr.ticket.QuotationStatus;
 import th.co.glr.hr.ticket.TicketDto;
 import th.co.glr.hr.ticket.TicketEventKind;
@@ -70,6 +72,13 @@ public class DepositNoticeService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     void wirePrePortal(th.co.glr.hr.deliveryrequest.PrePortal prePortal) {
         this.prePortal = prePortal;
+    }
+
+    private th.co.glr.hr.deliveryrequest.OrderAutoConfirm orderAutoConfirm;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void wireOrderAutoConfirm(th.co.glr.hr.deliveryrequest.OrderAutoConfirm orderAutoConfirm) {
+        this.orderAutoConfirm = orderAutoConfirm;
     }
 
     /** An old (pre_portal) deal's order is confirmed by its first deposit notice or remaining invoice. */
@@ -154,6 +163,9 @@ public class DepositNoticeService {
         requireRole(actor, SALES_ROLES);
         requireTicketOwner(ticketId, actor);
         ensureOrderConfirmed(ticketId, actor); // before the row lock: the confirm takes advisory then row
+        if (orderAutoConfirm != null) {
+            orderAutoConfirm.ensureOrderConfirmed(ticketId, actor);
+        }
         // The ticket row lock BEFORE any state check, as DealQuotationService#undoOrderConfirmation holds it while it
         // deletes the deal's draft notices: without it a draft created concurrently survives the undo. Row lock only (the
         // undo takes the advisory lock first, then this one), so no lock order is reversed.
@@ -166,12 +178,6 @@ public class DepositNoticeService {
         });
         TicketSummaryDto s = requireApprovedTicket(ticketId, actor);
         requireActiveLifecycle(s);
-        // Both routes: a deal off the deposit path (a ไม่รับมัดจำ quotation, a waiver, a credit
-        // customer) has no deposit to bill, and issue() would refuse the draft anyway.
-        if (DepositPolicy.bypassesDepositNotice(s.depositPolicy())) {
-            throw new ApiException(HttpStatus.CONFLICT, "งานนี้ไม่ต้องเก็บมัดจำ (นโยบายมัดจำ "
-                + s.depositPolicy() + ") จึงสร้างใบแจ้งรับมัดจำไม่ได้");
-        }
 
         // Ticket route: the governing quotation (DepositNoticeRepository#findGoverningQuotation)
         // always supplies the percent. It supplies the lines, and with them the reference, unless
@@ -181,9 +187,6 @@ public class DepositNoticeService {
                 : docs.findGoverningQuotation(ticketId, chosenQuotationId)).orElse(null) : null;
         if (chosenQuotationId != null && governing == null && sourceDepositPercent == null) {
             throw new ApiException(HttpStatus.CONFLICT, "ใบเสนอราคานี้ใช้ออกใบแจ้งรับมัดจำไม่ได้");
-        }
-        if (governing != null && governing.depositPercent().signum() == 0) {
-            throw zeroDepositRefusal(governing.number());
         }
         List<DepositNoticeItemRequest> items = buildItemsFromRequest(req, ticketId);
         if (clientLines) items = echoOnly(items, List.of());
@@ -199,8 +202,13 @@ public class DepositNoticeService {
         // deal created through the pricing-request chain — only customerName had a ticket-summary fallback.
         // The customer is the one the referenced quotation is addressed to (a deal can hold several BUYER parties).
         String headerReference = req.reference() == null && linesFromGoverning ? governing.number() : req.reference();
+        // เรียน (feedback #74): a new version keeps the latest earlier notice's choice for the same quotation, else the
+        // default (see chooseNames).
+        IssueNames names = headerReference == null ? IssueNames.NONE : docs.findByTicket(ticketId).stream().findFirst()
+            .filter(prev -> headerReference.equals(prev.reference())).map(DepositNoticeDto::names)
+            .orElseGet(() -> chooseNames(null, IssueNames.Choice.KEEP, ticketId, headerReference));
         CustomerHeaderInfo header = resolveCustomerHeader(s, req.customerTaxId(), req.customerAddress(), req.projectName(),
-            ticketId, headerReference);
+            ticketId, headerReference, names.addresseeCustomerId());
 
         // The deposit percent is the one the
         // source quotation's PDF printed: a legacy quotation 50% (the constant its PDF prints), a
@@ -224,19 +232,15 @@ public class DepositNoticeService {
             notes, items, null, actor.id()
         );
 
-        long docId = docs.createDraft(ticketId, effective, items, actor.name());
+        long docId = docs.createDraft(ticketId, effective, items, actor.name(), names);
         return docs.findById(docId).orElseThrow();
-    }
-
-    /** The 409 both deposit routes give a ไม่รับมัดจำ (0%) quotation: there is no deposit to bill. */
-    public static ApiException zeroDepositRefusal(String quotationNumber) {
-        return new ApiException(HttpStatus.CONFLICT, "ใบเสนอราคา " + quotationNumber
-            + " ระบุไม่มีมัดจำ (ชำระเต็มจำนวน) จึงออกใบแจ้งยอดเงินรับมัดจำไม่ได้");
     }
 
     @Transactional
     public DepositNoticeDto update(long docId, DepositNoticeDraftRequest req, UserPrincipal actor) {
         requireRole(actor, SALES_ROLES);
+        // a round invoice edit takes the same lock: both check the remainder against each other. Re-read after it.
+        tickets.lockTicketForUpdate(requireEditable(docId).ticketId());
         DepositNoticeDto doc = requireEditable(docId);
         TicketSummaryDto summary = requireTicketOwner(doc.ticketId(), actor);
         requireActiveLifecycle(summary);
@@ -244,17 +248,21 @@ public class DepositNoticeService {
         // Sales may change the deposit percent on a DRAFT or an ISSUED notice (a SUPERSEDED one is refused by
         // requireEditable above). docs.update recomputes the amount from it. A request without a percent keeps the
         // notice's own.
+        // feedback #88: depositTotal = typed mode; else a percent = percent mode (typed cleared); neither keeps the stored.
+        BigDecimal typedTotal = req.depositTotal() != null ? req.depositTotal()
+            : req.depositPercent() != null ? null : doc.typedTotal();
         BigDecimal depositPercent = req.depositPercent() != null ? req.depositPercent() : doc.depositPercent();
-        if (depositPercent.signum() <= 0) {
+        boolean percentRules = typedTotal == null;
+        if (percentRules && depositPercent.signum() <= 0) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "เปอร์เซ็นต์มัดจำต้องมากกว่า 0");
         }
-        if (depositPercent.compareTo(BigDecimal.ONE) > 0) {
+        if (percentRules && depositPercent.compareTo(BigDecimal.ONE) > 0) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "เปอร์เซ็นต์มัดจำต้องไม่เกิน 100");
         }
         // Whole percents only: the document prints the percent rounded (40.5% shows as "41%"). A
         // percent stored before that rule (0.3330) still saves while it is sent back unchanged;
         // issue() refuses it until sales picks a whole one.
-        if (depositPercent.compareTo(doc.depositPercent()) != 0 && !isWholePercent(depositPercent)) {
+        if (percentRules && depositPercent.compareTo(doc.depositPercent()) != 0 && !isWholePercent(depositPercent)) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "เปอร์เซ็นต์มัดจำต้องเป็นจำนวนเต็ม");
         }
         // The customer always comes from the quotation the STORED reference names (a new-engine quotation with a
@@ -264,33 +272,48 @@ public class DepositNoticeService {
         boolean fromQuotation = quotationHeader.customerName() != null;
         String requested = blankToNull(req.reference());
         List<DepositNoticeItemRequest> items = echoOnly(req.items(), doc.items());
-        if (fromQuotation && requested != null && !requested.equals(reference)) {
+        boolean repointed = false;
+        // A requested reference that names a quotation of this deal is a re-point even when the stored one is free text
+        // (a legacy notice): written alone it would label the old lines and % with the new number and blank the buyer.
+        if (requested != null && !requested.equals(reference)
+                && (fromQuotation || docs.findNewEngineQuotationId(doc.ticketId(), requested).isPresent())) {
             // Re-pointing: a DRAFT may move to another party quotation of THIS deal in a status create would bill
             // (findRepointTarget); anything else is refused, never silently ignored.
             var target = "DRAFT".equals(doc.status()) ? docs.findRepointTarget(doc.ticketId(), requested).orElse(null) : null;
             if (target == null) {
                 throw new ApiException(HttpStatus.CONFLICT,
-                    "เปลี่ยนใบเสนอราคาอ้างอิงได้เฉพาะใบแจ้งยอดที่ยังเป็นฉบับร่าง และต้องเป็นใบเสนอราคาที่ใช้ออกใบแจ้งยอดได้ของดีลนี้");
+                    "เปลี่ยนใบเสนอราคาอ้างอิงได้เฉพาะใบแจ้งยอดที่ยังเป็นฉบับร่าง และต้องเป็นใบเสนอราคาที่ใช้ออกใบแจ้งยอดได้ของงานนี้");
             }
-            if (target.depositPercent().signum() == 0) throw zeroDepositRefusal(requested);
             // lines and percent follow the new quotation (as create builds them); client-sent items are ignored
             items = docs.findDealQuotationItems(target.quotationId());
             if (items.isEmpty()) {
                 throw new ApiException(HttpStatus.CONFLICT, "ใบเสนอราคา " + requested + " ไม่มีรายการสินค้า จึงเปลี่ยนมาอ้างอิงไม่ได้");
             }
             depositPercent = target.depositPercent();
+            typedTotal = null; // a re-point follows the new quotation's percent
             reference = requested;
             quotationHeader = resolveCustomerHeader(summary, null, null, null, doc.ticketId(), reference);
+            fromQuotation = true; // findRepointTarget takes only a quotation with a party, so its customer resolves
+            repointed = true;
         }
+        // เรียน (feedback #74): the quotation's customer by default, or any customer the rep picks or creates. A re-point is
+        // a new buyer's document, so it starts from that quotation's default, with this save's choice on top.
+        IssueNames names = chooseNames(repointed ? null : doc.names(), req.nameChoice(), doc.ticketId(), reference);
+        requireNamesUnbilled("DEPOSIT_NOTICE", docId, doc.names(), names, "ใบแจ้งยอด");
+        if (names.addresseeCustomerId() != null) {
+            quotationHeader = resolveCustomerHeader(summary, null, null, null, doc.ticketId(), reference,
+                names.addresseeCustomerId());
+        }
+        boolean fromMaster = fromQuotation || names.addresseeCustomerId() != null;
         var effective = new DepositNoticeDraftRequest(
-            fromQuotation ? quotationHeader.customerName() : req.customerName(),
-            fromQuotation ? quotationHeader.taxId() : req.customerTaxId(),
-            fromQuotation ? quotationHeader.address() : req.customerAddress(),
+            fromMaster ? quotationHeader.customerName() : req.customerName(),
+            fromMaster ? quotationHeader.taxId() : req.customerTaxId(),
+            fromMaster ? quotationHeader.address() : req.customerAddress(),
             req.projectName(), fromQuotation ? reference : req.reference(),
             depositPercent,
-            req.notes(), items, req.expectedUpdatedAt(), req.preparerId()
+            req.notes(), items, req.expectedUpdatedAt(), req.preparerId(), null, null, typedTotal
         );
-        docs.update(docId, effective, doc.items(), doc.status());
+        docs.update(docId, effective, doc.items(), doc.status(), names);
         DepositNoticeDto updated = docs.findById(docId).orElseThrow();
         if ("ISSUED".equals(doc.status())) {
             BigDecimal netReceived = tickets.netDepositReceived(doc.ticketId());
@@ -312,6 +335,27 @@ public class DepositNoticeService {
             refreshRemainingInvoices(doc.ticketId(), actor);
         }
         return updated;
+    }
+
+    /** Round invoices together may never ask for more than the remainder (spec 0007), so a deposit raised past that
+     * is refused: the rep lowers a round invoice first. Throwing rolls the notice edit back. */
+    private void requireRoundInvoicesWithinRemainder(long ticketId, UserPrincipal actor) {
+        List<RemainingInvoiceDocumentDto> rounds = remainingInvoices.findByTicket(ticketId).stream()
+            .filter(d -> "ISSUED".equals(d.status()) && (d.deliveryRequestId() != null || d.partial())).toList();
+        BigDecimal billed = rounds.stream().map(RemainingInvoiceDocumentDto::grandTotal).reduce(BigDecimal.ZERO, BigDecimal::add);
+        // rounds may be billed from different quotations: the total must fit under each one's remainder
+        for (RemainingInvoiceDocumentDto round : rounds) {
+            ResolvedRemainingInvoice resolved = resolveRemainingInvoiceSnapshot(ticketId, round.customerQuotationId(),
+                actor, round.names(), IssueNames.Choice.KEEP).resolved();
+            if (resolved.blockingReason() != null) {
+                // no remainder to compare with: refuse rather than let the invoices ask for more than is owed
+                throw new ApiException(HttpStatus.CONFLICT, resolved.blockingReason());
+            }
+            if (billed.compareTo(computeRemainingInvoiceMoney(resolved).grandTotal()) > 0) {
+                throw new ApiException(HttpStatus.CONFLICT,
+                    "ยอดใบแจ้งหนี้รายคำขอรวมกันจะเกินยอดคงเหลือ กรุณาลดยอดใบแจ้งหนี้คำขอส่งของก่อนเพิ่มมัดจำ (คำขอที่ถูกส่งกลับต้องส่งอีกครั้งก่อนจึงแก้ได้)");
+            }
+        }
     }
 
     /** Old -> new for what an in-place edit of an ISSUED notice changed (the audit message). */
@@ -376,17 +420,22 @@ public class DepositNoticeService {
      * event saying it was NOT refreshed and why — it never fails the notice edit.
      */
     private void refreshRemainingInvoices(long ticketId, UserPrincipal actor) {
+        requireRoundInvoicesWithinRemainder(ticketId, actor);
         for (RemainingInvoiceDocumentDto inv : remainingInvoices.findByTicket(ticketId)) {
             if (!"DRAFT".equals(inv.status()) && !"ISSUED".equals(inv.status())) continue;
+            // a partial notice keeps its own picks: re-saving or issuing it recomputes its share of the deposit
+            if (inv.partial()) continue;
             String label = inv.docNumber() == null ? "ฉบับร่าง" : inv.docNumber();
             String skipReason = null;
             try {
-                RemainingInvoiceSnapshot snap = resolveRemainingInvoiceSnapshot(ticketId, inv.customerQuotationId(), actor);
+                RemainingInvoiceSnapshot snap = resolveRemainingInvoiceSnapshot(ticketId, inv.customerQuotationId(), actor,
+                    inv.names(), IssueNames.Choice.KEEP);
                 ResolvedRemainingInvoice resolved = snap.resolved();
                 if (resolved.blockingReason() != null) {
                     skipReason = resolved.blockingReason();
                 } else {
-                    RemainingInvoiceMoney money = computeRemainingInvoiceMoney(resolved);
+                    requireTypedWithinRemainder(resolved, inv.typedTotal());
+                    RemainingInvoiceMoney money = computeRemainingInvoiceMoney(resolved, inv.typedTotal());
                     CustomerHeaderInfo header = snap.header();
                     BigDecimal deduction = resolved.depositAmount() == null ? BigDecimal.ZERO : resolved.depositAmount();
                     int rows = remainingInvoices.updateSnapshot(inv.id(), resolved.matchedDepositNoticeId(),
@@ -437,6 +486,48 @@ public class DepositNoticeService {
         }
     }
 
+    /**
+     * Cancels an ISSUED notice made from the wrong quotation (#77): owner/keyer, sales_manager, ceo or an all-documents
+     * grant holder, only while no money is recorded on the deal (pre-portal deposit rows aside). The number stays and is never reused; the deal steps back
+     * to CUSTOMER_CONFIRMED so the rep can create a fresh notice, and the cancelled one leaves every money list.
+     */
+    @Transactional
+    public DepositNoticeDto cancel(long docId, String reason, UserPrincipal actor) {
+        DepositNoticeDto doc = docs.findById(docId)
+            .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "ไม่พบใบแจ้งรับมัดจำนี้"));
+        TicketSummaryDto s = tickets.findById(doc.ticketId())
+            .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "ไม่พบงานนี้")).summary();
+        // Ploy's ruling: the deal owner (as issue/edit), sales_manager or ceo; never a mere assignee such as import.
+        if (!ownsDeal(s, actor) && !TicketAccessPolicy.DOCUMENT_WRITER_ROLES.contains(actor.role())) {
+            throw new ApiException(HttpStatus.FORBIDDEN, "ไม่มีสิทธิ์เข้าถึงรายการนี้");
+        }
+        String why = reason == null ? "" : reason.trim();
+        if (why.length() < 5 || why.length() > 500) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "ระบุเหตุผลการยกเลิก 5–500 ตัวอักษร");
+        }
+        requireActiveLifecycle(s);
+        tickets.lockTicketForUpdate(doc.ticketId());
+        // Re-read under the lock: the status and the money are what decide.
+        DepositNoticeDto locked = docs.findById(docId).orElseThrow();
+        if (!"ISSUED".equals(locked.status())) {
+            throw new ApiException(HttpStatus.CONFLICT, "ยกเลิกได้เฉพาะใบแจ้งยอดที่ออกเลขแล้ว (สถานะ ออกแล้ว) เท่านั้น");
+        }
+        String blocker = docs.cancelBlocker(docId, doc.ticketId());
+        if (blocker != null) {
+            throw new ApiException(HttpStatus.CONFLICT, blocker);
+        }
+        if (!docs.cancel(docId, why, actor.id(), actor.name())) {
+            throw new ApiException(HttpStatus.CONFLICT, "ใบแจ้งยอดนี้ถูกเปลี่ยนโดยผู้ใช้อื่น กรุณาโหลดข้อมูลใหม่แล้วลองอีกครั้ง");
+        }
+        // A deal has one live notice, so none is left: the deal is waiting for a new one, not for this money.
+        tickets.retreatPaymentStatus(doc.ticketId(), PaymentTrack.DEPOSIT_NOTICE_ISSUED, PaymentTrack.CUSTOMER_CONFIRMED);
+        tickets.addEvent(doc.ticketId(), actor.id(), actor.name(), TicketEventKind.EDITED, null, null,
+            "ยกเลิกใบแจ้งรับมัดจำ " + locked.docNumber() + " — เหตุผล: " + why);
+        notifications.notifyByRole("account", doc.ticketId(), "DEPOSIT_NOTICE_CANCELLED",
+            "ยกเลิกใบแจ้งรับมัดจำ " + locked.docNumber() + " งาน " + s.code() + " แล้ว ไม่ต้องติดตามเงินก้อนนี้ (เหตุผล: " + why + ")");
+        return docs.findById(docId).orElseThrow();
+    }
+
     // Issue: assign doc number, freeze document, transition ticket to document_issued
     // Without a stamp. @Transactional here too: a self-call from this overload would bypass the proxy.
     @Transactional
@@ -457,7 +548,7 @@ public class DepositNoticeService {
         // The stored percent is what the document prints: outside a whole 1-100 (a 0% ticket-route
         // draft, a 0.3330 typed before whole percents) it takes no number until fixed on the draft.
         BigDecimal pct = doc.depositPercent();
-        if (pct.signum() <= 0 || pct.compareTo(BigDecimal.ONE) > 0 || !isWholePercent(pct)) {
+        if (doc.typedTotal() == null && (pct.signum() <= 0 || pct.compareTo(BigDecimal.ONE) > 0 || !isWholePercent(pct))) {
             throw new ApiException(HttpStatus.CONFLICT, "ใบแจ้งรับมัดจำนี้มีเปอร์เซ็นต์มัดจำ "
                 + pct.movePointRight(2).stripTrailingZeros().toPlainString()
                 + "% จึงออกเอกสารไม่ได้ (ต้องเป็นจำนวนเต็ม 1–100)");
@@ -470,26 +561,15 @@ public class DepositNoticeService {
         TicketSummaryDto s = tickets.findById(doc.ticketId())
             .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "ไม่พบงานนี้"))
             .summary();
-        // A deposit notice may be
-        // (re-)issued from CUSTOMER_CONFIRMED (first issue) OR from DEPOSIT_NOTICE_ISSUED itself
-        // (a revision — PaymentTrack's one legal self-loop; docs.issue's own "AND status='DRAFT'"
-        // guard is what makes a revision safe to mint a fresh doc number here).
-        //
-        // The explicit !bypassesDepositNotice(...) guard matters beyond the paymentStatus check
-        // above: DEPOSIT_NOTICE_ISSUED is not on a bypass policy's PaymentTrack path AT ALL, so a
-        // WAIVED/NOT_REQUIRED/CREDIT_CUSTOMER deal that somehow reached CUSTOMER_CONFIRMED (the
-        // paymentStatus check alone would pass) must still be refused HERE, with a clean 409 —
-        // not left to fall through to advancePaymentStatus below, which would throw an uncaught
-        // IllegalStateException (ApiExceptionHandler has no handler for it, so it would surface as
-        // an opaque 500, not a controlled conflict). A bypass-policy deal CAN still hold a DRAFT
-        // deposit notice (one drafted while the deal was REQUIRED survives a later waiver), so this
-        // is a genuinely reachable path. On a bypass policy, issuing a deposit notice throws.
-        boolean paymentTrackReady = !DepositPolicy.bypassesDepositNotice(s.depositPolicy())
-            && ("CUSTOMER_CONFIRMED".equals(s.paymentStatus()) || "DEPOSIT_NOTICE_ISSUED".equals(s.paymentStatus()));
-        if (!TicketStatus.QUOTATION_ISSUED.equals(s.status()) || !paymentTrackReady) {
+        // Any confirmed order may take a deposit notice (payment_status is set once the order is confirmed).
+        if (!TicketStatus.QUOTATION_ISSUED.equals(s.status()) || s.paymentStatus() == null) {
             throw new ApiException(HttpStatus.CONFLICT,
                 "ออกใบแจ้งรับมัดจำได้เฉพาะเมื่อออกใบเสนอราคาแล้วและลูกค้ายืนยันคำสั่งซื้อแล้วเท่านั้น");
         }
+        // The payment track moves only for a REQUIRED deal waiting at CUSTOMER_CONFIRMED; otherwise the notice is a
+        // document and the payment status stays where it is.
+        boolean advancesPayment = DepositPolicy.REQUIRED.equals(s.depositPolicy())
+            && "CUSTOMER_CONFIRMED".equals(s.paymentStatus());
         // A 0-baht draft (e.g. a ticket-route draft on a deal whose quotation says ไม่รับมัดจำ but
         // whose policy predates the confirmation sync) must not take a document number.
         if (doc.depositAmount() == null || doc.depositAmount().signum() <= 0) {
@@ -517,13 +597,13 @@ public class DepositNoticeService {
         // because the render participates in no invariant here.
         renderAfterCommit(docId);
 
-        // expected = s.paymentStatus(), which by the guard above is exactly CUSTOMER_CONFIRMED (first issue, single
-        // hop) or DEPOSIT_NOTICE_ISSUED (revision, the one legal self-loop).
-        int rows = tickets.advancePaymentStatus(doc.ticketId(), s.depositPolicy(), s.paymentStatus(),
-            PaymentTrack.DEPOSIT_NOTICE_ISSUED);
-        if (rows == 0) {
-            throw new ApiException(HttpStatus.CONFLICT,
-                "ขั้นตอนการรับชำระเงินถูกเปลี่ยนโดยผู้ใช้อื่น กรุณาโหลดข้อมูลใหม่แล้วลองอีกครั้ง");
+        if (advancesPayment) {
+            int rows = tickets.advancePaymentStatus(doc.ticketId(), s.depositPolicy(), s.paymentStatus(),
+                PaymentTrack.DEPOSIT_NOTICE_ISSUED);
+            if (rows == 0) {
+                throw new ApiException(HttpStatus.CONFLICT,
+                    "ขั้นตอนการรับชำระเงินถูกเปลี่ยนโดยผู้ใช้อื่น กรุณาโหลดข้อมูลใหม่แล้วลองอีกครั้ง");
+            }
         }
         tickets.addEvent(doc.ticketId(), actor.id(), actor.name(),
             TicketEventKind.DEPOSIT_NOTICE_ISSUED,
@@ -561,7 +641,7 @@ public class DepositNoticeService {
         String accountCustomerName = blankToNull(doc.customerName()) == null
             ? "ไม่ระบุลูกค้า" : doc.customerName().trim();
         notifications.notifyByRole("account", doc.ticketId(), TicketEventKind.DEPOSIT_NOTICE_ISSUED,
-            "ออกใบแจ้งรับมัดจำ " + docNumber + (isRevision ? " (ฉบับแก้ไข)" : "") + " แล้ว ดีล " + s.code()
+            "ออกใบแจ้งรับมัดจำ " + docNumber + (isRevision ? " (ฉบับแก้ไข)" : "") + " แล้ว งาน " + s.code()
                 + " ลูกค้า " + accountCustomerName + " ยอดมัดจำ " + ThaiText.money(doc.depositAmount()) + " บาท"
                 + " (ยอดชำระรวม VAT " + ThaiText.money(doc.totalPayable()) + " บาท)");
 
@@ -727,6 +807,28 @@ public class DepositNoticeService {
             r.vatRate() != null ? r.vatRate() : VAT_RATE);
     }
 
+    /** Feedback #88: the stored typed grand total, when there is one, replaces the computed money (VAT backed out with the
+     * invoice's own rate, EN = 0 gives none); null computes as before. */
+    RemainingInvoiceMoney computeRemainingInvoiceMoney(ResolvedRemainingInvoice r, BigDecimal typedTotal) {
+        if (typedTotal == null) return computeRemainingInvoiceMoney(r);
+        BigDecimal rate = r.vatRate() != null ? r.vatRate() : VAT_RATE;
+        BigDecimal grand = typedTotal.setScale(2, RoundingMode.HALF_UP);
+        BigDecimal vat = grand.multiply(rate).divide(BigDecimal.ONE.add(rate), 2, RoundingMode.HALF_UP);
+        return new RemainingInvoiceMoney(grand.subtract(vat), vat, grand);
+    }
+
+    /** Refuses (400) a typed grand total that is 0 or less, or over the computed remainder (Ploy, feedback #88: the
+     * remainder or less, never more, so deposit + remainder never asks for more than the quotation). */
+    void requireTypedWithinRemainder(ResolvedRemainingInvoice r, BigDecimal typedTotal) {
+        if (typedTotal == null) return;
+        BigDecimal cap = computeRemainingInvoiceMoney(r).grandTotal();
+        BigDecimal typed = typedTotal.setScale(2, RoundingMode.HALF_UP);
+        if (typed.signum() <= 0 || typed.compareTo(cap) > 0) {
+            throw new ApiException(HttpStatus.BAD_REQUEST,
+                "ยอดชำระต้องมากกว่า 0 และไม่เกินยอดคงเหลือ (฿" + String.format(java.util.Locale.US, "%,.2f", cap) + ")");
+        }
+    }
+
     RemainingInvoiceMoney computeRemainingInvoiceMoney(BigDecimal itemsTotal, BigDecimal depositAmount, BigDecimal vatRate) {
         BigDecimal netAmount = itemsTotal.subtract(depositAmount).setScale(2, RoundingMode.HALF_UP);
         // Each tax invoice's VAT = round2(its own net x 7%) -- usual Thai practice;
@@ -734,6 +836,53 @@ public class DepositNoticeService {
         BigDecimal vatAmount = netAmount.multiply(vatRate).setScale(2, RoundingMode.HALF_UP);
         BigDecimal grandTotal = netAmount.add(vatAmount).setScale(2, RoundingMode.HALF_UP);
         return new RemainingInvoiceMoney(netAmount, vatAmount, grandTotal);
+    }
+
+    /** The quotation a stored remaining invoice belongs to: the caller's id, or the default (newest qualifying); null when
+     * no legacy quotation qualifies, whatever id was sent. One rule for the draft and for the options that preview it. */
+    static Long storedQuotationId(ResolvedRemainingInvoice resolved, Long requested) {
+        return resolved.defaultQuotationId() == null || requested == null ? resolved.defaultQuotationId() : requested;
+    }
+
+    /** The goods lines a partial notice may pick from, with what other ISSUED partial notices of the same quotation took
+     * (leaving out {@code excludeIds}: the draft being edited and the issued notice it revises). */
+    List<RemainingInvoiceOptionsDto.PartialLine> partialLines(long ticketId, Long quotationId, ResolvedRemainingInvoice resolved,
+                                                              java.util.Collection<Long> excludeIds) {
+        java.util.Map<Integer, BigDecimal> billed = remainingInvoices.billedBySeq(ticketId, quotationId, excludeIds);
+        List<RemainingInvoiceOptionsDto.PartialLine> out = new ArrayList<>();
+        for (RemainingInvoiceItemDto it : resolved.items()) {
+            if (it.qty() == null || it.qty().signum() <= 0) continue;
+            BigDecimal b = billed.getOrDefault(it.seq(), BigDecimal.ZERO);
+            out.add(new RemainingInvoiceOptionsDto.PartialLine(it.seq(), it.description(), it.unit(), it.qty(), it.amount(), b,
+                it.qty().subtract(b).max(BigDecimal.ZERO), null));
+        }
+        return out;
+    }
+
+    record RoundPicks(java.util.Map<Integer, BigDecimal> qty, List<RemainingInvoiceOptionsDto.UnmatchedRoundLine> unmatched) {}
+
+    /** Spec 0029 rule 7: a round's quantities laid onto the pickable lines. A round line goes to the quotation line it
+     * came from (its text, through ticket_item.source_quotation_item_id) when there is one, else to its own text;
+     * trimmed exact match, capped at what is left. Whatever matches nothing comes back as unmatched. */
+    RoundPicks roundPicks(long ticketId, long roundId, List<RemainingInvoiceOptionsDto.PartialLine> lines) {
+        java.util.Map<Integer, BigDecimal> take = new java.util.LinkedHashMap<>();
+        List<RemainingInvoiceOptionsDto.UnmatchedRoundLine> unmatched = new ArrayList<>();
+        for (RemainingInvoiceRepository.RoundLine rl : remainingInvoices.roundLines(ticketId, roundId)) {
+            BigDecimal rest = rl.qty();
+            for (String text : java.util.Arrays.asList(rl.quotationDescription(), rl.description())) {
+                if (text == null || rest.compareTo(rl.qty()) < 0) continue; // the linked text wins; its own text only when that found nothing
+                for (RemainingInvoiceOptionsDto.PartialLine pl : lines) {
+                    if (rest.signum() <= 0 || pl.description() == null || !pl.description().trim().equals(text.trim())) continue;
+                    BigDecimal q = rest.min(pl.leftQty().subtract(take.getOrDefault(pl.seq(), BigDecimal.ZERO))).max(BigDecimal.ZERO);
+                    if (q.signum() > 0) {
+                        take.merge(pl.seq(), q, BigDecimal::add);
+                        rest = rest.subtract(q);
+                    }
+                }
+            }
+            if (rest.signum() > 0) unmatched.add(new RemainingInvoiceOptionsDto.UnmatchedRoundLine(rl.description(), rest));
+        }
+        return new RoundPicks(take, unmatched);
     }
 
     /** Prefill + preview for the download dialog. */
@@ -745,6 +894,16 @@ public class DepositNoticeService {
      * specific one's preview (must be one of THIS ticket's qualifying quotations; null previews the newest
      * qualifying quotation, i.e. defaultQuotationId). */
     public RemainingInvoiceOptionsDto getRemainingInvoiceOptions(long ticketId, Long quotationId, UserPrincipal actor) {
+        return getRemainingInvoiceOptions(ticketId, quotationId, null, actor);
+    }
+
+    /** deliveryRequestId: a sent round of this deal; its quantities come back as each line's roundQty (spec 0029 rule 7). */
+    public RemainingInvoiceOptionsDto getRemainingInvoiceOptions(long ticketId, Long quotationId, Long deliveryRequestId, UserPrincipal actor) {
+        return getRemainingInvoiceOptions(ticketId, quotationId, deliveryRequestId, null, actor);
+    }
+
+    /** draftId: the partial notice being edited; it and the issued notice it revises do not count as already billed. */
+    public RemainingInvoiceOptionsDto getRemainingInvoiceOptions(long ticketId, Long quotationId, Long deliveryRequestId, Long draftId, UserPrincipal actor) {
         TicketDto ticket = requireTicketViewer(ticketId, actor);
         TicketSummaryDto s = ticket.summary();
         requireQuotationIssuedForRemainingInvoice(s);
@@ -764,6 +923,16 @@ public class DepositNoticeService {
         BigDecimal totalPayable = money.grandTotal();
 
         String blockingReason = resolved.blockingReason();
+        List<RemainingInvoiceOptionsDto.PartialLine> partialLines = blockingReason != null ? List.of()
+            : partialLines(ticketId, storedQuotationId(resolved, quotationId), resolved,
+                draftId == null ? java.util.Set.of() : remainingInvoices.selfIds(draftId));
+        List<RemainingInvoiceOptionsDto.UnmatchedRoundLine> unmatched = List.of();
+        if (deliveryRequestId != null && !partialLines.isEmpty()) {
+            RoundPicks rp = roundPicks(ticketId, deliveryRequestId, partialLines);
+            partialLines = partialLines.stream().map(l -> new RemainingInvoiceOptionsDto.PartialLine(l.seq(), l.description(),
+                l.unit(), l.qty(), l.amount(), l.billedQty(), l.leftQty(), rp.qty().getOrDefault(l.seq(), BigDecimal.ZERO))).toList();
+            unmatched = rp.unmatched();
+        }
 
         return new RemainingInvoiceOptionsDto(
             buildRemainingInvoiceDocNumber(ticketId),
@@ -782,7 +951,11 @@ public class DepositNoticeService {
             totalPayable,
             resolved.quotationOptions(),
             resolved.defaultQuotationId(),
-            blockingReason
+            blockingReason,
+            blockingReason == null && tickets.depositTakenOutsidePortal(ticketId)
+                && isNoneOrZero(tickets.sumPaidOutsideRoundInvoices(ticketId)),
+            partialLines,
+            unmatched
         );
     }
 
@@ -797,6 +970,10 @@ public class DepositNoticeService {
     // class's callers (and RemainingInvoiceService's own resolveRemainingInvoiceSnapshot)
     // route through.
 
+    private static boolean isNoneOrZero(BigDecimal v) {
+        return v == null || v.signum() <= 0;
+    }
+
     /** One resolved snapshot bundle, package-private, reused verbatim by RemainingInvoiceService's
      * createDraft/updateDraft/issue to freeze a STORED remaining
      * invoice off the exact same resolution + customer-header lookup {@link
@@ -806,9 +983,11 @@ public class DepositNoticeService {
      * in the caller would risk reading a different row between the two (a benign race, but an
      * avoidable one). */
     record RemainingInvoiceSnapshot(TicketSummaryDto ticketSummary, CustomerHeaderInfo header,
-                                    ResolvedRemainingInvoice resolved) {}
+                                    ResolvedRemainingInvoice resolved, IssueNames names) {}
 
-    RemainingInvoiceSnapshot resolveRemainingInvoiceSnapshot(long ticketId, Long quotationId, UserPrincipal actor) {
+    /** {@code stored} (null on create) and {@code choice}: เรียน, see {@link #chooseNames}; the header follows it. */
+    RemainingInvoiceSnapshot resolveRemainingInvoiceSnapshot(long ticketId, Long quotationId, UserPrincipal actor,
+            IssueNames stored, IssueNames.Choice choice) {
         TicketDto ticket = requireTicketViewer(ticketId, actor);
         TicketSummaryDto s = ticket.summary();
         requireQuotationIssuedForRemainingInvoice(s);
@@ -816,8 +995,10 @@ public class DepositNoticeService {
         List<DepositNoticeDto> notices = docs.findByTicket(ticketId);
         ResolvedRemainingInvoice resolved = resolveRemainingInvoice(
             ticketId, ticket, s, quotationId, quotationCandidates, notices);
-        CustomerHeaderInfo header = resolveCustomerHeader(s, null, null, null, ticketId, resolved.defaultReference());
-        return new RemainingInvoiceSnapshot(s, header, resolved);
+        IssueNames names = chooseNames(stored, choice, ticketId, resolved.defaultReference());
+        CustomerHeaderInfo header = resolveCustomerHeader(s, null, null, null, ticketId, resolved.defaultReference(),
+            names.addresseeCustomerId());
+        return new RemainingInvoiceSnapshot(s, header, resolved, names);
     }
 
     /** Package-private — EXACTLY the predicate {@link #issue} uses to gate issuing a deposit
@@ -922,7 +1103,15 @@ public class DepositNoticeService {
     // wrapper below calls this directly.
     ResolvedRemainingInvoice resolveRemainingInvoice(long ticketId, TicketDto ticket, TicketSummaryDto s,
             Long quotationId, List<CustomerQuotationDto> quotationCandidates, List<DepositNoticeDto> notices) {
-        List<QualifyingQuotation> qualifying = findQualifyingQuotations(quotationCandidates, notices, s.depositPolicy());
+        // Feedback #112: money recorded with no deposit notice. No notice can be issued any more, so deduct what came in.
+        boolean paidWithoutNotice = !DepositPolicy.bypassesDepositNotice(s.depositPolicy())
+            && notices.stream().noneMatch(n -> "ISSUED".equals(n.status()))
+            && (PaymentTrack.DEPOSIT_PAID.equals(s.paymentStatus())
+                || PaymentTrack.AWAITING_FINAL_PAYMENT.equals(s.paymentStatus())
+                // the balance came in after the invoice was drafted or issued: it can still be issued and edited
+                || PaymentTrack.FULLY_PAID.equals(s.paymentStatus()) && !remainingInvoices.findByTicket(ticketId).isEmpty());
+        List<QualifyingQuotation> qualifying = findQualifyingQuotations(quotationCandidates, notices,
+            paidWithoutNotice ? DepositPolicy.NOT_REQUIRED : s.depositPolicy());
         List<RemainingInvoiceOptionsDto.QuotationOption> quotationOptions = qualifying.size() > 1
             ? qualifying.stream()
                 .map(qq -> new RemainingInvoiceOptionsDto.QuotationOption(qq.quotation().id(), quotationLabel(qq.quotation())))
@@ -930,20 +1119,26 @@ public class DepositNoticeService {
             : List.of();
         Long defaultQuotationId = qualifying.isEmpty() ? null : qualifying.get(0).quotation().id();
 
-        if (quotationId != null) {
+        // The quotation page names the direct quotation it shows (feedback #123). It is not a legacy CustomerQuotation:
+        // when it is the deal's answered one, it is what the no-id path below bills. Any other unknown id stays refused,
+        // as does this one on a deal with a qualifying legacy quotation, whose lines would be billed instead.
+        boolean namesAnswered = quotationId != null && qualifying.isEmpty() && docs.findAnsweredQuotation(ticketId)
+            .filter(a -> a.newEngine() && a.id() == quotationId).isPresent();
+        if (quotationId != null && !namesAnswered) {
             QualifyingQuotation chosen = qualifying.stream()
                 .filter(qq -> qq.quotation().id() == quotationId)
                 .findFirst()
                 .orElseThrow(() -> new ApiException(HttpStatus.BAD_REQUEST,
                     "ใบเสนอราคาที่เลือกไม่ผ่านเงื่อนไข หรือไม่ใช่ของงานนี้"));
-            return resolveFromQuotation(ticketId, chosen, quotationCandidates, quotationOptions, defaultQuotationId);
+            return resolveFromQuotation(ticketId, chosen, quotationCandidates, quotationOptions, defaultQuotationId, paidWithoutNotice, s);
         }
         if (!qualifying.isEmpty()) {
-            return resolveFromQuotation(ticketId, qualifying.get(0), quotationCandidates, quotationOptions, defaultQuotationId);
+            return resolveFromQuotation(ticketId, qualifying.get(0), quotationCandidates, quotationOptions, defaultQuotationId,
+                paidWithoutNotice, s);
         }
 
         boolean bypass = DepositPolicy.bypassesDepositNotice(s.depositPolicy());
-        if (!bypass) {
+        if (!bypass && !paidWithoutNotice) {
             CustomerQuotationDto latestAccepted = pickAcceptedQuotation(quotationCandidates);
             if (latestAccepted != null) {
                 return blocked("ยังไม่ได้ออกใบแจ้งยอดมัดจำจากใบเสนอราคา " + latestAccepted.number());
@@ -951,10 +1146,11 @@ public class DepositNoticeService {
         }
         // No deposit to wait for and no legacy quotation: a deal quoted on the NEW engine bills the answered
         // quotation in full. A deal WITH a deposit takes the legacy path below (the issued notice's items).
-        if (bypass) {
+        if (bypass || paidWithoutNotice) {
             DepositNoticeRepository.AnsweredQuotation answered = docs.findAnsweredQuotation(ticketId).orElse(null);
             if (answered != null && answered.newEngine()) {
-                return resolveFromNewEngineQuotation(answered, receivedBeforeInvoice(ticketId, answered));
+                return resolveFromNewEngineQuotation(answered, receivedBeforeInvoice(ticketId, answered, paidWithoutNotice,
+                    PaymentTrack.FULLY_PAID.equals(s.paymentStatus())));
             }
         }
         return resolveLegacy(ticketId, ticket, notices);
@@ -988,15 +1184,37 @@ public class DepositNoticeService {
     /**
      * What a pre-portal deal's remaining invoice deducts: the money received so far (the deposit entered at the start,
      * PRE_PORTAL, and any other receipt), taken back to its pre-VAT part at the invoice's own VAT rate, never above the
-     * quotation. Any other deal bills the whole quotation (no deposit was taken), so zero.
+     * quotation. A deal paid with no deposit notice (#112) deducts the same way. Any other bills the whole quotation.
+     * On an outside-deposit job, money paid against a round tax invoice counts too, however it was recorded (16 Dec).
      */
-    private BigDecimal receivedBeforeInvoice(long ticketId, DepositNoticeRepository.AnsweredQuotation answered) {
-        if (!tickets.isPrePortal(ticketId) || answered.totalAmount() == null) {
+    private BigDecimal receivedBeforeInvoice(long ticketId, DepositNoticeRepository.AnsweredQuotation answered,
+                                             boolean paidWithoutNotice, boolean fullyPaid) {
+        if (!(paidWithoutNotice || tickets.depositTakenOutsidePortal(ticketId)) || answered.totalAmount() == null) {
             return BigDecimal.ZERO;
         }
         BigDecimal vat = BigDecimal.ONE.add(th.co.glr.hr.dealquotation.WastageCalculator.vatRateFor(answered.documentLanguage()));
-        BigDecimal preVat = tickets.sumPaid(ticketId).divide(vat, 2, RoundingMode.HALF_UP);
-        return preVat.max(BigDecimal.ZERO).min(answered.totalAmount());
+        return advanceDeduction(ticketId, vat, answered.totalAmount(), fullyPaid);
+    }
+
+    /**
+     * The advance a notice-less invoice deducts, pre-VAT. Money received counts (round tax invoice receipts only on an
+     * outside-deposit job, else they are billed inside the balance) until an invoice is issued; from then on
+     * later money pays invoices, so every revision and later round carries the issued deduction (a reversal can only
+     * lower it). A fully paid deal that was never issued carries its draft's, so the final payment is not deducted.
+     */
+    private BigDecimal advanceDeduction(long ticketId, BigDecimal vatMultiplier, BigDecimal itemsTotal, boolean fullyPaid) {
+        BigDecimal paid = tickets.depositTakenOutsidePortal(ticketId)
+            ? tickets.sumPaid(ticketId) : tickets.sumPaidOutsideRoundInvoices(ticketId);
+        BigDecimal received = paid
+            .divide(vatMultiplier, 2, RoundingMode.HALF_UP).max(BigDecimal.ZERO).min(itemsTotal);
+        List<RemainingInvoiceDocumentDto> mine = remainingInvoices.findByTicket(ticketId).stream()
+            .filter(d -> d.depositNoticeId() == null && d.depositDeduction() != null)
+            .toList();
+        return mine.stream().filter(d -> d.issuedAt() != null)
+            .max(Comparator.comparing(RemainingInvoiceDocumentDto::issuedAt))
+            .or(() -> fullyPaid ? mine.stream().findFirst() : Optional.empty())
+            .map(d -> received.min(d.depositDeduction()))
+            .orElse(received);
     }
 
     /** Deposit deduction (pre-VAT): always the notice's own deposit amount. Money received beyond it (an overpayment)
@@ -1009,7 +1227,8 @@ public class DepositNoticeService {
      * to the single chosen quotation — see this section's header comment for the full rules. */
     private ResolvedRemainingInvoice resolveFromQuotation(long ticketId, QualifyingQuotation chosen,
             List<CustomerQuotationDto> quotationCandidates,
-            List<RemainingInvoiceOptionsDto.QuotationOption> quotationOptions, Long defaultQuotationId) {
+            List<RemainingInvoiceOptionsDto.QuotationOption> quotationOptions, Long defaultQuotationId,
+            boolean paidWithoutNotice, TicketSummaryDto s) {
         CustomerQuotationDto q = chosen.quotation();
         DepositNoticeDto matched = chosen.matchedNotice();
 
@@ -1050,6 +1269,10 @@ public class DepositNoticeService {
             items = itemsFromQuotationForRemainingInvoice(q.items());
         }
         BigDecimal itemsTotal = sumAmounts(items);
+        if (paidWithoutNotice || (matched == null && tickets.depositTakenOutsidePortal(ticketId))) {
+            depositAmount = advanceDeduction(ticketId, BigDecimal.ONE.add(VAT_RATE), itemsTotal,
+                PaymentTrack.FULLY_PAID.equals(s.paymentStatus()));
+        }
 
         // Rule C: refuse a negative invoice. Net == 0 is allowed (compareTo < 0 only).
         if (itemsTotal.subtract(depositAmount).compareTo(BigDecimal.ZERO) < 0) {
@@ -1391,7 +1614,8 @@ public class DepositNoticeService {
         DepositNoticeDto doc = docs.findById(docId)
             .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "ไม่พบใบแจ้งรับมัดจำนี้"));
         if (!"DRAFT".equals(doc.status()) && !"ISSUED".equals(doc.status())) {
-            throw new ApiException(HttpStatus.CONFLICT, DepositNoticeRepository.SUPERSEDED);
+            throw new ApiException(HttpStatus.CONFLICT, "CANCELLED".equals(doc.status())
+                ? DepositNoticeRepository.CANCELLED : DepositNoticeRepository.SUPERSEDED);
         }
         return doc;
     }
@@ -1504,7 +1728,7 @@ public class DepositNoticeService {
             || tickets.holdsAllSalesDocumentsGrant(actor);
     }
 
-    /** Owner/keyer of the deal, or a live {@code can_manage_all_sales_documents} holder (acts as owner of every deal). */
+    /** Owner/keyer of the deal, or a live {@code MANAGE_ALL_SALES_DOCUMENTS} holder (acts as owner of every deal). */
     private boolean ownsDeal(TicketSummaryDto s, UserPrincipal actor) {
         return DealOwnership.isOwnerOrKeyer(s, actor.id()) || tickets.holdsAllSalesDocumentsGrant(actor);
     }
@@ -1519,7 +1743,7 @@ public class DepositNoticeService {
     }
 
     private void requireRole(UserPrincipal actor, java.util.Set<String> allowed) {
-        // a can_manage_all_sales_documents holder (sales / sales_manager only, see the grant read) acts as the sales owner
+        // a MANAGE_ALL_SALES_DOCUMENTS holder (sales / sales_manager only, see the grant read) acts as the sales owner
         if (!allowed.contains(actor.role()) && !(allowed.contains("sales") && tickets.holdsAllSalesDocumentsGrant(actor))) {
             throw new ApiException(HttpStatus.FORBIDDEN, "ไม่มีสิทธิ์เข้าถึงรายการนี้");
         }
@@ -1569,13 +1793,78 @@ public class DepositNoticeService {
         return resolveCustomerHeader(s, reqTaxId, reqAddress, reqProjectName, s.id(), null);
     }
 
-    /** The buyer printed on anything tied to a quotation (owner rule #65): that quotation's party customer, else the
-     * deal's own customer ({@code fromDeal}). Read-only; delivery rounds show it to sales, the warehouse and the issuer. */
-    public record QuotationBuyer(String name, String taxId, String branch, boolean fromDeal) {}
+    /**
+     * เรียน of a document of this deal (feedback #74, Ploy: "select the same customer for quotation (default) or create an
+     * entirely new customer"). Starts from {@code stored}, or on create from the default: the เรียน already chosen on this
+     * deal's documents for quotation {@code quotationNumber}, else that quotation's customer (rule #65). Then applies
+     * {@code c}: a picked customer-list row (400 when unknown; the quotation's own customer is no override) or a reset.
+     * Shared by the deposit notice and the remaining invoice.
+     */
+    IssueNames chooseNames(IssueNames stored, IssueNames.Choice c, long ticketId, String quotationNumber) {
+        IssueNames names = stored != null ? stored
+            : new IssueNames(quotationNumber == null ? null : docs.findChosenAddressee(ticketId, quotationNumber).orElse(null));
+        if (c.addresseeCustomerId() != null) {
+            requireListedCustomer(c.addresseeCustomerId());
+            Long quotationCustomer = quotationNumber == null ? null
+                : docs.findQuotationPartyCustomerId(ticketId, quotationNumber).orElse(null);
+            names = new IssueNames(c.addresseeCustomerId().equals(quotationCustomer) ? null : c.addresseeCustomerId());
+        } else if (Boolean.TRUE.equals(c.addresseeReset())) {
+            names = IssueNames.NONE;
+        }
+        return names;
+    }
+
+    private void requireListedCustomer(long customerId) {
+        if (customers.findById(customerId).isEmpty()) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "ไม่พบลูกค้าที่เลือก");
+        }
+    }
+
+    /** A document a live billing note claims is billed under its เรียน customer (BillingNoteRepository#candidatesForCustomer),
+     * so เรียน may not change until that billing note is cancelled or revised without it. */
+    void requireNamesUnbilled(String sourceType, long sourceId, IssueNames before, IssueNames after, String documentLabel) {
+        if (java.util.Objects.equals(before, after)) return;
+        docs.findLiveBillingNoteClaim(sourceType, sourceId).ifPresent(claim -> {
+            throw new ApiException(HttpStatus.CONFLICT, documentLabel + "นี้อยู่ในใบวางบิล "
+                + (claim.docNumber() == null ? "ฉบับร่าง" : claim.docNumber())
+                + " แล้ว จึงเปลี่ยนลูกค้าที่เรียนไม่ได้ ให้ยกเลิกใบวางบิลหรือนำเอกสารนี้ออกจากใบวางบิลก่อน");
+        });
+    }
+
+    /** The buyer printed on anything tied to a quotation: the เรียน chosen on the deal's documents for it (feedback #74), else
+     * that quotation's party customer (owner rule #65), else the deal's own customer ({@code fromDeal}). Read-only; delivery rounds show it to sales, the warehouse and the issuer. */
+    public record QuotationBuyer(String name, String taxId, String branch, boolean fromDeal, String address) {}
 
     public QuotationBuyer quotationBuyer(TicketSummaryDto s, String quotationNumber) {
-        CustomerHeaderInfo h = resolveCustomerHeader(s, null, null, null, s.id(), quotationNumber);
-        return new QuotationBuyer(h.customerNameOr(s.customerName()), h.taxId(), h.branch(), h.customerName() == null);
+        // the เรียน chosen on the deal's documents for this quotation (feedback #74: the tax invoice goes in that name too)
+        Long chosen = quotationNumber == null ? null : docs.findChosenAddressee(s.id(), quotationNumber).orElse(null);
+        CustomerHeaderInfo h = resolveCustomerHeader(s, null, null, null, s.id(), quotationNumber, chosen);
+        return new QuotationBuyer(h.customerNameOr(s.customerName()), h.taxId(), h.branch(), h.customerName() == null, h.address());
+    }
+
+    /** The customer-list id of {@link #quotationBuyer}'s buyer, picked in the same order. */
+    public Long quotationBuyerCustomerId(TicketSummaryDto s, String quotationNumber) {
+        if (quotationNumber == null) return s.customerId();
+        return docs.findChosenAddressee(s.id(), quotationNumber)
+            .or(() -> docs.findQuotationPartyCustomerId(s.id(), quotationNumber))
+            .orElse(s.customerId());
+    }
+
+    /** A customer-list row as a delivery round prints it (spec 0014): the address WITHOUT the branch, the branch only for a
+     * company's tax id ({@link th.co.glr.hr.customer.CustomerPrintRule}). */
+    public record ListedBuyer(long customerId, String name, String taxId, String branch, String address) {}
+
+    public java.util.Optional<ListedBuyer> listedBuyer(long customerId) {
+        return customers.findById(customerId).map(c -> {
+            String taxId = blankToNull(c.taxId());
+            return new ListedBuyer(customerId, c.name(), taxId,
+                th.co.glr.hr.customer.CustomerPrintRule.branch(c.branch(), taxId), blankToNull(c.address()));
+        });
+    }
+
+    /** The customer of the party a new-engine quotation of this deal is addressed to, if any. */
+    public java.util.Optional<Long> quotationPartyCustomerId(long ticketId, String quotationNumber) {
+        return docs.findQuotationPartyCustomerId(ticketId, quotationNumber);
     }
 
     /** As above, but when {@code quotationNumber} names a new-engine quotation addressed to a party whose customer is
@@ -1583,12 +1872,20 @@ public class DepositNoticeService {
      * are ignored. Anything else (no number, a legacy number, no party) behaves exactly as the 4-argument form. */
     CustomerHeaderInfo resolveCustomerHeader(TicketSummaryDto s,
             String reqTaxId, String reqAddress, String reqProjectName, long ticketId, String quotationNumber) {
+        return resolveCustomerHeader(s, reqTaxId, reqAddress, reqProjectName, ticketId, quotationNumber, null);
+    }
+
+    /** As above; a non-null {@code addresseeCustomerId} (เรียน picked from the customer list, feedback #74) takes the
+     * quotation party customer's place. */
+    CustomerHeaderInfo resolveCustomerHeader(TicketSummaryDto s, String reqTaxId, String reqAddress,
+            String reqProjectName, long ticketId, String quotationNumber, Long addresseeCustomerId) {
         Long customerId = s.customerId();
         String partyCustomerName = null;
         String customerTaxId = blankToNull(reqTaxId);
         String customerAddress = blankToNull(reqAddress);
-        if (quotationNumber != null && !quotationNumber.isBlank()) {
-            Long partyCustomerId = docs.findQuotationPartyCustomerId(ticketId, quotationNumber).orElse(null);
+        if (addresseeCustomerId != null || (quotationNumber != null && !quotationNumber.isBlank())) {
+            Long partyCustomerId = addresseeCustomerId != null ? addresseeCustomerId
+                : docs.findQuotationPartyCustomerId(ticketId, quotationNumber).orElse(null);
             CustomerDto party = partyCustomerId == null ? null : customers.findById(partyCustomerId).orElse(null);
             if (party != null) {
                 // the quotation's customer is the only source: typed values do not win

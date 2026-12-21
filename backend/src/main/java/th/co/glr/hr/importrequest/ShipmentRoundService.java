@@ -17,10 +17,13 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
 import th.co.glr.hr.attachment.FileStorageService;
+import th.co.glr.hr.auth.EmployeeAuthRepository;
 import th.co.glr.hr.auth.OversightReader;
 import th.co.glr.hr.auth.UserPrincipal;
+import th.co.glr.hr.auth.WarehouseStaff;
 import th.co.glr.hr.common.ApiException;
 import th.co.glr.hr.importrequest.ImportRequestService.StepChange;
+import th.co.glr.hr.importrequest.ShipmentRoundDtos.ShipmentDocumentDto;
 import th.co.glr.hr.importrequest.ShipmentRoundDtos.AdvanceShipmentRoundRequest;
 import th.co.glr.hr.importrequest.ShipmentRoundDtos.AddLotsRequest;
 import th.co.glr.hr.importrequest.ShipmentRoundDtos.ChangeLotRequest;
@@ -68,15 +71,18 @@ public class ShipmentRoundService {
     private final ImportRequestService irService;
     private final TicketRepository tickets;
     private final FileStorageService files;
+    private final EmployeeAuthRepository employees;
     private Clock clock = Clock.systemUTC();
 
     public ShipmentRoundService(ShipmentRoundRepository rounds, ImportRequestRepository stored,
-                                ImportRequestService irService, TicketRepository tickets, FileStorageService files) {
+                                ImportRequestService irService, TicketRepository tickets, FileStorageService files,
+                                EmployeeAuthRepository employees) {
         this.rounds = rounds;
         this.stored = stored;
         this.irService = irService;
         this.tickets = tickets;
         this.files = files;
+        this.employees = employees;
     }
 
     void useClock(Clock clock) {
@@ -107,7 +113,7 @@ public class ShipmentRoundService {
         ShipmentFacts facts = request == null ? null : request.facts();
         // the editor writes every fact as sent: refuse a save built on a round someone else changed since it was opened
         if (request != null && request.expectedUpdatedAt() != null && !request.expectedUpdatedAt().equals(round.updatedAt())) {
-            throw new ApiException(HttpStatus.CONFLICT, "มีผู้อื่นแก้ข้อมูลรอบนี้ กรุณาโหลดใหม่");
+            throw new ApiException(HttpStatus.CONFLICT, "มีผู้อื่นแก้ข้อมูลรอบนำเข้านี้กรุณาโหลดใหม่");
         }
         validateFacts(facts);
         if (ImportRequestStep.RECEIVED.equals(round.importStep())) {
@@ -115,19 +121,17 @@ public class ShipmentRoundService {
         }
         Map<Long, BigDecimal> receipts = request == null ? Map.of() : validateReceipts(id, request.lotReceipts());
         if (!receipts.isEmpty() && !ImportRequestStep.RECEIVED.equals(round.importStep())) {
-            throw new ApiException(HttpStatus.CONFLICT, "แก้จำนวนที่ถึงโกดังได้เมื่อรอบถึงโกดังแล้วเท่านั้น");
+            throw new ApiException(HttpStatus.CONFLICT, "แก้จำนวนที่ถึงโกดังได้เมื่อรอบนำเข้าถึงโกดังแล้วเท่านั้น");
         }
-        List<IrLock> locked = rounds.lockImportRequestsOnRounds(List.of(id));
         Map<String, LocalDate> dates = request == null || request.stepDates() == null ? Map.of() : request.stepDates();
         for (Map.Entry<String, LocalDate> e : dates.entrySet()) {
             if (!ImportRequestStep.isValid(e.getKey()) || e.getValue() == null
                 || ImportRequestStep.indexOf(e.getKey()) > ImportRequestStep.indexOf(round.importStep())) {
-                throw new ApiException(HttpStatus.BAD_REQUEST, "แก้วันที่ได้เฉพาะขั้นตอนที่รอบนี้ผ่านมาแล้ว");
+                throw new ApiException(HttpStatus.BAD_REQUEST, "แก้วันที่ได้เฉพาะขั้นตอนที่รอบนำเข้านี้ผ่านมาแล้ว");
             }
             if (e.getValue().isAfter(LocalDate.now(BANGKOK))) {
                 throw new ApiException(HttpStatus.BAD_REQUEST, "วันที่ของขั้นตอนต้องไม่เป็นวันที่ในอนาคต");
             }
-            requireNotBeforeFirstIssue(e.getValue(), locked);
         }
         List<IrLock> irs = endUndoWindow(id);
         // only the IRs whose receipt really changes: a save on a shared round must not roll up a neighbouring deal
@@ -162,7 +166,7 @@ public class ShipmentRoundService {
             throw new ApiException(HttpStatus.BAD_REQUEST, "ขั้นตอนไม่ถูกต้อง: " + target);
         }
         if (!ImportRequestStep.isValid(request.expectedStep())) {
-            throw new ApiException(HttpStatus.BAD_REQUEST, "ต้องระบุขั้นตอนปัจจุบันของรอบ (expectedStep)");
+            throw new ApiException(HttpStatus.BAD_REQUEST, "ต้องระบุขั้นตอนปัจจุบันของรอบนำเข้า (expectedStep)");
         }
         ShipmentRoundDto round = lockRound(id);
         List<IrLock> irs = rounds.lockImportRequestsOnRounds(List.of(id));
@@ -171,13 +175,12 @@ public class ShipmentRoundService {
         }
         if (ImportRequestStep.indexOf(target) <= ImportRequestStep.indexOf(round.importStep())) {
             throw new ApiException(HttpStatus.CONFLICT,
-                "เลื่อนขั้นตอนได้เฉพาะไปข้างหน้าเท่านั้น — แก้ไขข้อมูลของรอบได้ที่ แก้ไข");
+                "เลื่อนขั้นตอนได้เฉพาะไปข้างหน้าเท่านั้น — แก้ไขข้อมูลของรอบนำเข้าได้ที่ แก้ไข");
         }
         LocalDate eventDate = request.eventDate() != null ? request.eventDate() : LocalDate.now(BANGKOK);
         if (eventDate.isAfter(LocalDate.now(BANGKOK))) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "วันที่ของขั้นตอนต้องไม่เป็นวันที่ในอนาคต");
         }
-        requireNotBeforeFirstIssue(eventDate, irs);
         validateFacts(request.facts());
         Map<Long, BigDecimal> receipts = Map.of();
         if (ImportRequestStep.RECEIVED.equals(target)) {
@@ -225,7 +228,7 @@ public class ShipmentRoundService {
             throw new ApiException(HttpStatus.FORBIDDEN, "เลิกทำได้เฉพาะผู้ที่เลื่อนขั้นตอนนี้");
         }
         if (ImportRequestStep.RECEIVED.equals(round.importStep())) {
-            throw new ApiException(HttpStatus.CONFLICT, "รับสินค้าเข้าคลังแล้ว เลิกทำไม่ได้ — แก้ไขข้อมูลของรอบที่ แก้ไข");
+            throw new ApiException(HttpStatus.CONFLICT, "รับสินค้าเข้าคลังแล้ว เลิกทำไม่ได้ — แก้ไขข้อมูลของรอบนำเข้าที่ แก้ไข");
         }
         // lockRound returns the raw advance stamp in undoUntil; the public reads turn it into the deadline.
         if (round.undoUntil() == null
@@ -270,11 +273,11 @@ public class ShipmentRoundService {
         if (request.transportMode() != null && !TRANSPORT_MODES.contains(request.transportMode())) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "ประเภทการขนส่งไม่ถูกต้อง");
         }
-        String label = limit(blankToNull(request.label()), 100, "ชื่อรอบ");
+        String label = limit(blankToNull(request.label()), 100, "ชื่อรอบนำเข้า");
         List<IrLock> irs = rounds.lockImportRequests(List.of(),
             request.lots().stream().map(LotInput::importRequestId).filter(java.util.Objects::nonNull).distinct().toList());
         String factoryName = irs.stream().filter(i -> request.factoryId().equals(i.factoryId())).map(IrLock::factoryName)
-            .findFirst().orElseThrow(() -> new ApiException(HttpStatus.CONFLICT, "ไม่พบใบขอซื้อของโรงงานนี้ที่จัดรอบได้"));
+            .findFirst().orElseThrow(() -> new ApiException(HttpStatus.CONFLICT, "ไม่พบใบขอซื้อของโรงงานนี้ที่จัดรอบนำเข้าได้"));
         long id = rounds.createPlannedRound(request.factoryId(), factoryName, label, request.transportMode(),
             LocalDate.now(BANGKOK), actor.id(), actor.name());
         placeLots(id, request.factoryId(), request.lots(), irs);
@@ -337,7 +340,7 @@ public class ShipmentRoundService {
     }
 
     /**
-     * A lot recorded as exactly 0 received (on a RECEIVED round) goes back to รอจัดรอบ: nothing of it arrived, so it holds no
+     * A lot recorded as exactly 0 received (on a RECEIVED round) goes back to รอจัดรอบนำเข้า: nothing of it arrived, so it holds no
      * place. Any received quantity keeps the lot. Import/CEO only. Lock order: round, IRs, tickets. A round left with no lot
      * stays, still readable, when it holds data of its own (a received round normally does); else it goes and this returns null.
      * The IRs re-derive silently: a step that moves back writes no event (the lot was never really there).
@@ -350,7 +353,7 @@ public class ShipmentRoundService {
         requireLot(id, lotId);
         var lot = rounds.lotsByRound(List.of(id)).getOrDefault(id, List.of()).stream().filter(l -> l.lotId() == lotId).findFirst().orElseThrow();
         if (!ImportRequestStep.RECEIVED.equals(round.importStep()) || lot.receivedQty() == null || lot.receivedQty().signum() != 0) {
-            throw new ApiException(HttpStatus.CONFLICT, "คืนเข้ารอจัดรอบได้เฉพาะล็อตที่บันทึกว่าถึงโกดัง 0 ในรอบที่ถึงโกดังแล้ว");
+            throw new ApiException(HttpStatus.CONFLICT, "คืนเข้ารอจัดรอบนำเข้าได้เฉพาะล็อตที่บันทึกว่าถึงโกดัง 0 ในรอบนำเข้าที่ถึงโกดังแล้ว");
         }
         boolean last = rounds.lotCount(id) == 1;
         rounds.flagLineLotReturned(lotId);
@@ -433,7 +436,7 @@ public class ShipmentRoundService {
     public ShipmentRoundDto moveLot(long id, long lotId, MoveLotRequest request, UserPrincipal actor) {
         requireWrite(actor);
         if (request == null || request.toRoundId() == null || request.toRoundId() == id) {
-            throw new ApiException(HttpStatus.BAD_REQUEST, "เลือกรอบปลายทาง");
+            throw new ApiException(HttpStatus.BAD_REQUEST, "เลือกรอบนำเข้าปลายทาง");
         }
         long to = request.toRoundId();
         rounds.lockRounds(List.of(id, to));
@@ -442,7 +445,7 @@ public class ShipmentRoundService {
         requireNotLeft(src);
         requireNotLeft(dst);
         if (src.factoryId() == null || !src.factoryId().equals(dst.factoryId())) {
-            throw new ApiException(HttpStatus.CONFLICT, "ย้ายล็อตได้เฉพาะระหว่างรอบของโรงงานเดียวกัน");
+            throw new ApiException(HttpStatus.CONFLICT, "ย้ายล็อตได้เฉพาะระหว่างรอบนำเข้าของโรงงานเดียวกัน");
         }
         List<IrLock> irs = rounds.lockImportRequestsOnRounds(List.of(id, to));
         var lot = requireLot(id, lotId);
@@ -474,7 +477,7 @@ public class ShipmentRoundService {
         for (LotInput in : inputs) {
             IrLock ir = in.importRequestId() == null ? null : byId.get(in.importRequestId());
             if (ir == null || in.itemId() == null) {
-                throw new ApiException(HttpStatus.CONFLICT, "ใบขอซื้อนี้ไม่ได้อยู่ในสถานะที่จัดรอบได้");
+                throw new ApiException(HttpStatus.CONFLICT, "ใบขอซื้อนี้ไม่ได้อยู่ในสถานะที่จัดรอบนำเข้าได้");
             }
             if (!ir.ticketActive()) {
                 throw new ApiException(HttpStatus.CONFLICT, "งานของใบขอซื้อ " + ir.docNumber() + " ไม่ได้อยู่ในสถานะใช้งาน");
@@ -509,7 +512,7 @@ public class ShipmentRoundService {
     private void requireNotLeft(ShipmentRoundDto round) {
         if (ImportRequestStep.indexOf(round.importStep()) >= LEFT_INDEX) {
             throw new ApiException(HttpStatus.CONFLICT,
-                "รอบนี้ออกเดินทางแล้ว แก้ไขล็อตไม่ได้ (แก้ข้อมูลและเอกสารของรอบได้ที่ แก้ไข)");
+                "รอบนำเข้านี้ออกเดินทางแล้ว แก้ไขล็อตไม่ได้ (แก้ข้อมูลและเอกสารของรอบนำเข้าได้ที่ แก้ไข)");
         }
     }
 
@@ -517,14 +520,14 @@ public class ShipmentRoundService {
     private void requireRoundMayBeDeleted(ShipmentRoundDto round) {
         if (rounds.hasOwnData(round.id())) {
             throw new ApiException(HttpStatus.CONFLICT,
-                "ล็อตนี้เป็นล็อตสุดท้ายของรอบ และรอบนี้มีเอกสารหรือข้อมูลที่กรอกไว้ (เรือ เที่ยว ตัวแทน ตู้ วันที่ ฯลฯ) "
-                    + "กรุณาลบข้อมูลเหล่านั้นหรือย้ายไปรอบใหม่ก่อน");
+                "ล็อตนี้เป็นล็อตสุดท้ายของรอบนำเข้า และรอบนำเข้านี้มีเอกสารหรือข้อมูลที่กรอกไว้ (เรือ เที่ยว ตัวแทน ตู้ วันที่ ฯลฯ) "
+                    + "กรุณาลบข้อมูลเหล่านั้นหรือย้ายไปรอบนำเข้าใหม่ก่อน");
         }
     }
 
     private ShipmentRoundRepository.LotPlace requireLot(long roundId, long lotId) {
         return rounds.findLot(lotId).filter(l -> l.roundId() == roundId)
-            .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "ไม่พบล็อตในรอบนี้"));
+            .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "ไม่พบล็อตในรอบนำเข้านี้"));
     }
 
     private static BigDecimal positive(BigDecimal qty) {
@@ -540,7 +543,7 @@ public class ShipmentRoundService {
     @Transactional
     public ShipmentRoundDto addDocument(long id, String kind, String docNo, LocalDate docDate, String note,
                                         MultipartFile file, UserPrincipal actor) {
-        requireWrite(actor);
+        requireCostAccess(actor);
         String k = requireKind(kind);
         lockRound(id);
         String no = limit(blankToNull(docNo), 100, "เลขที่เอกสาร");
@@ -558,7 +561,7 @@ public class ShipmentRoundService {
 
     @Transactional
     public ShipmentRoundDto updateDocument(long id, long docId, DocumentRequest request, UserPrincipal actor) {
-        requireWrite(actor);
+        requireCostAccess(actor);
         ShipmentRoundDto round = lockRound(id);
         var doc = requireDocument(id, docId);
         String no = limit(blankToNull(request.docNo()), 100, "เลขที่เอกสาร");
@@ -572,9 +575,47 @@ public class ShipmentRoundService {
         return get(id, actor);
     }
 
+    /** Samples / catalogues the factory adds to its invoice: free text, on no deal, no effect on any step. */
+    @Transactional
+    public ShipmentRoundDto addExtraLine(long id, ShipmentRoundDtos.ExtraLineRequest request, UserPrincipal actor) {
+        requireCostAccess(actor);
+        if (request == null) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "ต้องระบุรายการสินค้า");
+        }
+        ShipmentRoundDto round = lockRound(id);
+        requireNotReceived(round);
+        String description = limit(blankToNull(request.description()), 200, "รายการสินค้า");
+        String unit = limit(blankToNull(request.unit()), 20, "หน่วย");
+        if (description == null || unit == null) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "ต้องระบุรายการสินค้าและหน่วย");
+        }
+        if (request.qty() == null || request.qty().signum() <= 0 || request.qty().scale() > 2
+            || request.qty().precision() - request.qty().scale() > 10) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "จำนวนต้องมากกว่า 0");
+        }
+        rounds.insertExtraLine(id, description, request.qty(), unit, actor.id());
+        return get(id, actor);
+    }
+
+    @Transactional
+    public ShipmentRoundDto deleteExtraLine(long id, long lineId, UserPrincipal actor) {
+        requireCostAccess(actor);
+        requireNotReceived(lockRound(id));
+        if (rounds.deleteExtraLine(id, lineId) == 0) {
+            throw new ApiException(HttpStatus.NOT_FOUND, "ไม่พบรายการสินค้า");
+        }
+        return get(id, actor);
+    }
+
+    private static void requireNotReceived(ShipmentRoundDto round) {
+        if (ImportRequestStep.RECEIVED.equals(round.importStep())) {
+            throw new ApiException(HttpStatus.CONFLICT, "รอบนำเข้านี้ถึงโกดังแล้ว เพิ่มหรือลบรายการสินค้าไม่ได้");
+        }
+    }
+
     @Transactional
     public ShipmentRoundDto deleteDocument(long id, long docId, UserPrincipal actor) {
-        requireWrite(actor);
+        requireCostAccess(actor);
         ShipmentRoundDto round = lockRound(id);
         var doc = requireDocument(id, docId);
         requireNumbersKept(round, doc, null);
@@ -586,7 +627,7 @@ public class ShipmentRoundService {
 
     @Transactional
     public ShipmentRoundDto attachFile(long id, long docId, MultipartFile file, UserPrincipal actor) {
-        requireWrite(actor);
+        requireCostAccess(actor);
         lockRound(id);
         var doc = requireDocument(id, docId);
         if (file == null || file.isEmpty()) {
@@ -600,7 +641,7 @@ public class ShipmentRoundService {
 
     @Transactional
     public ShipmentRoundDto removeFile(long id, long docId, UserPrincipal actor) {
-        requireWrite(actor);
+        requireCostAccess(actor);
         lockRound(id);
         var doc = requireDocument(id, docId);
         if (doc.filePath() == null) {
@@ -616,7 +657,7 @@ public class ShipmentRoundService {
     }
 
     public ShipmentRoundRepository.DocumentRow file(long id, long docId, UserPrincipal actor) {
-        requireWrite(actor);
+        requireCostAccess(actor);
         var doc = requireDocument(id, docId);
         if (doc.filePath() == null) {
             throw new ApiException(HttpStatus.NOT_FOUND, "ไม่พบไฟล์");
@@ -762,7 +803,7 @@ public class ShipmentRoundService {
             BigDecimal qty = r.qty() == null ? null : r.qty().setScale(2, java.math.RoundingMode.HALF_UP);
             BigDecimal ordered = r.lotId() == null ? null : lotQty.get(r.lotId());
             if (ordered == null) {
-                throw new ApiException(HttpStatus.BAD_REQUEST, "ล็อตไม่อยู่ในรอบนี้");
+                throw new ApiException(HttpStatus.BAD_REQUEST, "ล็อตไม่อยู่ในรอบนำเข้านี้");
             }
             if (qty == null || qty.signum() < 0 || qty.compareTo(ordered) > 0) {
                 throw new ApiException(HttpStatus.BAD_REQUEST,
@@ -796,25 +837,12 @@ public class ShipmentRoundService {
     private ShipmentRoundDto lockRound(long id) {
         rounds.lockRounds(List.of(id));
         return rounds.roundsWithLots(id).stream().findFirst().orElseThrow(() -> rounds.onlyFinishedDeals(id)
-            ? new ApiException(HttpStatus.CONFLICT, "รอบนี้มีแต่งานที่ปิดหรือยกเลิกแล้ว จึงเลื่อนขั้นตอนหรือแก้ไขไม่ได้")
+            ? new ApiException(HttpStatus.CONFLICT, "รอบนำเข้านี้มีแต่งานที่ปิดหรือยกเลิกแล้ว จึงเลื่อนขั้นตอนหรือแก้ไขไม่ได้")
             : notFound());
     }
 
     private ApiException notFound() {
-        return new ApiException(HttpStatus.NOT_FOUND, "ไม่พบรอบขนส่ง");
-    }
-
-    /** The step date may not predate the first issue of any IR on the round. */
-    private static void requireNotBeforeFirstIssue(LocalDate date, List<IrLock> irs) {
-        if (date == null) {
-            return;
-        }
-        for (IrLock ir : irs) {
-            if (ir.firstIssuedDate() != null && date.isBefore(ir.firstIssuedDate())) {
-                throw new ApiException(HttpStatus.BAD_REQUEST, "วันที่ของขั้นตอนต้องไม่ก่อนวันที่ออกใบขอซื้อ "
-                    + ir.docNumber() + " ครั้งแรก (" + ir.firstIssuedDate() + ")");
-            }
-        }
+        return new ApiException(HttpStatus.NOT_FOUND, "ไม่พบรอบนำเข้า");
     }
 
     /** Transport mode and the text limits of V239, for the facts editor and the advance alike. */
@@ -825,7 +853,10 @@ public class ShipmentRoundService {
         if (f.transportMode() != null && !TRANSPORT_MODES.contains(f.transportMode())) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "ประเภทการขนส่งไม่ถูกต้อง");
         }
-        limit(f.label(), 100, "ชื่อรอบ");
+        if (f.etaSingaporeOn() != null && f.etdActualOn() != null && f.etaSingaporeOn().isBefore(f.etdActualOn())) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "วันที่เรือถึงสิงคโปร์ต้องไม่ก่อนวันที่เรือออกจริง");
+        }
+        limit(f.label(), 100, "ชื่อรอบนำเข้า");
         limit(f.vessel(), 200, "ชื่อเรือ / เที่ยวบิน / ทะเบียนรถ");
         limit(f.voyage(), 100, "เที่ยว");
         limit(f.forwarder(), 200, "ตัวแทนขนส่ง");
@@ -833,7 +864,7 @@ public class ShipmentRoundService {
         limit(f.port(), 100, "ท่าเรือ");
         limit(f.grNumber(), 100, "เลขที่ใบตรวจรับ");
         limit(f.completeNote(), 500, "หมายเหตุของไม่ครบ");
-        limit(f.note(), 1000, "หมายเหตุของรอบ");
+        limit(f.note(), 1000, "หมายเหตุของรอบนำเข้า");
     }
 
     /** A PORTAL round that is RECEIVED must keep a numbered proforma and a numbered invoice: refuses a change to or
@@ -847,7 +878,7 @@ public class ShipmentRoundService {
             int left = rounds.numberedDocuments(round.id(), kind)
                 - (doc.docNo() != null && kind.equals(doc.kind()) ? 1 : 0) + (kind.equals(newKind) ? 1 : 0);
             if (left == 0) {
-                throw new ApiException(HttpStatus.BAD_REQUEST, "รอบนี้ถึงโกดังแล้ว ต้องมีเลขที่ " + KIND_LABEL.get(kind)
+                throw new ApiException(HttpStatus.BAD_REQUEST, "รอบนำเข้านี้ถึงโกดังแล้ว ต้องมีเลขที่ " + KIND_LABEL.get(kind)
                     + " อย่างน้อย 1 ฉบับ จึงลบหรือเปลี่ยนเอกสารนี้ไม่ได้");
             }
         }
@@ -886,13 +917,21 @@ public class ShipmentRoundService {
     }
 
     private void requireRead(UserPrincipal actor) {
-        if (!ImportRequestService.ADVANCE_STEP_ROLES.contains(actor.role())
-            && !OversightReader.is(actor, tickets::holdsReadAllSalesGrant)) {
+        if (!irService.runsImportSteps(actor)
+            && !OversightReader.is(actor, tickets::holdsReadAllSalesGrant)
+            && !WarehouseStaff.isPlanner(actor, employees)) { // the outbound leg's planner reads the inbound rounds (documents stay withheld, see assemble)
             throw new ApiException(HttpStatus.FORBIDDEN, "ไม่มีสิทธิ์เข้าถึงรายการนี้");
         }
     }
 
-    private static void requireWrite(UserPrincipal actor) {
+    private void requireWrite(UserPrincipal actor) {
+        if (!irService.runsImportSteps(actor)) {
+            throw new ApiException(HttpStatus.FORBIDDEN, "ไม่มีสิทธิ์เข้าถึงรายการนี้");
+        }
+    }
+
+    /** Factory documents, their files and the invoice's extra lines show cost: import and the CEO only. */
+    private static void requireCostAccess(UserPrincipal actor) {
         if (!ImportRequestService.ADVANCE_STEP_ROLES.contains(actor.role())) {
             throw new ApiException(HttpStatus.FORBIDDEN, "ไม่มีสิทธิ์เข้าถึงรายการนี้");
         }
@@ -901,16 +940,22 @@ public class ShipmentRoundService {
     /** Lots and files joined on, and the stored advance stamp (undoUntil) turned into the undo deadline. */
     private List<ShipmentRoundDto> assemble(List<ShipmentRoundDto> base, UserPrincipal actor) {
         // A factory invoice shows cost prices and other deals' lines: only import and the CEO receive the documents
-        // (numbers, notes, file names); the sales manager and read-all holders read the round without them.
+        // (numbers, notes, file names); the sales manager and read-all holders read the round without them. Sales Support
+        // (a sales or sales_manager holding MANAGE_ALL_SALES_DOCUMENTS) moves rounds, so it gets each document's kind and number only (what the ถึงโกดัง step asks for), no note or file.
         boolean documents = ImportRequestService.ADVANCE_STEP_ROLES.contains(actor.role());
+        boolean numbersOnly = !documents && irService.runsImportSteps(actor);
         List<Long> ids = base.stream().map(ShipmentRoundDto::id).toList();
         var lots = rounds.lotsByRound(ids);
         var docMap = rounds.documentsByRound(ids);
+        var extraMap = rounds.extraLinesByRound(ids);
         return base.stream().map(r -> new ShipmentRoundDto(r.id(), r.factoryId(), r.factoryName(), r.source(), r.importStep(),
             r.contactedOn(), r.orderedOn(), r.pickedUpOn(), r.inTransitOn(), r.awaitingCustomsOn(), r.receivedOn(),
             r.stepByName(), r.stepNote(), r.facts(), lots.getOrDefault(r.id(), List.of()),
-            documents ? docMap.getOrDefault(r.id(), List.of()) : List.of(),
+            documents ? docMap.getOrDefault(r.id(), List.of())
+                : numbersOnly ? docMap.getOrDefault(r.id(), List.of()).stream().map(d -> new ShipmentDocumentDto(d.id(), d.kind(),
+                    d.docNo(), d.docDate(), null, null, null, null, d.createdAt())).toList() : List.of(),
             r.undoUntil() == null ? null : r.undoUntil().plusSeconds(ImportRequestService.STEP_UNDO_WINDOW_SECONDS),
-            r.undoById(), r.undoFromStep(), r.advanceId(), r.updatedAt())).toList();
+            r.undoById(), r.undoFromStep(), r.advanceId(), r.updatedAt(), r.factoryCountry(),
+            documents ? extraMap.getOrDefault(r.id(), List.of()) : List.of())).toList();
     }
 }

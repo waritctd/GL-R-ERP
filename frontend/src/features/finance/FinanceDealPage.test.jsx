@@ -32,11 +32,23 @@ vi.mock('../../api/index.js', async (importOriginal) => {
         updateStage: vi.fn(),
       },
       commissions: { createFromDeal: vi.fn() },
+      paymentSlips: {
+        // One waiting slip: account confirms money only from it (spec 0006).
+        list: vi.fn(async () => ({ slips: [{ id: 7, ticketId: 501, amount: 42800, transferDate: '2026-11-01', status: 'PENDING', submittedById: 9, submittedByName: 'ฝ่ายขาย ทดสอบ' }] })),
+        missing: vi.fn(async () => ({ receipts: [] })),
+        openDeals: vi.fn(async () => ({ deals: [] })),
+        fileUrl: (id) => `/api/payment-slips/${id}/file`,
+      },
     },
   };
 });
 
 const accountUser = { role: 'account', name: 'บัญชี ทดสอบ', employeeId: 3 };
+// The dialogs stay shut until a waiting slip is picked.
+async function pickSlip(dialog) {
+  fireEvent.click(await within(dialog).findByRole('radio'));
+}
+
 const action = (name, label, extra = {}) => ({ action: name, label, targetStage: null, requiredFields: [], ...extra });
 
 function renderPage(user = accountUser) {
@@ -62,6 +74,23 @@ describe('FinanceDealPage', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     api.finance.getDeal.mockResolvedValue({ deal: makeFinanceDeal() });
+  });
+
+  // spec 0014 AC-11: every document's name sits in the summary card; only the ones that differ are marked.
+  it('lists the name on each document in the summary card and marks the ones that differ', async () => {
+    api.finance.getDeal.mockResolvedValue({ deal: makeFinanceDeal({ documentNames: [
+      { kind: 'QUOTATION', label: 'QT-2026-0031', name: 'บริษัท ตัวอย่างหนึ่ง จำกัด', differsFromDeal: false },
+      { kind: 'DEPOSIT_NOTICE', label: 'DN-2026-0007', name: 'บริษัท ตัวอย่างสอง จำกัด', differsFromDeal: true },
+      { kind: 'DELIVERY_ROUND', label: 'คำขอส่งของ ครั้งที่ 1', name: 'บริษัท ตัวอย่างสาม จำกัด', differsFromDeal: true },
+    ] }) });
+    renderPage();
+    const list = await screen.findByRole('list', { name: 'ชื่อบนเอกสาร' });
+    const rows = within(list).getAllByRole('listitem');
+    expect(rows.map((r) => r.textContent)).toEqual([
+      'ใบเสนอราคา QT-2026-0031บริษัท ตัวอย่างหนึ่ง จำกัด',
+      'ใบแจ้งยอด DN-2026-0007บริษัท ตัวอย่างสอง จำกัดต่างจากลูกค้าของงาน',
+      'ใบกำกับภาษี คำขอส่งของ ครั้งที่ 1บริษัท ตัวอย่างสาม จำกัดต่างจากลูกค้าของงาน',
+    ]);
   });
 
   // v2.3.0: a read-only reader (sales manager, read-all holder) sees the deal and its notes, but no note box and no action button.
@@ -213,6 +242,7 @@ describe('FinanceDealPage', () => {
   describe('money actions', () => {
     it('DEPOSIT_PAID asks for an explicit confirmation, then posts and updates the view from the returned deal', async () => {
       const before = makeFinanceDeal({ availableActions: [action('DEPOSIT_PAID', 'รับมัดจำ')] });
+      before.documents.depositNotices[0].totalPayable = 21400; // the slip (42800) disagrees with the notice
       const after = makeFinanceDeal({ availableActions: [] });
       after.money.amountPaid = 60000;
       after.money.amountOutstanding = 60000;
@@ -223,8 +253,10 @@ describe('FinanceDealPage', () => {
       // nothing is sent until the dialog is confirmed
       expect(api.finance.confirmDepositPaid).not.toHaveBeenCalled();
       const dialog = await screen.findByRole('dialog');
+      await pickSlip(dialog);
+      expect(within(dialog).getByText(/ไม่ตรงกับยอดในใบแจ้ง/)).not.toBeNull();
       fireEvent.click(within(dialog).getByRole('button', { name: 'ยืนยันรับมัดจำ' }));
-      await waitFor(() => expect(api.finance.confirmDepositPaid).toHaveBeenCalledWith(501));
+      await waitFor(() => expect(api.finance.confirmDepositPaid).toHaveBeenCalledWith(501, {}, { slipId: 7, amount: 42800 }));
       const band = await screen.findByRole('group', { name: 'สรุปยอดเงิน' });
       await waitFor(() => expect(within(band).getAllByText('฿60,000.00').length).toBe(2));
       expect(screen.queryByRole('dialog')).toBeNull();
@@ -240,6 +272,7 @@ describe('FinanceDealPage', () => {
       renderPage();
       fireEvent.click(await screen.findByRole('button', { name: 'บันทึกรับชำระ' }));
       const dialog = await screen.findByRole('dialog');
+      await pickSlip(dialog);
       fireEvent.change(within(dialog).getByLabelText('ประเภท'), { target: { value: 'BALANCE' } });
       fireEvent.change(within(dialog).getByLabelText('จำนวนเงิน'), { target: { value: '60000' } });
       fireEvent.change(within(dialog).getByLabelText('เลขอ้างอิง'), { target: { value: ' RC-999 ' } });
@@ -251,7 +284,7 @@ describe('FinanceDealPage', () => {
       const [id, body] = api.finance.recordPayment.mock.calls[0];
       expect(id).toBe(501);
       expect(body).toEqual(expect.objectContaining({
-        kind: 'BALANCE', amount: 60000, receiptRef: 'RC-999', note: 'โอนเข้าบัญชี', allowOverpayment: false,
+        slipId: 7, kind: 'BALANCE', amount: 60000, receiptRef: 'RC-999', note: 'โอนเข้าบัญชี', allowOverpayment: false,
       }));
       const band = await screen.findByRole('group', { name: 'สรุปยอดเงิน' });
       await waitFor(() => expect(within(band).getByText('฿20,000.00')).not.toBeNull());

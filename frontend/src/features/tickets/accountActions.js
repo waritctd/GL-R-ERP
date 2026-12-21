@@ -47,7 +47,9 @@ export function accountOwesStep(ticket) {
   if (!ticket) return false;
   // SQL ACCOUNT_HAS_TODO has no stage condition: lift EVERY stage the gate would close (incl. null/unknown).
   const lifted = !isPastProcurement(ticket.salesStage) ? { ...ticket, salesStage: 'DELIVERY_SCHEDULING' } : ticket;
-  return nextAccountAction(lifted) != null;
+  const action = nextAccountAction(lifted);
+  // A confirmed order with no notice yet is a to-do on the deal page, but SQL ACCOUNT_HAS_TODO does not count it (yet).
+  return action != null && !(action.key === 'confirmDeposit' && ticket.paymentStatus === 'CUSTOMER_CONFIRMED');
 }
 
 // Owed money that only the final-payment stage gate is holding back (not overdue, so not chased):
@@ -93,7 +95,7 @@ export function nextAccountAction(ticket, viewerRole) {
   if (ticket.overdue && outstanding) {
     return { key: 'chaseOverdue', label: 'ติดตามชำระ', to: dealPath, urgent: true };
   }
-  if (canRecordPayments && ticket.status === 'quotation_issued' && ticket.paymentStatus === 'DEPOSIT_NOTICE_ISSUED') {
+  if (canRecordPayments && ticket.status === 'quotation_issued' && (ticket.paymentStatus === 'DEPOSIT_NOTICE_ISSUED' || (ticket.paymentStatus === 'CUSTOMER_CONFIRMED' && !depositBypassed(ticket)))) {
     return { key: 'confirmDeposit', label: 'ยืนยันรับมัดจำ', to: dealPath, urgent: false };
   }
   if (canRecordPayments && offersFinalPayment(ticket)) {

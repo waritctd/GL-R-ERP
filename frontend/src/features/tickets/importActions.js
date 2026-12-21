@@ -1,8 +1,6 @@
 // Single source of truth for "what does Import need to do next on this deal". This module only decides WHICH
 // stage the deal is at, not WHO may act on it right now — that permission check stays in the panel.
 
-import { depositSettled } from './dealMoneyStatus.js';
-
 export const IMPORT_ACTION_LABELS = {
   pickupPricingRequest: 'รับงาน · ขอราคา',
   markIrSent: 'ส่งคำขอนำเข้าแล้ว',
@@ -39,8 +37,6 @@ export function nextFulfilmentActionCode(ticket) {
   if (fs === 'IR_ISSUED') return 'markIrSent';
   if (fs === 'IR_SENT') return 'markShipping';
   if (fs === 'SHIPPING') return 'markGoodsReceived';
-  // Stock goods leave only once the deposit is settled (the backend refuses a STOCK delivery before it).
-  if (fs === 'FROM_STOCK' && !depositSettled(ticket)) return null;
   if (DELIVERY_READY_FULFILMENT_STATUSES.includes(fs)) return 'recordDelivery';
   return null;
 }

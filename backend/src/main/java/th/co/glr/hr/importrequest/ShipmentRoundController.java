@@ -29,7 +29,7 @@ import th.co.glr.hr.importrequest.ShipmentRoundDtos.ShipmentRoundDto;
 import th.co.glr.hr.importrequest.ShipmentRoundDtos.ShipmentRoundsResponse;
 import th.co.glr.hr.importrequest.ShipmentRoundDtos.UndoShipmentRoundRequest;
 
-/** รอบขนส่ง — import's queue and round page. Authorisation lives in ShipmentRoundService. */
+/** รอบนำเข้า — import's queue and round page. Authorisation lives in ShipmentRoundService. */
 @RestController
 @RequestMapping("/api/shipment-rounds")
 public class ShipmentRoundController {
@@ -76,7 +76,7 @@ public class ShipmentRoundController {
         return body;
     }
 
-    /** A lot recorded as exactly 0 received goes back to รอจัดรอบ. "round" is null when the round is left with no lot. */
+    /** A lot recorded as exactly 0 received goes back to รอจัดรอบนำเข้า. "round" is null when the round is left with no lot. */
     @PostMapping("/{id}/lots/{lotId}/return-to-waiting")
     Map<String, Object> returnLotToWaiting(@PathVariable long id, @PathVariable long lotId, HttpSession session) {
         Map<String, Object> body = new java.util.HashMap<>();
@@ -116,6 +116,16 @@ public class ShipmentRoundController {
                                               @RequestParam(value = "file", required = false) MultipartFile file,
                                               HttpSession session) {
         return Map.of("round", service.addDocument(id, kind, docNo, docDate, note, file, sessions.requireUser(session)));
+    }
+
+    @PostMapping("/{id}/extra-lines")
+    Map<String, ShipmentRoundDto> addExtraLine(@PathVariable long id, @RequestBody ShipmentRoundDtos.ExtraLineRequest request, HttpSession session) {
+        return Map.of("round", service.addExtraLine(id, request, sessions.requireUser(session)));
+    }
+
+    @DeleteMapping("/{id}/extra-lines/{lineId}")
+    Map<String, ShipmentRoundDto> deleteExtraLine(@PathVariable long id, @PathVariable long lineId, HttpSession session) {
+        return Map.of("round", service.deleteExtraLine(id, lineId, sessions.requireUser(session)));
     }
 
     @PutMapping("/{id}/documents/{docId}")

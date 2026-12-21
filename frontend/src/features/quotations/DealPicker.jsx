@@ -20,13 +20,18 @@ import {
  * (quotationMeta.hasLivePricingRequest — any status but CANCELLED / SUPERSEDED)? Shared by DealPicker's notice
  * and the editor's checklist under one query key, so it is one request. */
 export function useDealHasLivePricingRequest(ticketId, enabled = true) {
+  return useLivePricingRequestCodes(ticketId, enabled).length > 0;
+}
+
+/** The codes of the deal's live pricing requests (none while the list is unread). */
+export function useLivePricingRequestCodes(ticketId, enabled = true) {
   const query = useQuery({
     queryKey: queryKeys.pricingRequestsByTicket(ticketId),
     queryFn: () => api.pricingRequests.listForTicket(ticketId).then((r) => r?.items ?? []),
     enabled: enabled && ticketId != null,
     retry: false,
   });
-  return hasLivePricingRequest(query.data ?? [], ticketId);
+  return (query.data ?? []).filter((pr) => hasLivePricingRequest([pr], ticketId)).map((pr) => pr.requestCode);
 }
 
 const LIST_ID = 'deal-picker-list';
@@ -35,7 +40,7 @@ function optionId(deal) {
   return `deal-option-${deal.id}`;
 }
 
-function matches(deal, needle) {
+export function matchesDeal(deal, needle) {
   if (!needle) return true;
   return [deal.code, deal.customerName, deal.projectName]
     .some((value) => value && String(value).toLowerCase().includes(needle));
@@ -110,7 +115,7 @@ export function DealPicker({
     [dealsQuery.data, user],
   );
   const needle = search.trim().toLowerCase();
-  const filtered = useMemo(() => eligible.filter((deal) => matches(deal, needle)), [eligible, needle]);
+  const filtered = useMemo(() => eligible.filter((deal) => matchesDeal(deal, needle)), [eligible, needle]);
 
   function closeList() {
     setOpen(false);

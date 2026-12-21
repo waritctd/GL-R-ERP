@@ -14,6 +14,7 @@ vi.mock('../../api/index.js', async (importOriginal) => {
     ...actual,
     api: {
       employees: { get: vi.fn(), resetPassword: vi.fn() },
+      salaryDocuments: { employeeMonths: vi.fn(() => Promise.resolve({ employeeId: 9, months: [], signer: null })) },
       payroll: {
         getTaxAllowanceDeclarations: vi.fn(),
         getTaxAllowanceCaps: vi.fn(),
@@ -164,5 +165,15 @@ describe('EmployeeDetailPage — ตั้งรหัสผ่านชั่�
     expect(api.employees.resetPassword).toHaveBeenCalledWith(9);
     expect(screen.getByText(/ระบบจะแสดงรหัสผ่านนี้เพียงครั้งเดียว/)).not.toBeNull();
     expect(screen.getByText(/บังคับให้ตั้งรหัสผ่านใหม่/)).not.toBeNull();
+  });
+});
+
+describe('EmployeeDetailPage — salary documents', () => {
+  it('offers HR the documents of the employee on the page', async () => {
+    api.employees.get.mockResolvedValue({ employee });
+    renderDetail({ role: 'hr', employeeId: 2 });
+
+    expect(await screen.findByText('เอกสารเงินเดือน')).toBeTruthy();
+    expect(api.salaryDocuments.employeeMonths).toHaveBeenCalledWith(9);
   });
 });

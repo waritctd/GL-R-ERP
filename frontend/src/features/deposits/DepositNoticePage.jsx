@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { flushSync } from 'react-dom';
 import { z } from 'zod';
 import { api } from '../../api/index.js';
 import { queryKeys } from '../../api/queryKeys.js';
@@ -11,6 +12,11 @@ import {
 import { EmptyState } from '../../components/common/EmptyState.jsx';
 import { Icon } from '../../components/common/Icon.jsx';
 import { Panel } from '../../components/common/Layout.jsx';
+import {
+  PHONE_BTN, PHONE_PAD, PILL_TONE, PhoneCallout, PhoneCard, PhoneKv, PhonePill, PhoneRow, PhoneSection, PhoneStack,
+} from '../../components/common/phone.jsx';
+import { PhoneActionBar, PhoneHeader } from '../../components/layout/PhoneShell.jsx';
+import { useIsMobile } from '../../hooks/useIsMobile.js';
 import { OverflowMenu } from '../../components/common/OverflowMenu.jsx';
 import { PageHeader } from '../../components/common/PageHeader.jsx';
 import { Skeleton, SkeletonText } from '../../components/common/Skeleton.jsx';
@@ -26,10 +32,14 @@ import {
   subtotalsDiffer,
 } from './createDepositNoticeDraft.js';
 import { DocumentPreparerSelect } from './DocumentPreparerSelect.jsx';
+import { AddresseeSection, KEEP_NAMES } from './AddresseePicker.jsx';
+import { ReferenceQuotationSheet } from './ReferenceQuotationSheet.jsx';
 import { invalidateDealDocuments } from '../documentChain/documentChain.js';
 
 // CustomerPrintRule#addressWithBranch: a branch prints only for a customer with a tax id (feedback #72).
-const printedCustomerAddress = (address, branch, taxId) => [address, String(taxId ?? '').trim() ? branch : null].filter(Boolean).join(' ');
+// A person's 13-digit id (starts 1-8) has no branch either (feedback #74).
+const companyTaxId = (taxId) => { const id = String(taxId ?? '').replace(/[\s-]/g, ''); return id !== '' && !/^[1-8]\d{12}$/.test(id); };
+const printedCustomerAddress = (address, branch, taxId) => [address, companyTaxId(taxId) ? branch : null].filter(Boolean).join(' ');
 
 function money(v) {
   if (v == null) return '—';
@@ -68,6 +78,43 @@ function isBlankRow(item) {
   return !String(item.description ?? '').trim() && !(lineNet(item) * (Number(item.qty) || 0));
 }
 
+/**
+ * DepositNoticeRepository#depositAmounts in exact integer satang (BigDecimal HALF_UP on the server): the percent of the
+ * VAT-inclusive total, VAT backed out, the deposit what is left. Floats would miss a half-satang boundary
+ * (50% of 20.15 = 10.075 must show 10.08, as stored).
+ */
+const divHalfUp = (n, d) => (2n * n + d) / (2n * d);
+
+/**
+ * Feedback #88, DepositNoticeRepository#typedDepositAmounts: the rep typed the VAT-inclusive total; VAT is backed out of
+ * it, the deposit is what is left, and `percent` (total / the quotation's VAT-inclusive total, a fraction) is what the
+ * notice shows. `gross` is that quotation total, the most a typed amount may be.
+ */
+export function typedDepositAmounts(subtotal, typedTotal, vatPercent) {
+  if (![subtotal * 100, typedTotal * 100, vatPercent * 10000].every(Number.isFinite)) return null;
+  const sub = BigInt(Math.round(subtotal * 100));
+  const vatBp = BigInt(Math.round(vatPercent * 10000));
+  const gross = sub + divHalfUp(sub * vatBp, 10000n);
+  const total = BigInt(Math.round(typedTotal * 100));
+  const vat = divHalfUp(total * vatBp, 10000n + vatBp);
+  return {
+    deposit: Number(total - vat) / 100, vat: Number(vat) / 100, total: Number(total) / 100,
+    gross: Number(gross) / 100, percent: gross > 0n ? Number(total) / Number(gross) : 0,
+  };
+}
+
+export function depositAmounts(subtotal, depositPercent, vatPercent) {
+  // null for an amount that is not a number (a mistyped quantity or price can overflow to Infinity): BigInt would throw
+  if (![subtotal * 100, depositPercent * 1e6, vatPercent * 10000].every(Number.isFinite)) return null;
+  const sub = BigInt(Math.round(subtotal * 100));
+  const vatBp = BigInt(Math.round(vatPercent * 10000));
+  const pctMicro = BigInt(Math.round(depositPercent * 1e6));
+  const gross = sub + divHalfUp(sub * vatBp, 10000n);
+  const total = divHalfUp(gross * pctMicro, 1000000n);
+  const vat = divHalfUp(total * vatBp, 10000n + vatBp);
+  return { deposit: Number(total - vat) / 100, vat: Number(vat) / 100, total: Number(total) / 100 };
+}
+
 // The one wording for "this notice's subtotal is not its quotation's", on the page and in every issue confirm.
 export function quotationDiffersText(quotation, noticeSubtotal) {
   return `ใบเสนอราคา ${quotation.number} มูลค่า ${money(quotation.subtotalAmount)} — ใบแจ้งนี้ ${money(noticeSubtotal)}`;
@@ -97,16 +144,34 @@ export function quotationDiffersText(quotation, noticeSubtotal) {
 export function DepositIssueSummary({
   customerName, depositPercent, subtotal, reference, deposit, vatPercent, vat, total, estimate = false, quotation = null,
 }) {
+  const phone = useIsMobile();
   const percent = Math.round(Number(depositPercent) * 100);
   const differs = quotation != null && subtotalsDiffer(subtotal, quotation.subtotalAmount);
+  // M58: on a phone the warning carries an icon, the summary is one bold line and the figures are a card of rows.
+  const rows = [
+    ...(estimate ? [] : [{ label: 'มูลค่าสินค้า', sub: reference ? `อ้างอิง ${reference}` : null, value: subtotal }]),
+    { label: `มัดจำ ${percent}% (ก่อน VAT)`, value: deposit },
+    { label: `VAT ${formatVatPercent(vatPercent)}%`, value: vat },
+  ];
   return (
-    <div className="flex flex-col gap-3.5">
-      <DialogCallout tone="warn" testId="deposit-issue-warning">
-        ออกเลขที่เอกสารแล้ว <strong>หลังจากนี้จะไม่สามารถแก้ไขได้</strong>
-      </DialogCallout>
+    <div className="flex flex-col gap-3.5 mobile:gap-4">
+      {phone ? (
+        <p data-testid="deposit-issue-warning" role="note" className="m-0 flex items-start gap-2.5 rounded-md border border-warning-border bg-warning-bg-soft px-3.5 py-3 text-base text-text">
+          <Icon name="triangleAlert" size={18} className="mt-0.5 flex-none text-warning-dark" />
+          <span>เมื่อออกแล้วเลขที่เอกสารจะเป็นทางการ <strong>ยังแก้ไขได้โดยเลขที่คงเดิม</strong> และระบบจะบันทึกประวัติการแก้ไข</span>
+        </p>
+      ) : (
+        <DialogCallout tone="warn" testId="deposit-issue-warning">
+          เมื่อออกแล้วเลขที่เอกสารจะเป็นทางการ <strong>ยังแก้ไขได้โดยเลขที่คงเดิม</strong> และระบบจะบันทึกประวัติการแก้ไข
+        </DialogCallout>
+      )}
       {estimate ? (
         <p className="m-0 text-sm text-text-secondary" data-testid="deposit-issue-estimate">
           ยอดโดยประมาณ · ยอดจริงตามเอกสารที่ระบบออก
+        </p>
+      ) : phone ? (
+        <p data-testid="deposit-issue-summary" className="m-0 font-bold text-text">
+          {`มัดจำ ${percent}% · ${money(total)} บาท รวม VAT · ถึง ${customerName || 'ลูกค้า'}`}
         </p>
       ) : (
         <DialogSummary testId="deposit-issue-summary">
@@ -118,6 +183,20 @@ export function DepositIssueSummary({
           {quotationDiffersText(quotation, subtotal)}
         </p>
       ) : null}
+      {phone ? (
+        <dl aria-label="ยอดในใบแจ้งยอดเงินรับมัดจำ" className="m-0 grid gap-2.5 rounded-md border border-border bg-surface px-4 py-3.5 text-base">
+          {rows.map((row) => (
+            <div key={row.label} className="flex justify-between gap-3">
+              <dt className="text-text-muted">{row.label}{row.sub ? <span className="block text-sm">{row.sub}</span> : null}</dt>
+              <dd className="m-0 font-bold tabular-nums">{money(row.value)} บาท</dd>
+            </div>
+          ))}
+          <div className="flex justify-between gap-3 border-t border-border-subtle pt-2.5 font-bold text-text">
+            <dt>ยอดที่ลูกค้าต้องชำระ</dt>
+            <dd className="m-0 tabular-nums">{money(total)} บาท</dd>
+          </div>
+        </dl>
+      ) : (
       <DialogTable label="ยอดในใบแจ้งยอดเงินรับมัดจำ">
         <tbody>
           {estimate ? null : (
@@ -143,7 +222,8 @@ export function DepositIssueSummary({
           </tr>
         </tbody>
       </DialogTable>
-      <p className="m-0 text-xs text-text-muted">ยอดเริ่มต้นเติมจากใบเสนอราคาของงานนี้ แก้รายการได้จนกว่าจะออกเอกสาร</p>
+      )}
+      <p className="m-0 text-xs text-text-muted mobile:text-md">ยอดเริ่มต้นเติมจากใบเสนอราคาของงานนี้ แก้รายการได้จนกว่าจะออกเอกสาร</p>
     </div>
   );
 }
@@ -171,7 +251,7 @@ function makeLineItemSchema(rowNumber) {
 /** Validates the deposit notice at ISSUE time only. Returns every invalid field plus `order` — those same keys
  * in on-screen top-to-bottom order — so handleIssue() can scroll/focus the first one without depending on
  * zod's internal issue ordering. */
-function validateIssueForm({ customerName, items, total, depositPercent }) {
+function validateIssueForm({ customerName, items, total, depositPercent, typedMode = false, typedError = null }) {
   const errors = {};
   const order = [];
 
@@ -201,7 +281,13 @@ function validateIssueForm({ customerName, items, total, depositPercent }) {
   // The % sits after the items on screen. A whole 1–100 is what the backend issues; outside it the
   // ฿0 rule below would blame the unit price (0%) or the backend would refuse behind the dialog (150%).
   const percent = depositPercent === '' ? NaN : Math.round(Number(depositPercent) * 100);
-  if (!(percent >= 1 && percent <= 100)) {
+  if (typedMode) {
+    // a typed amount has no whole-percent rule, only the limit
+    if (typedError) {
+      errors.depositTotal = typedError;
+      order.push('depositTotal');
+    }
+  } else if (!(percent >= 1 && percent <= 100)) {
     errors.depositPercent = 'กรุณากรอก % มัดจำเป็นจำนวนเต็ม 1–100';
     order.push('depositPercent');
   }
@@ -224,9 +310,12 @@ function buildPayloadFrom(form, expectedUpdatedAt) {
     projectName:     form.projectName,
     reference:       form.reference,
     // A cleared field keeps the stored % (null) rather than failing the whole save at 0.
-    depositPercent:  form.depositPercent === '' ? null : Number(form.depositPercent),
+    // feedback #88: a typed amount wins (the server ignores the percent then); no amount = percent mode
+    depositPercent:  form.depositTotal !== '' || form.depositPercent === '' ? null : Number(form.depositPercent),
+    depositTotal:    form.depositTotal === '' ? null : Number(form.depositTotal),
     notes:           form.notes,
     preparerId:      form.preparerId ?? null,
+    ...form.names,
     expectedUpdatedAt,
     items: form.items.filter((it) => !isBlankRow(it)).map((it, idx) => ({
       seq:          idx + 1,
@@ -250,7 +339,7 @@ function payloadKey(payload) {
 /** The page's loading frame; the route shows it too while it waits for the viewer's write right. */
 export function DepositNoticeSkeleton() {
   return (
-    <div className="grid w-full grid-cols-1 gap-[18px] min-w-0 max-w-[1320px]" aria-busy="true" aria-label="กำลังโหลดใบแจ้งยอดเงินรับมัดจำ">
+    <div className="grid w-full grid-cols-1 gap-[18px] min-w-0 max-w-page" aria-busy="true" aria-label="กำลังโหลดใบแจ้งยอดเงินรับมัดจำ">
       <header className="flex items-center gap-3 mb-1">
         <Skeleton width={80} height={28} />
         <div className="flex-1">
@@ -273,10 +362,26 @@ export function DepositNoticeSkeleton() {
   );
 }
 
-export function DepositNoticePage({ ticketId, onBack, backLabel = 'เปิดงาน', quotationId = null, startEditing = false, canWrite = true, onIssued, showToast }) {
+// One form section: the phone boards' heading over a card (M24), else the desktop panel. `flush` = rows, no padding.
+function Section({ phone, title, meta, flush = false, children }) {
+  if (!phone) return <Panel title={title} flush={flush}>{children}</Panel>;
+  return (
+    <PhoneSection title={title} meta={meta}>
+      {/* visible overflow: the customer search list hangs below its field */}
+      <PhoneCard className={flush ? undefined : `${PHONE_PAD} overflow-visible`}>{children}</PhoneCard>
+    </PhoneSection>
+  );
+}
+
+const signedBaht = (v) => `${v < 0 ? '−' : ''}฿${money(Math.abs(v))}`;
+
+export function DepositNoticePage({ user, ticketId, onBack, backTo, backLabel = 'เปิดงาน', quotationId = null, startEditing = false, canWrite = true, onIssued, showToast }) {
   const queryClient = useQueryClient();
+  const phone = useIsMobile();
+  const [openRows, setOpenRows] = useState([]); // phone: item rows opened for editing
   const [customerSearch, setCsSearch] = useState('');
   const [confirmIssue, setConfirmIssue] = useState(false);
+  const [confirmCancel, setConfirmCancel] = useState(false); // ยกเลิกใบแจ้งยอด (#77)
   // An ISSUED notice is read-only until sales presses แก้ไข; saving then updates the same document in place.
   const [editingIssued, setEditingIssued] = useState(startEditing);
   const [downloading, setDownloading] = useState(null); // 'xlsx' | 'pdf' | null
@@ -286,6 +391,7 @@ export function DepositNoticePage({ ticketId, onBack, backLabel = 'เปิด�
   // `items.<index>.<field>` | 'total'. Populated only by handleIssue() below — see the SCOPING DECISION comment
   // on validateIssueForm().
   const [fieldErrors, setFieldErrors] = useState({});
+  const [referenceSheetOpen, setReferenceSheetOpen] = useState(false);
   const fieldRefs = useRef({});
   function clearFieldError(key) {
     setFieldErrors((prev) => {
@@ -304,6 +410,9 @@ export function DepositNoticePage({ ticketId, onBack, backLabel = 'เปิด�
     notes: [],
     items: [],
     preparerId: null,
+    // เรียน (feedback #74): the pending choice sent on save, and the label shown meanwhile for a reset
+    names: KEEP_NAMES,
+    addresseeName: null,
   });
 
   // Reads (TanStack Query) --- Mount only LOADS existing documents — it must never create one as a side effect
@@ -398,8 +507,12 @@ export function DepositNoticePage({ ticketId, onBack, backLabel = 'เปิด�
       reference:       d.reference     ?? '',
       // As stored (null -> blank, which saves as "keep"): a save of another field must not rewrite it.
       depositPercent:  d.depositPercent ?? '',
+      // feedback #88: set while the rep typed the amount (a string, so "45000." can be typed); '' = percent mode
+      depositTotal:    d.typedTotal != null ? String(d.typedTotal) : '',
       notes:           d.notes         ?? [],
       preparerId:      d.preparerId    ?? null,
+      names:           KEEP_NAMES,
+      addresseeName:   null,
       // A qty < 0 line is the quotation's ส่วนลดพิเศษ: its qty is not editable and is allowed past the qty > 0 check.
       items:           (d.items ?? []).map((it) => ({ ...it, discount: Number(it.qty) < 0 })),
     };
@@ -413,7 +526,7 @@ export function DepositNoticePage({ ticketId, onBack, backLabel = 'เปิด�
   // or DRAFT -> ISSUED) — not on every background refetch of the same doc (e.g. a save doesn't bump
   // version/status, so no reseed fires and in-flight edits aren't clobbered). The reference is in the key too:
   // re-pointing a draft to another buyer's quotation replaces its customer and items on the server.
-  const docSeedKey = doc ? `${doc.id}:${doc.version}:${doc.status}:${doc.reference ?? ''}` : null;
+  const docSeedKey = doc ? `${doc.id}:${doc.version}:${doc.status}:${doc.reference ?? ''}:${doc.addresseeCustomerId ?? ''}` : null;
   // The draft's updatedAt as last read from the server (the list, or this page's own save):
   // sent as expectedUpdatedAt, so a save over someone else's newer one is refused (409).
   const stampRef = useRef(null);
@@ -423,6 +536,7 @@ export function DepositNoticePage({ ticketId, onBack, backLabel = 'เปิด�
     // A reseed means a different document identity (or the same one flipping to ISSUED) — any leftover UX-03
     // issue-validation errors belong to the previous edit session and would otherwise linger on screen.
     setFieldErrors({});
+    setOpenRows([]);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- deliberately keyed on docSeedKey only, see comment above
   }, [docSeedKey]);
 
@@ -443,6 +557,12 @@ export function DepositNoticePage({ ticketId, onBack, backLabel = 'เปิด�
   // A 409 means the server's copy moved on (saved elsewhere, or issued): reload it, form included,
   // and show the server's message.
   async function onSaveError(err, fallback) {
+    // An issued notice cannot go below the money already received: the server's own reason sits under มัดจำ %, the
+    // form keeps what was typed (board Q06). The server stays the judge: it knows the received amount, the notice does not.
+    if (err.status === 409 && String(err.message).includes('ลดยอดมัดจำต่ำกว่า')) {
+      setFieldErrors({ depositPercent: err.message });
+      return;
+    }
     showToast('error', err.message || fallback);
     if (err.status !== 409) return;
     const { data } = await depositNoticesQuery.refetch();
@@ -455,6 +575,23 @@ export function DepositNoticePage({ ticketId, onBack, backLabel = 'เปิด�
     mutationFn: () => createDepositNoticeDraft(ticketId, noteTemplates, quotationId),
     onSuccess: () => invalidateDepositNotices(),
     onError: (err) => showToast('error', err.message || 'สร้างเอกสารฉบับร่างไม่สำเร็จ'),
+  });
+
+  // #77: an ISSUED notice from the wrong quotation. The server decides (owner / sales_manager / ceo, and 409 once money is
+  // recorded); the button is only offered to those roles.
+  const cancelMutation = useMutation({
+    mutationFn: (reason) => api.depositNotices.cancel(doc.id, reason),
+    onSuccess: () => {
+      setConfirmCancel(false);
+      setEditingIssued(false);
+      showToast('success', 'ยกเลิกใบแจ้งยอดแล้ว');
+      invalidateDepositNotices();
+    },
+    onError: (err) => {
+      setConfirmCancel(false);
+      showToast('error', err.message || 'ยกเลิกใบแจ้งยอดไม่สำเร็จ');
+      invalidateDepositNotices();
+    },
   });
 
   function handleCreateDraft() {
@@ -481,6 +618,11 @@ export function DepositNoticePage({ ticketId, onBack, backLabel = 'เปิด�
 
   function handleSave() {
     if (!doc || refusesClearedItems()) return;
+    if (typedError) {
+      setFieldErrors({ depositTotal: typedError });
+      fieldRefs.current.depositTotal?.focus();
+      return;
+    }
     saveMutation.mutate();
   }
 
@@ -491,9 +633,14 @@ export function DepositNoticePage({ ticketId, onBack, backLabel = 'เปิด�
     // comment on that block.
     const { errors, order } = validateIssueForm({
       customerName: form.customerName, items: form.items, total, depositPercent: form.depositPercent,
+      typedMode, typedError,
     });
     if (order.length > 0) {
-      setFieldErrors(errors);
+      // a phone row must be open (its field mounted) before it can take focus
+      flushSync(() => {
+        setFieldErrors(errors);
+        setOpenRows((rows) => [...rows, ...order.filter((k) => k.startsWith('items.')).map((k) => Number(k.split('.')[1]))]);
+      });
       const node = fieldRefs.current[order[0]];
       if (node) {
         if (typeof node.scrollIntoView === 'function') {
@@ -544,9 +691,10 @@ export function DepositNoticePage({ ticketId, onBack, backLabel = 'เปิด�
     // The deposit % field feeds directly into `deposit`/`total` below —
     // clear a stale "total must be > 0" error so it can be re-checked fresh
     // on the next issue attempt.
-    if (key === 'depositPercent') {
+    if (key === 'depositPercent' || key === 'depositTotal') {
       clearFieldError('total');
       clearFieldError('depositPercent');
+      clearFieldError('depositTotal');
     }
   }
 
@@ -561,6 +709,24 @@ export function DepositNoticePage({ ticketId, onBack, backLabel = 'เปิด�
     setCsSearch('');
     clearFieldError('customerName');
   }
+
+  // เรียน picked from (or added to) the customer list, feedback #74: the header shows that customer now (the server prints
+  // its list data).
+  function pickAddressee(c) {
+    setForm((f) => ({
+      ...f,
+      names: { ...f.names, addresseeCustomerId: c.id, addresseeReset: null },
+      addresseeName: null,
+      customerName: c.name,
+      customerTaxId: c.taxId ?? '',
+      customerAddress: printedCustomerAddress(c.address, c.branch, c.taxId),
+    }));
+  }
+
+  function resetAddressee() {
+    setForm((f) => ({ ...f, names: { ...f.names, addresseeCustomerId: null, addresseeReset: true }, addresseeName: 'ลูกค้าตามใบเสนอราคา' }));
+  }
+
 
   function toggleNote(text) {
     setForm((f) => ({
@@ -628,27 +794,51 @@ export function DepositNoticePage({ ticketId, onBack, backLabel = 'เปิด�
     }
   }
 
+  // A cancelled notice's file stays openable.
+  async function downloadCancelled(d) {
+    try {
+      downloadBlob(await api.depositNotices.downloadPdf(d.id), depositNoticeFileName(d, ticketId), 'pdf');
+    } catch (err) {
+      showToast('error', err.message || 'ดาวน์โหลดไม่สำเร็จ');
+    }
+  }
+
   function buildPayload() {
     return buildPayloadFrom(form, stampRef.current);
   }
 
-  // Recalculate summary from form items, rounding each step to the satang as
-  // DepositNoticeRepository does (HALF_UP), so the screen matches the stored document.
+  // Recalculate summary from form items as DepositNoticeRepository#depositAmounts does (HALF_UP to the satang), so
+  // the screen matches the stored document: the percent of the VAT-inclusive total, then VAT backed out of it.
   const subtotal = round2(form.items.reduce((sum, it) => sum + lineAmount(it), 0));
-  const deposit = round2(subtotal * (Number(form.depositPercent) || 0));
   // the served document's own vatPercent always wins once one exists — only before that (no `doc` yet) does this
   // fall back to FALLBACK_VAT_PERCENT above.
   const vatPercent = Number(doc?.vatPercent ?? FALLBACK_VAT_PERCENT);
-  const vat = round2(deposit * vatPercent);
-  const total = round2(deposit + vat);
+  // feedback #88: typing the ยอดมัดจำ (รวม VAT) switches to amount mode; typing the % switches back (form.depositTotal '')
+  const typedMode = form.depositTotal !== '';
+  const live = typedMode
+    ? typedDepositAmounts(subtotal, Number(form.depositTotal), vatPercent)
+    : depositAmounts(subtotal, Number(form.depositPercent) || 0, vatPercent);
+  const typedError = typedMode && live && !(live.total > 0 && live.total <= live.gross)
+    ? `ยอดมัดจำต้องมากกว่า 0 และไม่เกินยอดรวมใบเสนอราคา (฿${money(live.gross)})` : null;
+  const liveTotal = live?.total ?? 0;
+  const liveVat = live?.vat ?? 0;
 
   if (loading) return <DepositNoticeSkeleton />;
 
   const isIssued = doc?.status === 'ISSUED';
+  const canCancel = isIssued && (canWrite || ['sales_manager', 'ceo'].includes(user?.role));
+  const cancelledNotices = (depositNoticesQuery.data ?? []).filter((d) => d.status === 'CANCELLED');
   // Read-only view: an issued notice until แก้ไข is pressed, and always for a viewer who may not write (draft too).
   const locked = !canWrite || (isIssued && !editingIssued);
+  // A locked notice shows what is stored (and printed): one issued under an earlier rounding rule keeps its own
+  // figures. The live calculation is the preview of what a save would store.
+  const stored = locked && doc?.totalPayable != null;
+  const total = stored ? Number(doc.totalPayable) : liveTotal;
+  const vat = stored ? Number(doc.vatAmount) : liveVat;
+  const deposit = stored ? Number(doc.depositAmount) : live?.deposit ?? 0;
+  const amountInvalid = !stored && live == null;
   const referencedQuotation = resolveNoticeQuotation(dealQuotationsQuery.data, form.reference);
-  const noticePercent = Math.round(Number(form.depositPercent) * 100);
+  const noticePercent = typedMode && !stored ? Math.round((live?.percent ?? 0) * 100) : Math.round(Number(form.depositPercent) * 100);
   // A quotation with no % stored means the 30% default (as everywhere else).
   const quotationPercent = referencedQuotation ? (referencedQuotation.depositPercent ?? 30) : null;
   // The server says when the header is the referenced quotation's party customer (it then ignores typed values and
@@ -658,17 +848,91 @@ export function DepositNoticePage({ ticketId, onBack, backLabel = 'เปิด�
   // status the server bills (it refuses any other).
   const partyQuotations = (dealQuotationsQuery.data?.items ?? []).filter((q) => q.partyId != null
     && (['ACCEPTED', 'ISSUED'].includes(q.docStatus) || (q.docStatus === 'APPROVED' && q.origin === 'DEAL_DIRECT')));
-  const percentDiffers = !locked && form.depositPercent !== '' && quotationPercent != null
+  const percentDiffers = !locked && !typedMode && form.depositPercent !== '' && quotationPercent != null
     && quotationPercent !== noticePercent;
   const subtotalDiffers = !locked && referencedQuotation != null
     && subtotalsDiffer(subtotal, referencedQuotation.subtotalAmount);
 
+  const downloadItems = [
+    { key: 'pdf', label: 'PDF', icon: 'fileText', onSelect: () => setPdfSheetOpen(true), disabled: downloadBusy, disabledReason: downloading != null ? 'กำลังดาวน์โหลด…' : 'กำลังบันทึก…' },
+    { key: 'xlsx', label: 'Excel', icon: 'fileText', onSelect: () => handleDownload('xlsx'), disabled: downloadBusy, disabledReason: downloading != null ? 'กำลังดาวน์โหลด…' : 'กำลังบันทึก…' },
+  ];
+  const ticketCode = referencedQuotation?.ticketCode ?? dealQuotationsQuery.data?.items?.[0]?.ticketCode;
+  const Stack = phone ? PhoneStack : 'div';
+
+  const customerSearchField = (
+    <div className="relative col-span-full">
+      <FormField label="ค้นหาลูกค้า (master)" htmlFor="doc-customer-search">
+        <input
+          id="doc-customer-search"
+          value={customerSearch}
+          onChange={(e) => setCsSearch(e.target.value)}
+          placeholder="ชื่อบริษัท หรือ เลขภาษี…"
+        />
+      </FormField>
+      {customerSearch && customers.length > 0 && (
+        <div className="absolute left-0 right-0 top-full z-50 max-h-[180px] overflow-y-auto rounded-[6px] border border-border-subtle bg-surface shadow-[0_4px_12px_rgba(0,0,0,0.1)]">
+          {customers.map((c) => (
+            <button key={c.id} type="button"
+              onClick={() => selectCustomer(c)}
+              className="w-full cursor-pointer border-0 border-b border-surface-subtle bg-transparent px-3 py-2 text-left text-sm text-text">
+              <strong className="block">{c.name}</strong>
+              <span className="text-2xs text-text-muted">{[c.customerCode, c.taxId, c.address].filter(Boolean).join(' · ')}</span>
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+
   return (
-    <div className="grid w-full grid-cols-1 gap-[18px] min-w-0 max-w-[1320px]">
+    <Stack className={phone ? 'w-full' : "grid w-full grid-cols-1 gap-[18px] min-w-0 max-w-page"}>
       {pdfSheetOpen && doc ? (
         <DocumentDownloadSheet kind="deposit" documentId={doc.id} ticketId={ticketId} reference={form.reference} canSave={canWrite}
           onClose={() => setPdfSheetOpen(false)} onDownload={() => handleDownload('pdf', true)} />
       ) : null}
+      {referenceSheetOpen ? (
+        <ReferenceQuotationSheet
+          quotations={partyQuotations}
+          current={form.reference}
+          onClose={() => setReferenceSheetOpen(false)}
+          onConfirm={(number) => {
+            // a re-point starts from the new quotation's เรียน (the server applies its default)
+            setForm((f) => ({ ...f, reference: number, names: KEEP_NAMES, addresseeName: 'ลูกค้าตามใบเสนอราคา' }));
+            setReferenceSheetOpen(false);
+          }}
+        />
+      ) : null}
+      {phone ? (
+        <>
+          <PhoneHeader
+            title="ใบแจ้งยอดเงินรับมัดจำ"
+            back={{ to: backTo, label: backLabel === 'เปิดงาน' ? 'งาน' : backLabel.replace(/^กลับ(ไป(ที่)?)?/, '') }}
+            action={doc ? <OverflowMenu label="ดาวน์โหลด" triggerIcon="download" triggerClassName="border-0 text-primary" items={downloadItems} /> : null}
+          />
+          {doc ? (
+          <div className="-mt-[var(--deal-scroll-pad-y)] -mr-[var(--deal-scroll-pad-x)] -ml-[var(--deal-scroll-pad-left)] grid min-w-0 gap-2 bg-surface px-4 pt-3 pb-3.5">
+            <h2 className="m-0 text-2xl font-bold leading-[1.25] [overflow-wrap:anywhere]">{form.customerName || '-'}</h2>
+                <div className="flex flex-wrap gap-1.5">
+                  <PhonePill tone={PILL_TONE[depositNoticeStatusLabel(doc.status).tone]}>{depositNoticeStatusLabel(doc.status).label}</PhonePill>
+                  {isIssued && editingIssued ? <PhonePill tone="warn">กำลังแก้ไข</PhonePill> : null}
+                  {!isIssued && Number.isFinite(noticePercent) ? <PhonePill>{`มัดจำ ${noticePercent}%`}</PhonePill> : null}
+                  {doc.version > 1 ? <PhonePill>{`ครั้งที่ ${doc.version}`}</PhonePill> : null}
+                </div>
+                <p className="m-0 text-sm text-text-muted [overflow-wrap:anywhere]">
+                  {isIssued ? (
+                    <><code className="font-mono font-bold text-text">{doc.docNumber}</code>{` · ออกโดย ${doc.issuedByName || '-'} · ${formatThaiDate(doc.issueDate)}`}</>
+                  ) : (
+                    [ticketCode, form.reference ? `อ้างอิง ${form.reference}` : null, 'ยังไม่ออกเลขที่เอกสาร'].filter(Boolean).join(' · ')
+                  )}
+                </p>
+          </div>
+          ) : null}
+          {doc && !isIssued && canWrite ? (
+            <PhoneCallout tone="warn" icon="info">เมื่อออกเลขที่เอกสารแล้ว <b>ยังแก้ไขได้ในเอกสารเดิม (เลขที่คงเดิม)</b></PhoneCallout>
+          ) : null}
+        </>
+      ) : (<>
       <PageHeader
         title={`ใบแจ้งยอดเงินรับมัดจำ${doc?.docNumber ? ` ${doc.docNumber}` : ''}`}
         subtitle={doc
@@ -679,26 +943,21 @@ export function DepositNoticePage({ ticketId, onBack, backLabel = 'เปิด�
             <StatusBadge tone={depositNoticeStatusLabel(doc.status).tone}>
               {depositNoticeStatusLabel(doc.status).label}
             </StatusBadge>
+            {isIssued && editingIssued ? <StatusBadge tone="warning">กำลังแก้ไข</StatusBadge> : null}
             {doc.version > 1 ? <span className="text-sm text-text-muted">ครั้งที่ {doc.version}</span> : null}
           </>
         ) : null}
         actions={doc ? (
           <>
-            <OverflowMenu
-              label="ดาวน์โหลด"
-              triggerLabel="ดาวน์โหลด"
-              triggerIcon="download"
-              align="start"
-              items={[
-                { key: 'pdf', label: 'PDF', icon: 'fileText', onSelect: () => setPdfSheetOpen(true), disabled: downloadBusy, disabledReason: downloading != null ? 'กำลังดาวน์โหลด…' : 'กำลังบันทึก…' },
-                { key: 'xlsx', label: 'Excel', icon: 'fileText', onSelect: () => handleDownload('xlsx'), disabled: downloadBusy, disabledReason: downloading != null ? 'กำลังดาวน์โหลด…' : 'กำลังบันทึก…' },
-              ]}
-            />
+            <OverflowMenu label="ดาวน์โหลด" triggerLabel="ดาวน์โหลด" triggerIcon="download" align="start" items={downloadItems} />
             {!isIssued && canWrite ? (
               <Button variant="primary" onClick={handleIssue} disabled={saving}>ออกเอกสาร</Button>
             ) : null}
             {locked && isIssued && canWrite ? (
               <Button variant="secondary" onClick={() => setEditingIssued(true)}>แก้ไขฉบับปัจจุบัน</Button>
+            ) : null}
+            {canCancel ? (
+              <Button variant="danger" onClick={() => setConfirmCancel(true)}>ยกเลิกใบแจ้งยอด</Button>
             ) : null}
           </>
         ) : null}
@@ -733,6 +992,14 @@ export function DepositNoticePage({ ticketId, onBack, backLabel = 'เปิด�
           <Icon name="chevronRight" size={14} />
         </button>
       </div>
+      </>)}
+
+      {doc && isIssued && editingIssued ? (
+        <p className="m-0 flex items-start gap-2 rounded-md border border-info-border bg-info-bg-alt px-3 py-2.5 text-sm text-text-secondary" data-testid="issued-edit-callout">
+          <Icon name="info" size={16} className="mt-0.5 shrink-0 text-info" />
+          <span>แก้ไขเอกสารที่ออกเลขแล้ว <b>เลขที่เอกสารและสถานะคงเดิม</b> ระบบจะบันทึกประวัติการแก้ไข</span>
+        </p>
+      ) : null}
 
       {loadError && !doc ? (
         <Panel>
@@ -761,11 +1028,11 @@ export function DepositNoticePage({ ticketId, onBack, backLabel = 'เปิด�
         </Panel>
       ) : (
         <>
-          <Panel title="ข้อมูลลูกค้า">
+          <Section phone={phone} title="ข้อมูลลูกค้า">
             {locked ? (
               <div className="grid grid-cols-2 gap-3 mobile:grid-cols-1 text-sm">
                 <div>
-                  <span className="block text-2xs font-bold uppercase text-text-muted">ลูกค้า</span>
+                  <span className="block text-2xs font-bold uppercase text-text-muted">เรียน</span>
                   <strong>{form.customerName || '-'}</strong>
                 </div>
                 <div>
@@ -791,77 +1058,85 @@ export function DepositNoticePage({ ticketId, onBack, backLabel = 'เปิด�
               </div>
             ) : (
               <div className="grid grid-cols-2 gap-3 mobile:grid-cols-1">
-                {customerFromQuotation ? (
-                  <p className="col-span-full m-0 text-sm text-text-muted" data-testid="customer-from-quotation">
-                    ชื่อ เลขผู้เสียภาษี และที่อยู่ดึงจากใบเสนอราคา {form.reference} (แก้ไม่ได้)
+                {customerFromQuotation && doc?.status === 'ISSUED' ? (
+                  <p className="col-span-full m-0 flex items-start gap-2 text-xs text-text-muted" data-testid="customer-from-quotation-note">
+                    <Icon name="info" size={14} className="mt-0.5 shrink-0" />
+                    <span>{`ชื่อ เลขผู้เสียภาษี และที่อยู่ดึงจากใบเสนอราคา ${form.reference} (แก้ไม่ได้) ถ้าข้อมูลลูกค้าผิด ให้แก้ที่ใบเสนอราคา`}</span>
                   </p>
                 ) : null}
-                <div className={customerFromQuotation ? 'hidden' : 'relative col-span-full'}>
-                  <FormField label="ค้นหาลูกค้า (master)" htmlFor="doc-customer-search">
-                    <input
-                      id="doc-customer-search"
-                      value={customerSearch}
-                      onChange={(e) => setCsSearch(e.target.value)}
-                      placeholder="ชื่อบริษัท หรือ เลขภาษี…"
-                    />
-                  </FormField>
-                  {customerSearch && customers.length > 0 && (
-                    <div className="absolute left-0 right-0 top-full z-50 max-h-[180px] overflow-y-auto rounded-[6px] border border-border-subtle bg-surface shadow-[0_4px_12px_rgba(0,0,0,0.1)]">
-                      {customers.map((c) => (
-                        <button key={c.id} type="button"
-                          onClick={() => selectCustomer(c)}
-                          className="w-full cursor-pointer border-0 border-b border-surface-subtle bg-transparent px-3 py-2 text-left text-sm text-text">
-                          <strong className="block">{c.name}</strong>
-                          <span className="text-2xs text-text-muted">{c.taxId} · {c.address}</span>
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </div>
+                {customerFromQuotation ? (
+                  <AddresseeSection idPrefix="doc" showToast={showToast}
+                    addressee={{
+                      name: form.addresseeName ?? form.customerName,
+                      detail: form.addresseeName ? null : [form.customerTaxId && `เลขประจำตัวผู้เสียภาษี ${form.customerTaxId}`,
+                        form.customerAddress].filter(Boolean).join('\n'),
+                      isDefault: form.names.addresseeReset === true
+                        || (doc?.addresseeCustomerId == null && form.names.addresseeCustomerId == null),
+                      pending: form.names.addresseeCustomerId != null || form.names.addresseeReset != null,
+                    }}
+                    onPick={pickAddressee} onReset={resetAddressee} />
+                ) : phone ? null : customerSearchField}
+                {customerFromQuotation ? null : (<>
                 <FormField label="ชื่อบริษัท / หน่วยงาน" htmlFor="doc-customer-name" required error={fieldErrors.customerName}>
                   <input
                     id="doc-customer-name"
                     ref={(el) => { fieldRefs.current.customerName = el; }}
-                    value={form.customerName} readOnly={customerFromQuotation}
+                    value={form.customerName}
                     onChange={(e) => setField('customerName', e.target.value)} placeholder="บริษัท…"
                   />
                 </FormField>
                 <FormField label="เลขประจำตัวผู้เสียภาษี" htmlFor="doc-customer-tax">
-                  <input id="doc-customer-tax" value={form.customerTaxId} readOnly={customerFromQuotation}
+                  <input id="doc-customer-tax" value={form.customerTaxId}
                     onChange={(e) => changeTaxId(e.target.value)} placeholder="0000000000000" />
                 </FormField>
                 <div className="col-span-full">
                   <FormField label="ที่อยู่" htmlFor="doc-customer-address">
-                    <textarea id="doc-customer-address" rows={2} value={form.customerAddress} readOnly={customerFromQuotation}
+                    <textarea id="doc-customer-address" rows={2} value={form.customerAddress}
                       onChange={(e) => setField('customerAddress', e.target.value)} placeholder="ที่อยู่…" className="resize-y" />
                   </FormField>
                 </div>
+                {phone ? (
+                  <details>
+                    <summary className="flex min-h-11 cursor-pointer items-center text-sm font-bold text-primary">ค้นหาลูกค้าในรายชื่อ</summary>
+                    {customerSearchField}
+                  </details>
+                ) : null}
+                </>)}
                 <FormField label="โครงการ" htmlFor="doc-project">
                   <input id="doc-project" value={form.projectName}
                     onChange={(e) => setField('projectName', e.target.value)} placeholder="โครงการ…" />
                 </FormField>
+                {customerFromQuotation && doc?.status === 'DRAFT' && partyQuotations.length > 1 ? (
+                  <div className="flex flex-col gap-1.5">
+                    <span className="text-sm font-bold text-text-secondary">อ้างอิง PO / ใบเสนอราคา</span>
+                    <button
+                      type="button"
+                      id="doc-reference"
+                      aria-label="อ้างอิง PO / ใบเสนอราคา: เปลี่ยนใบเสนอราคาอ้างอิง"
+                      onClick={() => setReferenceSheetOpen(true)}
+                      className="flex min-h-[44px] w-full cursor-pointer items-center gap-2.5 rounded-md border border-border bg-surface-muted px-3 py-2 text-left"
+                    >
+                      <Icon name="fileText" size={16} className="shrink-0 text-icon-muted" />
+                      <span className="flex min-w-0 flex-1 flex-col text-sm font-bold text-text">
+                        {form.reference}
+                        <small className="text-xs font-normal text-text-muted">แตะเพื่อเปลี่ยนใบเสนอราคาอ้างอิง (เลือกได้ {partyQuotations.length} ราย)</small>
+                      </span>
+                      <Icon name="chevronRight" size={16} className="shrink-0 text-icon-muted" />
+                    </button>
+                  </div>
+                ) : (
                 <FormField label="อ้างอิง PO / ใบเสนอราคา" htmlFor="doc-reference">
-                  {customerFromQuotation && doc?.status === 'DRAFT' && partyQuotations.length > 0 ? (
-                    <select id="doc-reference" value={form.reference}
-                      onChange={(e) => setField('reference', e.target.value)}>
-                      {partyQuotations.some((q) => q.number === form.reference) ? null
-                        : <option value={form.reference}>{form.reference}</option>}
-                      {partyQuotations.map((q) => (
-                        <option key={q.id} value={q.number}>{q.number}{q.customerName ? ` — ${q.customerName}` : ''}</option>
-                      ))}
-                    </select>
-                  ) : (
-                    <input id="doc-reference" value={form.reference} readOnly={customerFromQuotation}
-                      onChange={(e) => setField('reference', e.target.value)} placeholder="PO-XXXX" />
-                  )}
+                  <input id="doc-reference" value={form.reference} readOnly={customerFromQuotation}
+                    onChange={(e) => setField('reference', e.target.value)} placeholder="PO-XXXX" />
                 </FormField>
+                )}
                 <DocumentPreparerSelect ticketId={ticketId} id="doc-preparer" value={form.preparerId}
                   storedName={doc?.preparerName} onChange={(v) => setField('preparerId', v)} />
               </div>
             )}
-          </Panel>
+          </Section>
 
-          <Panel title="รายการสินค้า" flush>
+          <Section phone={phone} title="รายการสินค้า" flush meta={!locked && !isIssued ? 'เติมจากใบเสนอราคา แก้ได้ก่อนออกเลข' : `${form.items.length} รายการ`}>
             <div
               id="doc-items-panel"
               ref={(el) => { fieldRefs.current.items = el; }}
@@ -869,19 +1144,35 @@ export function DepositNoticePage({ ticketId, onBack, backLabel = 'เปิด�
               aria-invalid={fieldErrors.items ? true : undefined}
               aria-describedby={fieldErrors.items ? fieldErrorId('doc-items-panel') : undefined}
             >
-              <div className={`${NOTICE_ITEM_GRID} table-head`}>
+              {phone ? null : <div className={`${NOTICE_ITEM_GRID} table-head`}>
                 <span>รายละเอียด</span>
                 <span className="text-right">จำนวน</span>
                 <span className="text-right">ราคา/หน่วย</span>
                 <span className="text-right">ส่วนลด</span>
                 <span className="text-right">สุทธิ</span>
                 <span className="text-right">เป็นเงิน</span>
-              </div>
+              </div>}
               {form.items.map((it, idx) => {
                 const unitPrice = Number(it.unitPrice) || 0;
                 const net = Number(it.netUnitPrice ?? it.unitPrice) || 0;
                 const discount = unitPrice > net ? `ลด ${money(unitPrice - net)}` : '';
                 const amount = lineAmount(it);
+                if (phone && (locked || !openRows.includes(idx))) {
+                  const special = Number(it.qty) < 0;
+                  return (
+                    <PhoneRow key={idx} align="start"
+                      onClick={locked ? undefined : () => setOpenRows((rows) => [...rows, idx])}
+                      title={it.description || 'รายการใหม่'}
+                      lines={special ? [] : [`${Number(it.qty).toLocaleString('th-TH')} ${it.unit ?? ''} × ฿${money(unitPrice)} · ลด ฿${money(Math.max(0, unitPrice - net))}`]}
+                      trailing={(
+                        <>
+                          <span className="flex-none whitespace-nowrap font-bold tabular-nums">{signedBaht(amount)}</span>
+                          {isIssued && !locked ? <Icon name="pencil" size={20} className="flex-none text-primary" /> : null}
+                        </>
+                      )}
+                    />
+                  );
+                }
                 return (
                   <div key={idx} className={`${NOTICE_ITEM_GRID} data-row`}>
                     {locked ? (
@@ -899,7 +1190,7 @@ export function DepositNoticePage({ ticketId, onBack, backLabel = 'เปิด�
                           <textarea
                             id={`doc-item-${idx}-description`}
                             ref={(el) => { fieldRefs.current[`items.${idx}.description`] = el; }}
-                            rows={Math.max(1, String(it.description ?? '').split('\n').length)}
+                            rows={Math.max(phone ? 3 : 1, String(it.description ?? '').split('\n').length)}
                             value={it.description ?? ''} placeholder="รายละเอียดสินค้า"
                             onChange={(e) => setItemField(idx, 'description', e.target.value)}
                             aria-label={`รายละเอียดรายการที่ ${idx + 1}`}
@@ -947,9 +1238,10 @@ export function DepositNoticePage({ ticketId, onBack, backLabel = 'เปิด�
                 );
               })}
               {!locked ? (
-                <div className="flex flex-wrap items-center gap-3 border-t border-border px-5 py-4">
-                  <Button variant="secondary"
+                <div className={`flex flex-wrap items-center gap-3 border-t border-border ${phone ? 'p-2' : 'px-5 py-4'}`}>
+                  <Button variant="secondary" className={phone ? PHONE_BTN : undefined}
                     onClick={() => {
+                      setOpenRows((rows) => [...rows, form.items.length]);
                       setForm((f) => ({ ...f, items: [...f.items, { seq: f.items.length + 1, description: '', qty: 1, unit: 'แผ่น', unitPrice: 0, netUnitPrice: 0 }] }));
                       clearFieldError('items');
                     }}>
@@ -963,16 +1255,16 @@ export function DepositNoticePage({ ticketId, onBack, backLabel = 'เปิด�
                 </div>
               ) : null}
             </div>
-          </Panel>
+          </Section>
 
-          <Panel title="เงื่อนไข">
+          <Section phone={phone} title="เงื่อนไข">
             <div className="grid grid-cols-2 gap-3 mobile:grid-cols-1">
               {locked ? (
                 <div className="text-sm">
                   <span className="block text-2xs font-bold uppercase text-text-muted">มัดจำ</span>
                   <strong>{noticePercent}%</strong>
                 </div>
-              ) : (
+              ) : (<>
                 <FormField
                   label="มัดจำ %"
                   htmlFor="doc-deposit-percent"
@@ -998,12 +1290,28 @@ export function DepositNoticePage({ ticketId, onBack, backLabel = 'เปิด�
                   <input type="number" min="1" max="100" step="1"
                     id="doc-deposit-percent"
                     ref={(el) => { fieldRefs.current.depositPercent = el; }}
-                    value={form.depositPercent === '' ? '' : Math.round(Number(form.depositPercent) * 100)}
-                    onChange={(e) => setField('depositPercent', e.target.value === '' ? '' : Math.round(Number(e.target.value)) / 100)} />
+                    value={typedMode ? (typedError ? '' : noticePercent) : form.depositPercent === '' ? '' : Math.round(Number(form.depositPercent) * 100)}
+                    onChange={(e) => {
+                      // typing the % switches back to percent mode
+                      setField('depositTotal', '');
+                      setField('depositPercent', e.target.value === '' ? '' : Math.round(Number(e.target.value)) / 100);
+                    }} />
                 </FormField>
-              )}
+                <FormField
+                  label="หรือระบุยอดมัดจำ (รวม VAT)"
+                  htmlFor="doc-deposit-total"
+                  error={typedError ?? fieldErrors.depositTotal ?? (typedMode ? fieldErrors.depositPercent : undefined)}
+                  hint="กรอกยอดที่ลูกค้าจะโอน ระบบแยก VAT ให้ และคำนวณ % ให้ใหม่"
+                >
+                  <input type="number" min="0" step="0.01" inputMode="decimal"
+                    id="doc-deposit-total"
+                    ref={(el) => { fieldRefs.current.depositTotal = el; }}
+                    value={form.depositTotal}
+                    onChange={(e) => setField('depositTotal', e.target.value)} />
+                </FormField>
+              </>)}
               <div className="col-span-full">
-                <span className="mb-1.5 block text-sm font-bold text-text-secondary">หมายเหตุในเอกสาร</span>
+                <span className="mb-1.5 block text-sm font-bold text-text-secondary">หมายเหตุในเอกสาร{phone ? <span className="font-normal text-text-muted"> ไม่บังคับ</span> : null}</span>
                 <div className="flex flex-col gap-2">
                   {noteTemplates.map((t) => (
                     <label key={t.id} className={`flex items-start gap-2 text-sm leading-normal ${locked ? 'cursor-default' : 'cursor-pointer'}`}>
@@ -1017,60 +1325,139 @@ export function DepositNoticePage({ ticketId, onBack, backLabel = 'เปิด�
                 </div>
               </div>
             </div>
-          </Panel>
+          </Section>
 
-          <Panel title="ยอดรวม">
+          <Section phone={phone} title="ยอดรวม">
             <div
               id="doc-summary-panel"
               ref={(el) => { fieldRefs.current.total = el; }}
               tabIndex={-1}
               aria-invalid={fieldErrors.total ? true : undefined}
               aria-describedby={fieldErrors.total ? fieldErrorId('doc-summary-panel') : undefined}
-              className="flex flex-col items-end gap-1"
+              className={phone ? 'grid gap-2.5' : 'flex flex-col items-end gap-1'}
             >
+              {phone ? (
+                <>
+                  <PhoneKv label="รวมเป็นเงิน">฿{money(subtotal)}</PhoneKv>
+                  <PhoneKv label={`ขอรับเงินมัดจำ ${noticePercent}%`}>฿{money(deposit)}</PhoneKv>
+                  <PhoneKv label={`ภาษีมูลค่าเพิ่ม ${formatVatPercent(vatPercent)}% (คิดจากมัดจำ)`}>฿{money(vat)}</PhoneKv>
+                  <div className="flex justify-between gap-3 text-lg font-bold">
+                    <span>รวมเป็นเงินที่ต้องชำระ</span><span className="tabular-nums">฿{money(total)}</span>
+                  </div>
+                </>
+              ) : (<>
               <span className="text-sm text-text-muted">รวมเป็นเงิน <span className="tabular-nums text-text">฿{money(subtotal)}</span></span>
               <span className="text-sm text-text-muted">ขอรับเงินมัดจำ {noticePercent}% <span className="tabular-nums text-text">฿{money(deposit)}</span></span>
               <span className="text-sm text-text-muted">ภาษีมูลค่าเพิ่ม {formatVatPercent(vatPercent)}% (คิดจากมัดจำ) <span className="tabular-nums text-text">฿{money(vat)}</span></span>
               <span className="text-lg font-extrabold">รวมเป็นเงินที่ต้องชำระ <span className="tabular-nums">฿{money(total)}</span></span>
+              </>)}
+              {amountInvalid ? (
+                <span role="alert" className="text-sm font-bold text-danger" data-testid="deposit-amount-invalid">
+                  ยอดเงินไม่ถูกต้อง กรุณาตรวจสอบจำนวนและราคาของรายการ
+                </span>
+              ) : null}
               {fieldErrors.total ? (
                 <p id={fieldErrorId('doc-summary-panel')} role="alert" className="m-0 text-xs font-bold text-danger">
                   {fieldErrors.total}
                 </p>
               ) : null}
             </div>
-          </Panel>
+          </Section>
 
-          {!isIssued && canWrite ? (
+          {phone && canWrite ? (
+            <PhoneActionBar>
+              {!isIssued ? (
+                <>
+                  <Button variant="primary" className={PHONE_BTN} onClick={handleIssue} disabled={saving}>ออกเอกสาร</Button>
+                  <Button variant="text" className="min-h-11" onClick={handleSave} disabled={saving}>บันทึกร่าง</Button>
+                </>
+              ) : editingIssued ? (
+                <>
+                  <Button variant="primary" className={PHONE_BTN} onClick={handleSave} disabled={saving || Boolean(fieldErrors.depositPercent)}>บันทึก</Button>
+                  {fieldErrors.depositPercent ? <p className="m-0 text-center text-sm text-text-muted">แก้ % มัดจำให้ไม่ต่ำกว่าเงินที่รับแล้วก่อนบันทึก</p> : null}
+                  <Button variant="text" className="min-h-11" onClick={() => { setEditingIssued(false); populateForm(doc, customers); }} disabled={saving}>ยกเลิก</Button>
+                </>
+              ) : (
+                <Button variant="secondary" className={PHONE_BTN} onClick={() => setEditingIssued(true)}>แก้ไขฉบับปัจจุบัน</Button>
+              )}
+              {canCancel ? <Button variant="danger" className={PHONE_BTN} onClick={() => setConfirmCancel(true)}>ยกเลิกใบแจ้งยอด</Button> : null}
+            </PhoneActionBar>
+          ) : phone && canCancel ? (
+            <PhoneActionBar>
+              <Button variant="danger" className={PHONE_BTN} onClick={() => setConfirmCancel(true)}>ยกเลิกใบแจ้งยอด</Button>
+            </PhoneActionBar>
+          ) : null}
+          {!phone && !isIssued && canWrite ? (
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-border-muted bg-surface p-4">
               <p className="m-0 text-xs text-text-muted">
                 กด &quot;ออกเอกสาร&quot; เพื่อออกเลขที่เอกสารอย่างเป็นทางการ — หลังจากนี้ยังแก้ไขได้ในเอกสารเดิม (เลขที่คงเดิม) และระบบจะบันทึกประวัติการแก้ไข
               </p>
-              <Button variant="secondary" className="mobile:w-full" onClick={handleSave} disabled={saving}>
+              <Button variant="secondary" onClick={handleSave} disabled={saving}>
                 บันทึกร่าง
               </Button>
             </div>
           ) : null}
-          {isIssued && editingIssued ? (
+          {!phone && isIssued && editingIssued ? (
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-border-muted bg-surface p-4">
               <p className="m-0 text-xs text-text-muted">
-                แก้ไขเอกสารที่ออกเลขแล้ว — เลขที่เอกสารและสถานะคงเดิม ระบบจะบันทึกประวัติการแก้ไข
+                {fieldErrors.depositPercent
+                  ? 'แก้ % มัดจำให้ไม่ต่ำกว่าเงินที่รับแล้วก่อนบันทึก'
+                  : 'แก้ไขเอกสารที่ออกเลขแล้ว — เลขที่เอกสารและสถานะคงเดิม ระบบจะบันทึกประวัติการแก้ไข'}
               </p>
               <div className="flex gap-2">
                 <Button variant="secondary" onClick={() => { setEditingIssued(false); populateForm(doc, customers); }} disabled={saving}>
                   ยกเลิก
                 </Button>
-                <Button variant="primary" onClick={handleSave} disabled={saving}>บันทึก</Button>
+                <Button variant="primary" onClick={handleSave} disabled={saving || Boolean(fieldErrors.depositPercent)}>บันทึก</Button>
               </div>
             </div>
           ) : null}
         </>
       )}
 
+      {cancelledNotices.length > 0 ? (
+        <Panel title="ใบแจ้งยอดที่ยกเลิกแล้ว">
+          <ul className="m-0 grid list-none gap-3 p-0">
+            {cancelledNotices.map((d) => (
+              <li key={d.id} className="flex flex-wrap items-center justify-between gap-2 text-sm">
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <StatusBadge tone={depositNoticeStatusLabel(d.status).tone}>{depositNoticeStatusLabel(d.status).label}</StatusBadge>
+                    <code className="font-mono">{d.docNumber}</code>
+                  </div>
+                  <p className="m-0 mt-1 text-text-muted">
+                    ยกเลิกโดย {d.cancelledByName || '-'} · {formatThaiDate(d.cancelledAt)} — เหตุผล: {d.cancelReason}
+                  </p>
+                </div>
+                <Button variant="secondary" size="sm" onClick={() => downloadCancelled(d)}>PDF</Button>
+              </li>
+            ))}
+          </ul>
+        </Panel>
+      ) : null}
+
+      <ConfirmDialog
+        open={confirmCancel}
+        title="ยกเลิกใบแจ้งยอด"
+        message={`ใบแจ้งยอดเลขที่ ${doc?.docNumber ?? ''} จะถูกยกเลิก — เลขที่นี้ไม่ถูกนำกลับมาใช้ และไม่ต้องติดตามเงินก้อนนี้อีก จากนั้นสร้างใบแจ้งยอดใหม่จากใบเสนอราคาที่ถูกต้องได้ (ยกเลิกไม่ได้หากบันทึกรับเงินแล้ว)`}
+        confirmLabel="ยกเลิกใบแจ้งยอด"
+        cancelLabel="ปิด"
+        tone="danger"
+        requireReason
+        reasonLabel="เหตุผลที่ยกเลิก"
+        reasonPlaceholder="เช่น ออกจากใบเสนอราคาผิดใบ"
+        validateReason={(text) => text.length >= 5 && text.length <= 500}
+        reasonInvalidMessage="ระบุเหตุผล 5–500 ตัวอักษร"
+        busy={cancelMutation.isPending}
+        onCancel={() => setConfirmCancel(false)}
+        onConfirm={(reason) => cancelMutation.mutate(reason)}
+      />
+
       <ConfirmDialog
         open={confirmIssue}
         title="ยืนยันการออกเอกสาร"
         message={(
-          <DepositIssueSummary estimate customerName={form.customerName} depositPercent={form.depositPercent}
+          <DepositIssueSummary estimate customerName={form.customerName} depositPercent={noticePercent / 100}
             subtotal={subtotal} quotation={referencedQuotation}
             deposit={deposit} vatPercent={vatPercent} vat={vat} total={total} />
         )}
@@ -1079,6 +1466,6 @@ export function DepositNoticePage({ ticketId, onBack, backLabel = 'เปิด�
         onCancel={() => setConfirmIssue(false)}
         onConfirm={confirmIssueDocument}
       />
-    </div>
+    </Stack>
   );
 }

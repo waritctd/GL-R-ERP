@@ -39,7 +39,7 @@ public class DealPartyRepository {
      */
     private static final String SELECT = """
         SELECT p.party_id, p.ticket_id, p.customer_id, c.name AS customer_name,
-               p.contact_id, NULLIF(TRIM(CONCAT_WS(' ', ct.first_name, ct.last_name)), '') AS contact_name,
+               p.contact_id, NULLIF(TRIM(CONCAT_WS(' ', ct.first_name, ct.last_name)), '') AS contact_name, ct.phone AS contact_phone, ct.position AS contact_position,
                p.role, p.status, p.not_awarded_reason, p.is_headline, p.split_ticket_id, st.code AS split_ticket_code,
                lq.quotation_id AS latest_quotation_id, lq.number AS latest_quotation_number,
                lq.doc_status AS latest_quotation_status, lq.total_amount AS latest_subtotal,
@@ -141,9 +141,18 @@ public class DealPartyRepository {
     }
 
     public boolean hasAnyQuotation(long partyId) {
-        Boolean b = jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM sales.quotation WHERE party_id = :id)",
+        Boolean b = jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM sales.quotation WHERE party_id = :id)"
+                + " OR EXISTS(SELECT 1 FROM sales.pricing_request WHERE party_id = :id)", // V281
             Map.of("id", partyId), Boolean.class);
         return Boolean.TRUE.equals(b);
+    }
+
+    /** The party's live offer came from a price request (V281): its order is confirmed on that request, not here. */
+    public boolean hasIssuedPricingRequestQuotation(long partyId) {
+        return Boolean.TRUE.equals(jdbc.queryForObject("""
+            SELECT EXISTS(SELECT 1 FROM sales.quotation
+                           WHERE party_id = :id AND origin = 'PRICING_REQUEST' AND doc_status IN ('ISSUED', 'ACCEPTED'))
+            """, Map.of("id", partyId), Boolean.class));
     }
 
     /** The party's newest APPROVED direct quotation, the document a bid outcome confirms the order from. */
@@ -266,6 +275,214 @@ public class DealPartyRepository {
             """, Map.of("fromParty", fromPartyId, "toTicket", toTicketId, "toParty", toPartyId));
     }
 
+    // ── bid results and their undo (V257) ──────────────────────────────────────────────────
+
+    /** One party a bid result changed, as it was before. {@code childTicketId} is set for a SPLIT_WINNER only. */
+    public record OutcomeParty(long partyId, String role, String statusBefore, String reasonBefore, Long childTicketId) {}
+
+    /** The deal's bill-to and headline before a bid result. */
+    public record BillTo(Long customerId, String name, Long contactId, String title, Long headlinePartyId) {}
+
+    private static MapSqlParameterSource ids(long ticketId, Long outcomeId) {
+        return new MapSqlParameterSource().addValue("t", ticketId).addValue("o", outcomeId);
+    }
+
+    public BillTo currentBillTo(long ticketId) {
+        return jdbc.queryForObject("""
+            SELECT t.customer_id, t.customer_name, t.contact_id, t.title,
+                   (SELECT p.party_id FROM sales.deal_party p WHERE p.ticket_id = t.ticket_id AND p.is_headline) AS headline
+              FROM sales.ticket t WHERE t.ticket_id = :t
+            """, ids(ticketId, null), (rs, n) -> billTo(rs, "customer_id", "customer_name", "contact_id", "title", "headline"));
+    }
+
+    private static BillTo billTo(ResultSet rs, String customer, String name, String contact, String title, String headline)
+            throws SQLException {
+        return new BillTo(nullableLong(rs, customer), rs.getString(name), nullableLong(rs, contact), rs.getString(title),
+            nullableLong(rs, headline));
+    }
+
+    /** Writes the snapshot of the result whose BID_OUTCOME_RECORDED event was just added (the caller holds the row lock). */
+    public void insertOutcome(long ticketId, long actorId, BillTo before, List<OutcomeParty> changed) {
+        long outcomeId = findLatestOpenOutcome(ticketId).orElseThrow();
+        jdbc.update("""
+            INSERT INTO sales.bid_outcome (outcome_id, ticket_id, recorded_by, recorded_at, bill_to_customer_id_before,
+                bill_to_name_before, bill_to_contact_id_before, title_before, headline_party_id_before)
+            VALUES (:o, :t, :by, now(), :customer, :name, :contact, :title, :headline)
+            """, ids(ticketId, outcomeId).addValue("by", actorId).addValue("customer", before.customerId())
+                .addValue("name", before.name()).addValue("contact", before.contactId())
+                .addValue("title", before.title()).addValue("headline", before.headlinePartyId()));
+        for (OutcomeParty p : changed) {
+            jdbc.update("""
+                INSERT INTO sales.bid_outcome_party (outcome_id, party_id, role, status_before, not_awarded_reason_before,
+                    child_ticket_id)
+                VALUES (:o, :party, :role, :status, :reason, :child)
+                """, ids(ticketId, outcomeId).addValue("party", p.partyId()).addValue("role", p.role())
+                    .addValue("status", p.statusBefore()).addValue("reason", p.reasonBefore())
+                    .addValue("child", p.childTicketId()));
+        }
+    }
+
+    /** The newest result on the deal that is not undone, old (no snapshot) ones included. */
+    public Optional<Long> findLatestOpenOutcome(long ticketId) {
+        return jdbc.query("""
+            SELECT e.event_id FROM sales.ticket_event e
+              LEFT JOIN sales.bid_outcome o ON o.outcome_id = e.event_id
+             WHERE e.ticket_id = :t AND e.kind = 'BID_OUTCOME_RECORDED' AND o.undone_at IS NULL
+             ORDER BY e.event_id DESC LIMIT 1
+            """, ids(ticketId, null), (rs, n) -> rs.getLong("event_id")).stream().findFirst();
+    }
+
+    /** A result recorded after {@code outcomeId} is already undone: a request naming no result is then a retry. */
+    public boolean hasUndoneOutcomeAfter(long ticketId, long outcomeId) {
+        return Boolean.TRUE.equals(jdbc.queryForObject("""
+            SELECT EXISTS(SELECT 1 FROM sales.bid_outcome b WHERE b.ticket_id = :t AND b.undone_at IS NOT NULL AND b.outcome_id > :o
+                           -- not one closed winner by winner: that was no whole undo, so nothing is being retried
+                           AND (NOT EXISTS(SELECT 1 FROM sales.bid_outcome_party p WHERE p.outcome_id = b.outcome_id)
+                                OR EXISTS(SELECT 1 FROM sales.bid_outcome_party p
+                                           WHERE p.outcome_id = b.outcome_id AND p.undone_at IS NULL)))
+            """, ids(ticketId, outcomeId), Boolean.class));
+    }
+
+    /** An add-on order of this deal that is not cancelled. */
+    public boolean hasLiveAddOn(long ticketId) {
+        return Boolean.TRUE.equals(jdbc.queryForObject("""
+            SELECT EXISTS(SELECT 1 FROM sales.ticket WHERE parent_ticket_id = :t AND child_kind = 'ADD_ON'
+                           AND lifecycle <> 'CANCELLED')
+            """, ids(ticketId, null), Boolean.class));
+    }
+
+    /** Whether this result (any result of the deal when {@code outcomeId} is null) is already undone. */
+    public boolean isOutcomeUndone(long ticketId, Long outcomeId) {
+        return Boolean.TRUE.equals(jdbc.queryForObject("""
+            SELECT EXISTS(SELECT 1 FROM sales.bid_outcome WHERE ticket_id = :t AND undone_at IS NOT NULL
+                           AND (CAST(:o AS BIGINT) IS NULL OR outcome_id = :o))
+            """, ids(ticketId, outcomeId), Boolean.class));
+    }
+
+    public Optional<BillTo> findBillToBefore(long outcomeId) {
+        return jdbc.query("SELECT * FROM sales.bid_outcome WHERE outcome_id = :o", Map.of("o", outcomeId),
+            (rs, n) -> billTo(rs, "bill_to_customer_id_before", "bill_to_name_before", "bill_to_contact_id_before",
+                "title_before", "headline_party_id_before")).stream().findFirst();
+    }
+
+    /**
+     * What the result changed: its snapshot, or for a result recorded before V257 a best-effort rebuild from the rows
+     * its transaction wrote (same {@code now()}): split children, the awarded party of the confirmation, and the
+     * contractors it marked NOT_AWARDED (back to QUOTED).
+     */
+    public List<OutcomeParty> findOutcomeParties(long ticketId, long outcomeId) {
+        String snapshot = """
+            SELECT party_id, role, status_before, not_awarded_reason_before, child_ticket_id
+              FROM sales.bid_outcome_party WHERE outcome_id = :o AND undone_at IS NULL ORDER BY child_ticket_id, party_id
+            """;
+        String rebuilt = """
+            WITH ev AS (SELECT created_at FROM sales.ticket_event WHERE event_id = :o)
+            SELECT p.party_id, 'SPLIT_WINNER' AS role, 'QUOTED' AS status_before,
+                   CAST(NULL AS VARCHAR) AS not_awarded_reason_before, p.split_ticket_id AS child_ticket_id
+              FROM sales.deal_party p, ev
+             WHERE p.ticket_id = :t AND p.status = 'AWARDED_SPLIT'
+               AND EXISTS(SELECT 1 FROM sales.ticket_event c WHERE c.ticket_id = p.split_ticket_id
+                           AND c.kind = 'DEAL_SPLIT_FROM_PARENT' AND c.created_at = ev.created_at)
+            UNION ALL
+            SELECT p.party_id, 'PRIMARY', COALESCE(p.status_before_award, 'QUOTED'), p.not_awarded_reason_before_award, NULL
+              FROM sales.ticket_event c
+              JOIN ev ON c.created_at = ev.created_at
+              JOIN sales.quotation q ON q.quotation_id = c.related_document_id
+              JOIN sales.deal_party p ON p.party_id = q.party_id
+             WHERE c.ticket_id = :t AND c.kind = 'DEAL_PROMOTED_FROM_QUOTATION' AND p.status = 'AWARDED'
+            UNION ALL
+            SELECT p.party_id, 'OTHER', 'QUOTED', NULL, NULL
+              FROM sales.deal_party p, ev
+             WHERE p.ticket_id = :t AND p.status = 'NOT_AWARDED' AND p.updated_at = ev.created_at
+             ORDER BY child_ticket_id, party_id
+            """;
+        boolean recorded = findBillToBefore(outcomeId).isPresent();
+        return jdbc.query(recorded ? snapshot : rebuilt, ids(ticketId, outcomeId), (rs, n) -> new OutcomeParty(
+            rs.getLong("party_id"), rs.getString("role"), rs.getString("status_before"),
+            rs.getString("not_awarded_reason_before"), nullableLong(rs, "child_ticket_id")));
+    }
+
+    /** True when the result itself confirmed the primary deal's order (a later winner on an awarded deal does not). */
+    public boolean outcomeConfirmedOrder(long ticketId, long outcomeId) {
+        return Boolean.TRUE.equals(jdbc.queryForObject("""
+            SELECT EXISTS(SELECT 1 FROM sales.ticket_event c
+                            JOIN sales.ticket_event e ON e.event_id = :o AND e.created_at = c.created_at
+                           WHERE c.ticket_id = :t AND c.kind = 'DEAL_PROMOTED_FROM_QUOTATION')
+            """, ids(ticketId, outcomeId), Boolean.class));
+    }
+
+    /** The split-winner row that made {@code childTicketId}, while neither it nor its result is undone. */
+    public record OpenSplit(long outcomeId, OutcomeParty party) {}
+
+    public Optional<OpenSplit> findOpenSplit(long childTicketId) {
+        return jdbc.query("""
+            SELECT p.outcome_id, p.party_id, p.role, p.status_before, p.not_awarded_reason_before, p.child_ticket_id
+              FROM sales.bid_outcome_party p
+              JOIN sales.bid_outcome o ON o.outcome_id = p.outcome_id
+             WHERE p.child_ticket_id = :c AND p.undone_at IS NULL AND o.undone_at IS NULL
+            """, Map.of("c", childTicketId), (rs, n) -> new OpenSplit(rs.getLong("outcome_id"), new OutcomeParty(
+            rs.getLong("party_id"), rs.getString("role"), rs.getString("status_before"),
+            rs.getString("not_awarded_reason_before"), nullableLong(rs, "child_ticket_id")))).stream().findFirst();
+    }
+
+    /** The party on the main deal still marked as split off into {@code childTicketId}. */
+    public Optional<Long> findSplitPartyId(long ticketId, long childTicketId) {
+        return jdbc.query("""
+            SELECT party_id FROM sales.deal_party
+             WHERE ticket_id = :t AND split_ticket_id = :c AND status = 'AWARDED_SPLIT'
+            """, Map.of("t", ticketId, "c", childTicketId), (rs, n) -> rs.getLong("party_id")).stream().findFirst();
+    }
+
+    public void markOutcomePartyUndone(long outcomeId, long partyId, long actorId, String reason) {
+        jdbc.update("""
+            UPDATE sales.bid_outcome_party SET undone_at = now(), undone_by = :by, undo_reason = :reason
+             WHERE outcome_id = :o AND party_id = :party
+            """, new MapSqlParameterSource().addValue("o", outcomeId).addValue("party", partyId)
+                .addValue("by", actorId).addValue("reason", reason));
+    }
+
+    public void restoreParty(OutcomeParty p) {
+        jdbc.update("""
+            UPDATE sales.deal_party
+               SET status = :status, not_awarded_reason = :reason, split_ticket_id = NULL,
+                   status_before_award = NULL, not_awarded_reason_before_award = NULL, updated_at = now()
+             WHERE party_id = :id
+            """, new MapSqlParameterSource().addValue("id", p.partyId()).addValue("status", p.statusBefore())
+                .addValue("reason", p.reasonBefore()));
+    }
+
+    public void restoreBillTo(long ticketId, BillTo before) {
+        MapSqlParameterSource params = ids(ticketId, null).addValue("customer", before.customerId())
+            .addValue("name", before.name()).addValue("contact", before.contactId())
+            .addValue("title", before.title()).addValue("headline", before.headlinePartyId());
+        jdbc.update("""
+            UPDATE sales.ticket SET customer_id = :customer, customer_name = :name, contact_id = :contact,
+                   title = :title, updated_at = now()
+             WHERE ticket_id = :t
+            """, params);
+        jdbc.update("UPDATE sales.deal_party SET is_headline = FALSE, updated_at = now() WHERE ticket_id = :t AND is_headline", params);
+        jdbc.update("UPDATE sales.deal_party SET is_headline = TRUE, updated_at = now() WHERE party_id = :headline AND ticket_id = :t", params);
+    }
+
+    /** The reverse of the split's {@link #moveQuotations}: the child's documents go back to the original party. */
+    public void returnQuotations(long childTicketId, long toTicketId, long toPartyId) {
+        jdbc.update("""
+            UPDATE sales.quotation SET ticket_id = :toTicket, party_id = :toParty, updated_at = now()
+             WHERE ticket_id = :child
+               AND party_id IN (SELECT c.party_id FROM sales.deal_party c
+                                  JOIN sales.deal_party o ON o.party_id = :toParty AND o.customer_id = c.customer_id
+                                 WHERE c.ticket_id = :child)
+            """, Map.of("child", childTicketId, "toTicket", toTicketId, "toParty", toPartyId));
+    }
+
+    public void markOutcomeUndone(long ticketId, long outcomeId, long actorId, String reason) {
+        jdbc.update("""
+            INSERT INTO sales.bid_outcome (outcome_id, ticket_id, undone_at, undone_by, undo_reason)
+            VALUES (:o, :t, now(), :by, :reason)
+            ON CONFLICT (outcome_id) DO UPDATE SET undone_at = now(), undone_by = :by, undo_reason = :reason
+            """, ids(ticketId, outcomeId).addValue("by", actorId).addValue("reason", reason));
+    }
+
     // ── the editor's "this project already has your deal" prompt ────────────────────────────
 
     /**
@@ -317,7 +534,7 @@ public class DealPartyRepository {
         }
         return new DealPartyDto(
             rs.getLong("party_id"), rs.getLong("ticket_id"), rs.getLong("customer_id"), rs.getString("customer_name"),
-            nullableLong(rs, "contact_id"), rs.getString("contact_name"),
+            nullableLong(rs, "contact_id"), rs.getString("contact_name"), rs.getString("contact_phone"), rs.getString("contact_position"),
             rs.getString("role"), rs.getString("status"), rs.getString("not_awarded_reason"), rs.getBoolean("is_headline"),
             nullableLong(rs, "split_ticket_id"), rs.getString("split_ticket_code"),
             nullableLong(rs, "latest_quotation_id"), rs.getString("latest_quotation_number"),

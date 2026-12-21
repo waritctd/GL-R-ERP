@@ -3,6 +3,8 @@ import { api } from '../../api/index.js';
 import { queryKeys } from '../../api/queryKeys.js';
 import { DataTable } from '../../components/common/DataTable.jsx';
 import { StatePanel } from '../../components/common/StatePanel.jsx';
+import { useIsMobile } from '../../hooks/useIsMobile.js';
+import { SchedulesPhone } from './CalendarPhone.jsx';
 
 const GRID = 'grid-cols-[minmax(0,0.8fr)_minmax(0,1.4fr)_minmax(0,1fr)_minmax(0,0.7fr)_minmax(0,1.6fr)_minmax(0,1.1fr)] nav-drawer:min-w-[860px] reflow-cards';
 
@@ -50,10 +52,15 @@ const COLUMNS = [
 /** Read-only catalogue of hr.work_schedule — see WorkScheduleController's own javadoc: "creating new schedules
  * is out of scope for this branch; assigning the existing seeded ones ... */
 export function WorkSchedulesTab() {
+  const isMobile = useIsMobile();
   const schedulesQuery = useQuery({
     queryKey: queryKeys.workSchedules(),
     queryFn: () => api.workSchedules.list().then((response) => response.schedules || []),
   });
+
+  if (isMobile) {
+    return <SchedulesPhone schedules={schedulesQuery.data ?? []} loading={schedulesQuery.isLoading} error={schedulesQuery.error} onRetry={() => schedulesQuery.refetch()} />;
+  }
 
   return (
     <div className="grid gap-3">

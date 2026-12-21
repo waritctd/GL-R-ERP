@@ -87,6 +87,20 @@ public class NotificationEmailService {
         }
     }
 
+    /** A notification addressed to a post ("เรียน {post},") rather than a person, with a visible cc. */
+    @Async
+    public void sendToPost(String to, List<String> cc, String post, String subject, String body, String link) {
+        String greeting = "เรียน " + post + ",";
+        try {
+            mailer.send(new Mailer.OutgoingEmail(to, cc, "[GL&R Portal] " + subject + subjectSuffix,
+                htmlWithGreeting(escapeHtml(greeting), body, link), textWithGreeting(greeting, body, link),
+                logoInlineImages, List.of()));
+            log.info("Notification email dispatched: to={} cc={}", to, cc.size());
+        } catch (Exception exception) {
+            log.error("Failed to send notification email: to={} error={}", to, exception.getMessage());
+        }
+    }
+
     /**
      * The auto-generated leave-submission email (2026-09): the ใบลา F-HR-020 PDF (plus any medical
      * certificate) mailed to the shared HR inbox ({@code to}) while CC'ing the requester and their
@@ -119,6 +133,24 @@ public class NotificationEmailService {
             log.error("Failed to send leave submission email: to={} cc={} error={}",
                 to, ccList, exception.getMessage());
         }
+    }
+
+    /** Absolute portal URL for an in-app path, for links inside digest bodies. */
+    public String portalUrl(String path) {
+        return appBaseUrl + normalizeLink(clean(path));
+    }
+
+    /** Wraps already-escaped content HTML in the branded shell (digest mails build their own body). */
+    public String renderShell(String contentHtml) {
+        return wrapShell(contentHtml);
+    }
+
+    /** Sends a digest: branded shell around {@code contentHtml}. Synchronous; a transport failure is thrown so the
+     * caller can log it per mail and carry on with the rest. */
+    public void sendDigest(String to, List<String> cc, String subject, String contentHtml, String textBody) {
+        mailer.send(new Mailer.OutgoingEmail(to, cc, clean(subject) + subjectSuffix, wrapShell(contentHtml),
+            textBody + "\n\nGL&R Portal\n— อีเมลฉบับนี้ส่งจากระบบอัตโนมัติ กรุณาอย่าตอบกลับ",
+            logoInlineImages, List.of()));
     }
 
     /**
@@ -242,6 +274,10 @@ public class NotificationEmailService {
         String greeting = clean(recipientName).isBlank()
             ? "เรียน ท่านผู้ใช้งาน,"
             : "เรียน คุณ" + clean(recipientName) + ",";
+        return textWithGreeting(greeting, body, link);
+    }
+
+    private String textWithGreeting(String greeting, String body, String link) {
         StringBuilder message = new StringBuilder()
             .append(greeting)
             .append("\n\n")
@@ -268,10 +304,15 @@ public class NotificationEmailService {
         String greeting = cleanName.isBlank()
             ? "เรียน ท่านผู้ใช้งาน,"
             : "เรียน คุณ" + escapeHtml(cleanName) + ",";
+        return htmlWithGreeting(greeting, body, link);
+    }
+
+    /** {@code greetingHtml} is already escaped. */
+    private String htmlWithGreeting(String greetingHtml, String body, String link) {
         String messageHtml = escapeHtml(clean(body)).replace("\r\n", "\n").replace("\n", "<br>");
         String cta = ctaHtml(link);
         return wrapShell(
-            "<p style=\"margin:0 0 16px 0;\">" + greeting + "</p>"
+            "<p style=\"margin:0 0 16px 0;\">" + greetingHtml + "</p>"
                 + "<p style=\"margin:0;\">" + messageHtml + "</p>"
                 + cta);
     }
@@ -370,7 +411,7 @@ public class NotificationEmailService {
 
     /** Escapes the five HTML-significant characters. No third-party dependency - this is the entire surface a
      * plain-text notification body/name/link can hit. Run BEFORE converting "\n" to "<br>". */
-    private String escapeHtml(String value) {
+    public String escapeHtml(String value) {
         if (value == null || value.isEmpty()) {
             return "";
         }

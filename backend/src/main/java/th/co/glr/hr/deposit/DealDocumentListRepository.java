@@ -99,16 +99,18 @@ public class DealDocumentListRepository {
                       COALESCE(q.number = d.reference, FALSE) DESC, q.quotation_id DESC LIMIT 1) rq ON TRUE
         """;
 
-    /** Same party lookup as RemainingInvoiceRepository#SELECT_RI, so the name is the one printed. */
+    /** Same lookup as RemainingInvoiceRepository#SELECT_RI, so the name is the one printed after เรียน: a picked เรียน
+     * (feedback #74), else the quotation's party customer. */
     private static final String INVOICE_CUSTOMER = """
         LEFT JOIN LATERAL (
-            SELECT c.name FROM sales.quotation q
-              JOIN sales.deal_party dp ON dp.party_id = q.party_id
-              JOIN customers.customer c ON c.customer_id = dp.customer_id
-             WHERE q.ticket_id = d.ticket_id AND q.origin IS NOT NULL
-               AND (q.quotation_id = d.customer_quotation_id
-                    OR (d.customer_quotation_id IS NULL AND q.number = d.reference))
-             ORDER BY q.quotation_id DESC LIMIT 1) qc ON TRUE
+            SELECT c.name FROM customers.customer c
+             WHERE c.customer_id = COALESCE(d.addressee_customer_id, (
+                   SELECT dp.customer_id FROM sales.quotation q
+                     JOIN sales.deal_party dp ON dp.party_id = q.party_id
+                    WHERE q.ticket_id = d.ticket_id AND q.origin IS NOT NULL
+                      AND (q.quotation_id = d.customer_quotation_id
+                           OR (d.customer_quotation_id IS NULL AND q.number = d.reference))
+                    ORDER BY q.quotation_id DESC LIMIT 1))) qc ON TRUE
         """;
 
     private static final String OWNER_JOIN = " LEFT JOIN hr.employee e ON e.employee_id = t.created_by ";
@@ -160,8 +162,9 @@ public class DealDocumentListRepository {
                    CASE WHEN qc.name IS NOT NULL THEN qc.name ELSE d.customer_name END AS customer_name,
                    -- PRE_PORTAL deposits are kind DEPOSIT receipts too, so they count here
                    (SELECT %s FROM sales.payment_receipt
-                     WHERE ticket_id = d.ticket_id AND kind IN ('DEPOSIT', 'ADJUSTMENT')) > 0 AS money_received
-            """.formatted(TicketRepository.SIGNED_RECEIPT_SUM)
+                     WHERE ticket_id = d.ticket_id AND kind IN ('DEPOSIT', 'ADJUSTMENT')) > 0 AS money_received,
+                   d.ai_number, %s AS ai_awaiting_money
+            """.formatted(TicketRepository.SIGNED_RECEIPT_SUM, DepositNoticeRepository.AI_AWAITING_SQL)
             + OWNER_COLS + quotationCols(v, params) + """
               FROM sales.deposit_notice d
               JOIN sales.ticket t ON t.ticket_id = d.ticket_id
@@ -172,7 +175,8 @@ public class DealDocumentListRepository {
             rs.getString("doc_number"), rs.getInt("version"), rs.getObject("issue_date", java.time.LocalDate.class),
             rs.getObject("updated_at", java.time.OffsetDateTime.class), rs.getBigDecimal("deposit_percent"),
             rs.getBigDecimal("deposit_amount"), rs.getBigDecimal("vat_amount"), rs.getBigDecimal("total_payable"),
-            rs.getBoolean("money_received"), origin(rs, rs.getString("customer_name")), mayWrite(v, rs)); });
+            rs.getBoolean("money_received"), origin(rs, rs.getString("customer_name")), mayWrite(v, rs),
+            rs.getString("ai_number"), rs.getBoolean("ai_awaiting_money")); });
         // ponytail: a page past the end has no row to carry the total; the UI never asks for one
         return new Paged<>(rows, total[0]);
     }
@@ -190,7 +194,9 @@ public class DealDocumentListRepository {
         String sql = """
             SELECT d.id, d.ticket_id, d.status, d.doc_number, d.base_number, d.version, d.doc_date, d.updated_at,
                    d.customer_quotation_id, d.project_name, d.items_total, d.deposit_deduction, d.net_amount,
-                   d.vat_amount, d.grand_total,
+                   d.vat_amount, d.grand_total, d.ai_number,
+                   """ + RemainingInvoiceRepository.aiAwaitingSql("d") + """
+ AS ai_awaiting_money,
                    CASE WHEN qc.name IS NOT NULL THEN qc.name ELSE d.customer_name END AS customer_name
             """ + OWNER_COLS + quotationCols(v, params) + """
               FROM sales.remaining_invoice d
@@ -203,7 +209,8 @@ public class DealDocumentListRepository {
             rs.getObject("updated_at", java.time.OffsetDateTime.class), rs.getBigDecimal("items_total"),
             rs.getBigDecimal("deposit_deduction"), rs.getBigDecimal("net_amount"), rs.getBigDecimal("vat_amount"),
             rs.getBigDecimal("grand_total"), origin(rs, rs.getString("customer_name")), mayWrite(v, rs), null, List.of(),
-            (Long) rs.getObject("customer_quotation_id", Long.class)),
+            (Long) rs.getObject("customer_quotation_id", Long.class),
+            rs.getString("ai_number"), rs.getBoolean("ai_awaiting_money")),
             rs.getString("base_number"), (Long) rs.getObject("customer_quotation_id", Long.class)));
         if (raw.isEmpty()) return new Paged<>(List.of(), 0);
 
@@ -237,7 +244,8 @@ public class DealDocumentListRepository {
                 built = new InvoiceRow(row.id(), row.status(), row.docNumber(), row.version(), row.docDate(), row.updatedAt(),
                     row.itemsTotal(), row.depositDeduction(), row.netAmount(), row.vatAmount(), row.grandTotal(),
                     row.origin(), row.viewerMayWrite(), draft == null ? null
-                        : new PendingRevision(draft.row().id(), row.version() + 1), history, row.customerQuotationId());
+                        : new PendingRevision(draft.row().id(), row.version() + 1), history, row.customerQuotationId(),
+                    row.aiNumber(), row.aiAwaitingMoney());
             }
             out.add(built);
         }

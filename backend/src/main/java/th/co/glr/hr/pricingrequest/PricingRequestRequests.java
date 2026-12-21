@@ -43,8 +43,25 @@ public final class PricingRequestRequests {
         @Size(max = 20) String deptCode,
         @Size(max = 20) String unitCode,
         Boolean omitContactHonorific,
-        @NotEmpty List<@Valid PricingRequestItemRequest> items
+        @NotEmpty List<@Valid PricingRequestItemRequest> items,
+        /** The bidding contractor this request is for (V281); null = the deal's own customer. Fixed at creation. */
+        Long partyId,
+        /** Request without a job only: the rep who owns it (requested_by). Honoured for the all-documents grant
+         * holder (Sales Support); anyone else sending it is refused. Null = the caller. */
+        Long ownerEmployeeId
     ) {
+        /** The shape before ownerEmployeeId (V283 follow-up), so existing construction sites compile unchanged. */
+        public CreatePricingRequestRequest(String recipientType, Long recipientContactId, String recipientLabel,
+                                           LocalDate requiredDate, BigDecimal customerTargetPrice, String targetCurrency,
+                                           String note, String clientRequestId, String paymentTermMode, Integer creditDays,
+                                           Integer validityDays, Long printedByDisplayId, Long salesRepDisplayId,
+                                           String deptCode, String unitCode, Boolean omitContactHonorific,
+                                           List<PricingRequestItemRequest> items, Long partyId) {
+            this(recipientType, recipientContactId, recipientLabel, requiredDate, customerTargetPrice, targetCurrency,
+                note, clientRequestId, paymentTermMode, creditDays, validityDays, printedByDisplayId, salesRepDisplayId,
+                deptCode, unitCode, omitContactHonorific, items, partyId, null);
+        }
+
         /** The shape without the header-term fields — kept so every existing construction site
          * (tests, mostly) compiles unchanged. Defaults every header-term field to null. */
         public CreatePricingRequestRequest(String recipientType, Long recipientContactId,
@@ -54,7 +71,7 @@ public final class PricingRequestRequests {
                                            List<PricingRequestItemRequest> items) {
             this(recipientType, recipientContactId, recipientLabel, requiredDate,
                 customerTargetPrice, targetCurrency, note, clientRequestId,
-                null, null, null, null, null, null, null, null, items);
+                null, null, null, null, null, null, null, null, items, null, null);
         }
     }
 
@@ -354,4 +371,14 @@ public final class PricingRequestRequests {
                 null, null, null, null, null, null, null, null, items);
         }
     }
+
+    /** Import/CEO line correction: existing lines only, each carrying its id and the full editable item. */
+    public record UpdatePricingRequestItemsRequest(
+        @NotEmpty @Valid List<ItemEdit> items
+    ) {
+        public record ItemEdit(@NotNull Long pricingRequestItemId, @NotNull @Valid PricingRequestItemRequest item) {}
+    }
+
+    /** Ties a request with no job to one; {@code partyId} names the contractor on a bidding job. */
+    public record LinkPricingRequestRequest(@jakarta.validation.constraints.NotNull Long ticketId, Long partyId) {}
 }

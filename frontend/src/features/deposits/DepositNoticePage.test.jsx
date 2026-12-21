@@ -2,7 +2,7 @@ import React from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { DepositNoticePage } from './DepositNoticePage.jsx';
+import { DepositNoticePage, depositAmounts, typedDepositAmounts } from './DepositNoticePage.jsx';
 import { api } from '../../api/index.js';
 
 globalThis.React = React;
@@ -16,6 +16,7 @@ vi.mock('../../api/index.js', () => ({
       createDraft: vi.fn(),
       update: vi.fn(),
       issue: vi.fn(),
+      cancel: vi.fn(),
     },
     pricingRequests: {
       listForTicket: vi.fn(),
@@ -54,6 +55,27 @@ function summaryLine(label) {
   const panel = document.getElementById('doc-summary-panel');
   return within(panel).getByText(label).textContent;
 }
+
+// The preview rounds like the server's BigDecimal HALF_UP: 50% of 20.15 is 10.075, so 10.08 (a float gives 10.07).
+describe('depositAmounts', () => {
+  it('rounds a half satang up, and deposit + VAT is the total', () => {
+    expect(depositAmounts(18.83, 0.5, 0.07)).toEqual({ deposit: 9.42, vat: 0.66, total: 10.08 });
+    expect(depositAmounts(84112.15, 0.5, 0.07)).toEqual({ deposit: 42056.07, vat: 2943.93, total: 45000 });
+    // an overflowed amount is reported, not thrown (BigInt(Infinity) would crash the page)
+    expect(depositAmounts(2 * 1e308, 0.5, 0.07)).toBeNull();
+    expect(depositAmounts(Number.NaN, 0.5, 0.07)).toBeNull();
+  });
+});
+
+// feedback #88: a typed total is VAT-inclusive; VAT is backed out and the % follows the quotation total.
+describe('typedDepositAmounts', () => {
+  it('backs VAT out of the typed total and recomputes the percent', () => {
+    expect(typedDepositAmounts(84112.15, 45000, 0.07)).toEqual({
+      deposit: 42056.07, vat: 2943.93, total: 45000, gross: 90000, percent: 0.5,
+    });
+    expect(typedDepositAmounts(2 * 1e308, 45000, 0.07)).toBeNull();
+  });
+});
 
 describe('DepositNoticePage', () => {
   beforeEach(() => {
@@ -151,6 +173,21 @@ describe('DepositNoticePage', () => {
     expect(api.depositNotices.issue).not.toHaveBeenCalled();
   });
 
+  // M24: on a phone an item is a summary row; an issue error must open it so its field can take focus.
+  it('phone: issuing with a bad line opens that row and focuses the field', async () => {
+    vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener: () => {}, removeEventListener: () => {} }));
+    api.depositNotices.listByTicket.mockResolvedValue({
+      depositNotices: [{ ...validDraftDoc, items: [{ ...validDraftDoc.items[0], qty: 0 }] }],
+    });
+    renderDepositNoticePage({ canWrite: true });
+
+    await screen.findByRole('button', { name: /กระเบื้อง A/ });
+    expect(screen.queryByLabelText('จำนวนรายการที่ 1')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'ออกเอกสาร' }));
+    expect(document.activeElement).toBe(screen.getByLabelText('จำนวนรายการที่ 1'));
+    vi.unstubAllGlobals();
+  });
+
   it('draft: shows a ผู้จัดทำ select with the options and the stored preparer selected; changing it sends preparerId', async () => {
     api.depositNotices.listByTicket.mockResolvedValue({
       depositNotices: [{ ...validDraftDoc, preparerId: 1, preparerName: 'Sales' }],
@@ -181,7 +218,7 @@ describe('DepositNoticePage', () => {
   // What บันทึก sends, and the summary beside it, must match what the backend stores:
   // - a stored whole 0.33 shows, labels and saves as 33%;
   // - a 100%-discounted line (net 0, unit 100) adds 0 and is sent at net 0, never its unit price;
-  // - money rounds per step like the backend: 100.10 at 33% is 33.03 + VAT 2.31 = 35.34 (35.35 unrounded);
+  // - money rounds like the backend: 33% of the VAT-inclusive 107.11 is 35.35 = 33.04 + VAT 2.31;
   // - a blank เพิ่มรายการ row is left out (the backend refuses a line without a description);
   // - the draft's updatedAt travels as expectedUpdatedAt (a stale save is refused server-side);
   // - a cleared % sends null, so the save keeps the stored % instead of failing the whole PUT.
@@ -200,10 +237,10 @@ describe('DepositNoticePage', () => {
     await screen.findByRole('heading', { name: 'รายการสินค้า' });
     const percentInput = screen.getByLabelText('มัดจำ %');
     expect(percentInput.value).toBe('33');
-    expect(summaryLine('ขอรับเงินมัดจำ 33%')).toBe('ขอรับเงินมัดจำ 33% ฿33.03');
+    expect(summaryLine('ขอรับเงินมัดจำ 33%')).toBe('ขอรับเงินมัดจำ 33% ฿33.04');
     expect(summaryLine('รวมเป็นเงิน')).toBe('รวมเป็นเงิน ฿100.10');
     expect(summaryLine(/ภาษีมูลค่าเพิ่ม 7%/)).toContain('฿2.31');
-    expect(summaryLine('รวมเป็นเงินที่ต้องชำระ')).toBe('รวมเป็นเงินที่ต้องชำระ ฿35.34');
+    expect(summaryLine('รวมเป็นเงินที่ต้องชำระ')).toBe('รวมเป็นเงินที่ต้องชำระ ฿35.35');
 
     fireEvent.click(screen.getByRole('button', { name: /เพิ่มรายการ/ }));
     fireEvent.click(screen.getByRole('button', { name: 'บันทึกร่าง' }));
@@ -284,19 +321,28 @@ describe('DepositNoticePage', () => {
       });
     }
 
-    it('makes the customer fields read-only, labelled as from the quotation, when it is addressed to a party', async () => {
+    it('shows เรียน from the quotation as a choosable row (no free-typed header) when it is addressed to a party', async () => {
       draftWith({ customerFromQuotation: true });
       api.dealQuotations.listForTicket.mockResolvedValue({ items: [quotation] });
       renderDepositNoticePage();
 
       expect(await screen.findByTestId('customer-from-quotation')).not.toBeNull();
       expect(screen.getByLabelText(/อ้างอิง PO/).readOnly).toBe(true);
-      expect(screen.getByLabelText(/ชื่อบริษัท/).readOnly).toBe(true);
-      expect(screen.getByLabelText(/เลขประจำตัวผู้เสียภาษี/).readOnly).toBe(true);
-      expect(screen.getByLabelText('ที่อยู่').readOnly).toBe(true);
+      expect(screen.queryByLabelText(/ชื่อบริษัท/)).toBeNull();
+      expect(screen.getByTestId('doc-addressee-name').textContent).toBe(validDraftDoc.customerName);
+
+      // feedback #74: เรียน is choosable; a customer picked from the list is saved as the addressee and fills the header
+      api.customers.search.mockResolvedValue({ customers: [{ id: 77, name: 'บริษัท ผู้ซื้อ ทดสอบ จำกัด', taxId: '0105500000077', address: 'กรุงเทพ' }] });
+      fireEvent.click(screen.getByTestId('doc-addressee-change'));
+      fireEvent.change(screen.getByLabelText('ค้นหาลูกค้า หรือเพิ่มลูกค้าใหม่'), { target: { value: 'ผู้ซื้อ' } });
+      fireEvent.click(await screen.findByRole('button', { name: /บริษัท ผู้ซื้อ ทดสอบ จำกัด/ }));
+      expect(screen.getByTestId('doc-addressee-name').textContent).toBe('บริษัท ผู้ซื้อ ทดสอบ จำกัด');
+      fireEvent.click(screen.getByRole('button', { name: 'บันทึกร่าง' }));
+      await waitFor(() => expect(api.depositNotices.update).toHaveBeenCalled());
+      expect(api.depositNotices.update.mock.calls.at(-1)[1]).toMatchObject({ addresseeCustomerId: 77, customerName: 'บริษัท ผู้ซื้อ ทดสอบ จำกัด' });
     });
 
-    it('lets a draft be re-pointed to another party quotation of the deal (a select with number and customer)', async () => {
+    it('lets a draft be re-pointed to another party quotation of the deal, from a sheet listing number and customer', async () => {
       draftWith({ customerFromQuotation: true });
       api.dealQuotations.listForTicket.mockResolvedValue({ items: [
         { ...quotation, partyId: 1, docStatus: 'APPROVED', origin: 'DEAL_DIRECT', customerName: 'บริษัท เอ' },
@@ -306,9 +352,20 @@ describe('DepositNoticePage', () => {
       ] });
       renderDepositNoticePage();
 
-      const select = await screen.findByLabelText(/อ้างอิง PO/);
-      await waitFor(() => expect(select.tagName).toBe('SELECT'));
-      expect([...select.options].map((o) => o.textContent)).toEqual(['QT-2026-0042 — บริษัท เอ', 'QT-2026-0043 — บริษัท บี']);
+      fireEvent.click(await screen.findByRole('button', { name: /อ้างอิง PO/ }));
+      const sheet = await screen.findByTestId('reference-quotation-sheet');
+      // only the quotations the server would bill: an approved or issued one with a party
+      expect(within(sheet).getAllByRole('radio')).toHaveLength(2);
+      expect(within(sheet).getByTestId('reference-use').disabled).toBe(true);
+
+      fireEvent.click(within(sheet).getByRole('radio', { name: /QT-2026-0043/ }));
+      expect(within(sheet).getByTestId('reference-change-warning').textContent).toContain('บริษัท บี');
+      fireEvent.click(within(sheet).getByTestId('reference-use'));
+      expect(screen.queryByTestId('reference-quotation-sheet')).toBeNull();
+
+      fireEvent.click(screen.getByRole('button', { name: 'บันทึกร่าง' }));
+      await waitFor(() => expect(api.depositNotices.update).toHaveBeenCalled());
+      expect(api.depositNotices.update.mock.calls.at(-1)[1]).toMatchObject({ reference: 'QT-2026-0043' });
     });
 
     it('keeps the customer fields editable when the server did not take them from a quotation party', async () => {
@@ -398,13 +455,19 @@ describe('DepositNoticePage', () => {
   // authoritative source once a document exists.
   it('an ISSUED notice offers an แก้ไข button: it unlocks the percent, and บันทึก updates the same document without re-issuing', async () => {
     api.depositNotices.listByTicket.mockResolvedValue({
-      depositNotices: [{ ...validDraftDoc, status: 'ISSUED', docNumber: 'GLRD69001', depositPercent: 0.3 }],
+      // stored a satang over under the earlier rounding rule: locked, the page shows what was issued and printed
+      depositNotices: [{ ...validDraftDoc, status: 'ISSUED', docNumber: 'GLRD69001', depositPercent: 0.3,
+        depositAmount: 150.01, vatAmount: 10.5, totalPayable: 160.51 }],
     });
     renderDepositNoticePage();
 
-    fireEvent.click(await screen.findByRole('button', { name: 'แก้ไขฉบับปัจจุบัน' }));
+    const editBtn = await screen.findByRole('button', { name: 'แก้ไขฉบับปัจจุบัน' });
+    expect(summaryLine('รวมเป็นเงินที่ต้องชำระ')).toBe('รวมเป็นเงินที่ต้องชำระ ฿160.51');
+    fireEvent.click(editBtn);
     const percentInput = await screen.findByLabelText('มัดจำ %');
     expect(percentInput.disabled).toBe(false);
+    // editing previews what a save would store
+    expect(summaryLine('รวมเป็นเงินที่ต้องชำระ')).toBe('รวมเป็นเงินที่ต้องชำระ ฿160.50');
     fireEvent.change(percentInput, { target: { value: '40' } });
     // Still the same issued document: the issue action never reappears.
     expect(screen.queryByRole('button', { name: /ออกเอกสาร/ })).toBeNull();
@@ -414,6 +477,24 @@ describe('DepositNoticePage', () => {
       9002, expect.objectContaining({ depositPercent: 0.4 }),
     ));
     expect(api.depositNotices.issue).not.toHaveBeenCalled();
+  });
+
+  it('#77: ยกเลิกใบแจ้งยอด on an ISSUED notice asks for a reason (5+ chars), then cancels it; a ceo sees it without canWrite', async () => {
+    api.depositNotices.listByTicket.mockResolvedValue({
+      depositNotices: [{ ...validDraftDoc, status: 'ISSUED', docNumber: 'GLRD69001' }],
+    });
+    api.depositNotices.cancel.mockResolvedValue({ depositNotice: {} });
+    renderDepositNoticePage({ canWrite: false, user: { role: 'ceo' } });
+
+    fireEvent.click(await screen.findByRole('button', { name: 'ยกเลิกใบแจ้งยอด' }));
+    const dialog = await screen.findByRole('dialog');
+    const confirm = within(dialog).getByRole('button', { name: 'ยกเลิกใบแจ้งยอด' });
+    fireEvent.change(within(dialog).getByRole('textbox'), { target: { value: 'สั้น' } });
+    expect(confirm.disabled).toBe(true);
+    fireEvent.change(within(dialog).getByRole('textbox'), { target: { value: 'ออกจากใบเสนอราคาผิดใบ' } });
+    fireEvent.click(confirm);
+
+    await waitFor(() => expect(api.depositNotices.cancel).toHaveBeenCalledWith(9002, 'ออกจากใบเสนอราคาผิดใบ'));
   });
 
   it('startEditing (?edit=1 from เอกสารขาย) opens an issued notice straight in edit mode', async () => {
@@ -434,7 +515,7 @@ describe('DepositNoticePage', () => {
       const { unmount } = renderDepositNoticePage({ canWrite: false });
       expect(await screen.findByRole('button', { name: 'ดาวน์โหลด' })).toBeTruthy();
       expect(screen.queryByLabelText('มัดจำ %')).toBeNull();
-      for (const name of ['แก้ไขฉบับปัจจุบัน', 'บันทึกร่าง', /ออกเอกสาร/, /เพิ่มรายการ/]) {
+      for (const name of ['แก้ไขฉบับปัจจุบัน', 'บันทึกร่าง', /ออกเอกสาร/, /เพิ่มรายการ/, 'ยกเลิกใบแจ้งยอด']) {
         expect(screen.queryByRole('button', { name })).toBeNull();
       }
       unmount();
@@ -489,7 +570,7 @@ describe('DepositNoticePage', () => {
       await waitFor(() => expect(api.depositNotices.issue).toHaveBeenCalledTimes(1));
       expect(api.depositNotices.update.mock.calls).toEqual([[9002, {
         customerName: 'บริษัท ลุมพินี จำกัด', customerTaxId: '0105551234567', customerAddress: 'กรุงเทพฯ',
-        projectName: 'บ้านชะอำ', reference: 'QT-2026-0201', depositPercent: 0.4, notes: ['หมายเหตุมาตรฐาน'], preparerId: null,
+        projectName: 'บ้านชะอำ', reference: 'QT-2026-0201', depositPercent: 0.4, depositTotal: null, notes: ['หมายเหตุมาตรฐาน'], preparerId: null, addresseeCustomerId: null, addresseeReset: null,
         expectedUpdatedAt: 'T1',
         items: [{ seq: 1, description: 'กระเบื้อง Raku', qty: 3, unit: 'ตร.ม.', unitPrice: 1500, discountLabel: '-', netUnitPrice: 1234.57, amount: null }],
       }]]);

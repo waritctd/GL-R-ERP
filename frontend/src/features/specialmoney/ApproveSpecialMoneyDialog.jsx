@@ -4,6 +4,8 @@ import { Modal } from '../../components/common/Modal.jsx';
 import { Button } from '../../components/common/Button.jsx';
 import { FormField } from '../../components/common/FormField.jsx';
 import { formatMoney } from './specialMoneyRules.js';
+import { useIsMobile } from '../../hooks/useIsMobile.js';
+import { PHONE_PAD, PhoneCallout, PhoneCard, PhoneKv } from '../../components/common/phone.jsx';
 import { api } from '../../api/index.js';
 import { queryKeys } from '../../api/queryKeys.js';
 
@@ -21,6 +23,7 @@ export function ApproveSpecialMoneyDialog({
   onConfirm,
   onCancel,
 }) {
+  const isPhone = useIsMobile();
   const [amountInput, setAmountInput] = useState('');
   const [reason, setReason] = useState('');
   const [localError, setLocalError] = useState(null);
@@ -155,12 +158,20 @@ export function ApproveSpecialMoneyDialog({
             ยกเลิก
           </Button>
           <Button variant="primary" onClick={handleConfirm} disabled={confirmDisabled}>
-            {busy ? 'กำลังดำเนินการ...' : 'อนุมัติ'}
+            {busy ? 'กำลังดำเนินการ...' : isPhone && amountValid ? `อนุมัติ ${formatMoney(amountNumber)}` : 'อนุมัติ'}
           </Button>
         </>
       )}
     >
       <div className="grid gap-3.5">
+        {isPhone ? (
+          <PhoneCard className={PHONE_PAD}>
+            <p className="m-0 font-bold">{typeLabel}</p>
+            <PhoneKv label="พนักงาน">{request.employeeName || request.employeeCode}</PhoneKv>
+            <PhoneKv label="ยอดที่ขอเบิก">{formatMoney(request.requestedAmount)}</PhoneKv>
+            {hasCeiling ? <PhoneKv label="เพดานตามระเบียบสำหรับคำขอนี้">{formatMoney(eligibleAmount)}</PhoneKv> : null}
+          </PhoneCard>
+        ) : (
         <div className="text-sm text-text-secondary">
           <p className="m-0 font-bold text-text">{typeLabel}</p>
           <p className="m-0 mt-0.5">{request.employeeName || request.employeeCode}</p>
@@ -169,8 +180,23 @@ export function ApproveSpecialMoneyDialog({
             <p className="m-0 mt-0.5">เพดานตามระเบียบสำหรับคำขอนี้ {formatMoney(eligibleAmount)}</p>
           ) : null}
         </div>
+        )}
 
-        {requestedExceedsCeiling ? (
+        {requestedExceedsCeiling && isPhone ? (
+          <PhoneCallout tone="warn" icon="triangleAlert">
+            <span role="status">
+              <b>{ceilingIsExhausted ? 'ไม่มีวงเงินคงเหลือตามระเบียบ' : 'ยอดที่ขอเบิกเกินเพดาน'}</b>
+              {ceilingIsExhausted ? ' — ต้องระบุเหตุผลหากต้องการอนุมัติ' : ` — อนุมัติได้ไม่เกิน ${formatMoney(eligibleAmount)} โดยไม่ต้องระบุเหตุผล`}
+            </span>
+            {ceilingIsExhausted ? null : (
+              <Button type="button" variant="secondary" size="sm" className="mt-2 block" onClick={handleUseCeilingAmount} disabled={busy}>
+                ใช้ยอดเพดาน ({formatMoney(eligibleAmount)})
+              </Button>
+            )}
+          </PhoneCallout>
+        ) : null}
+
+        {requestedExceedsCeiling && !isPhone ? (
           <div className="rounded-md border border-warning-border bg-warning-bg p-3" role="status">
             <p className="m-0 text-xs font-bold text-warning-dark">
               {ceilingIsExhausted

@@ -3,10 +3,14 @@ package th.co.glr.hr.leave;
 import java.time.DayOfWeek;
 import java.time.LocalDate;
 import java.util.List;
+import java.util.Set;
 import java.util.function.Predicate;
+import java.util.stream.Collectors;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import th.co.glr.hr.attendance.schedule.HolidayAudience;
 import th.co.glr.hr.attendance.schedule.HolidayRepository;
+import th.co.glr.hr.attendance.schedule.ObservedHolidays;
 import th.co.glr.hr.attendance.schedule.WorkSchedule;
 import th.co.glr.hr.common.ApiException;
 
@@ -27,7 +31,15 @@ public class LeaveCalendarContextService {
     public LeaveCalendarContextDto get(long employeeId, LocalDate from, LocalDate to) {
         validateRange(from, to);
 
-        List<LeaveCalendarHolidayDto> holidays = holidayRepository.listBetween(from, to).stream()
+        Set<LocalDate> fiveDayOnly = holidayRepository.datesLimitedTo(HolidayAudience.FIVE_DAY, from, to);
+        Set<LocalDate> sixDayOnly = holidayRepository.datesLimitedTo(HolidayAudience.SIX_DAY, from, to);
+        List<HolidayRepository.HolidayRow> rows = holidayRepository.listBetween(from, to);
+        ObservedHolidays observed = new ObservedHolidays(
+            rows.stream().map(HolidayRepository.HolidayRow::holidayDate).collect(Collectors.toSet()),
+            fiveDayOnly, sixDayOnly);
+        List<LeaveCalendarHolidayDto> holidays = rows.stream()
+            .filter(row -> observed.observes(
+                row.holidayDate(), leaveRepository.resolveOwnSchedule(employeeId, row.holidayDate())))
             .map(row -> new LeaveCalendarHolidayDto(row.holidayDate(), row.nameTh()))
             .toList();
 

@@ -112,6 +112,17 @@ class StoredImportRequestIntegrationTest extends AbstractPostgresIntegrationTest
         assertThat(service.list(ticketId, owner)).hasSize(2);
     }
 
+    /** Spec 0024 R6 and R7: no stage floor and no "choose source first"; raising the request is itself the source choice. */
+    @Test
+    void createDrafts_andTheNeededByDate_workAtAnEarlyStage_withoutChoosingTheSourceFirst() {
+        new TicketRepository(jdbc).updateSalesStage(ticketId, DealStage.LEAD_APPROACH);
+
+        service.setRequiredByNote(ticketId, new ImportRequestRequests.SetRequiredByNoteRequest("ก่อนสิ้นเดือน"), owner);
+        assertThat(service.createDrafts(ticketId, null, owner)).hasSize(2);
+
+        assertThat(new TicketRepository(jdbc).findProcurementSourceDecidedAt(ticketId)).isPresent();
+    }
+
     @Test
     void createDrafts_isAllOrNothing_whenOneNewFactoryHasNoLeadTime() {
         // country PL has no LeadTimeDefaults entry -> null lead time -> cannot be issued.
@@ -132,12 +143,17 @@ class StoredImportRequestIntegrationTest extends AbstractPostgresIntegrationTest
 
     @Test
     void issue_mintsTheNumberAndFreezesTheDate_andSetsTheFirstStepToContacted() {
-        long id = byFactory(DraftSeed.seed(jdbc, ticketId, owner), padanaFactoryId).id();
+        List<ImportRequestDto> drafts = DraftSeed.seed(jdbc, ticketId, owner);
+        long id = byFactory(drafts, padanaFactoryId).id();
+        // A hand-typed number sits where the counter is about to land: it must be skipped, not collide.
+        String prefix = "IR" + java.time.LocalDate.now(java.time.ZoneId.of("Asia/Bangkok")).getYear() % 100;
+        service.issue(byFactory(drafts, leaFactoryId).id(),
+            new ImportRequestRequests.IssueImportRequestRequest(prefix + "001"), owner);
 
         ImportRequestDto issued = service.issue(id, null, owner);
 
         assertThat(issued.status()).isEqualTo(ImportRequestStatus.ISSUED);
-        assertThat(issued.docNumber()).matches("IR\\d{2}\\d{3}");
+        assertThat(issued.docNumber()).isEqualTo(prefix + "002");
         assertThat(issued.issueDate()).isNotNull();
         assertThat(issued.issuedByName()).isNotNull();
         // First issue for this (deal, factory): step defaults to CONTACTED.
@@ -317,7 +333,7 @@ class StoredImportRequestIntegrationTest extends AbstractPostgresIntegrationTest
             assertThatThrownBy(() -> service.get(id, who)).isInstanceOfSatisfying(ApiException.class,
                 e -> assertThat(e.getStatus()).isEqualTo(HttpStatus.FORBIDDEN));
         }
-        jdbc.update("UPDATE hr.employee SET can_read_all_sales = TRUE WHERE employee_id IN (:a, :b)",
+        jdbc.update("INSERT INTO hr.employee_grant (employee_id, capability) SELECT employee_id, 'READ_ALL_SALES' FROM hr.employee WHERE employee_id IN (:a, :b) ON CONFLICT (employee_id, capability) WHERE revoked_at IS NULL DO NOTHING",
             Map.of("a", hr.id(), "b", otherSalesRep.id()));
         for (UserPrincipal who : List.of(hr, otherSalesRep)) {
             assertThat(service.get(id, who).status()).isEqualTo(ImportRequestStatus.DRAFT);
@@ -387,8 +403,7 @@ class StoredImportRequestIntegrationTest extends AbstractPostgresIntegrationTest
             """, Map.of("name", name), Long.class);
     }
 
-    /** Already at quotation_issued + DEPOSIT_PAID + sales_stage=ORDER_RECEIVED — the readiness floor
-     * TicketService#requireImportRequestIssuable/stageAtLeastOrderReceived both need — so every test can go
+    /** Already at quotation_issued + DEPOSIT_PAID + sales_stage=ORDER_RECEIVED, like a confirmed order, so every test can go
      * straight to exercising the IR lifecycle without re-deriving that setup per test. */
     private long insertTicket(String code, String customerName) {
         return jdbc.queryForObject("""
@@ -405,8 +420,8 @@ class StoredImportRequestIntegrationTest extends AbstractPostgresIntegrationTest
     private void insertItem(long ticket, String factory, String model, String size, String qty,
                             String unit, int sortOrder) {
         jdbc.update("""
-            INSERT INTO sales.ticket_item (ticket_id, brand, model, size, qty, unit, sort_order, factory)
-            VALUES (:t, :brand, :model, :size, :qty, :unit, :sort, :factory)
+            INSERT INTO sales.ticket_item (ticket_id, brand, model, size, qty, unit, sort_order, factory, catalog_product_code)
+            VALUES (:t, :brand, :model, :size, :qty, :unit, :sort, :factory, :model)
             """, new MapSqlParameterSource().addValue("t", ticket).addValue("brand", factory)
                 .addValue("model", model).addValue("size", size)
                 .addValue("qty", new BigDecimal(qty)).addValue("unit", unit)

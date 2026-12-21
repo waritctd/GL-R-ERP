@@ -1,7 +1,10 @@
 package th.co.glr.hr.payroll;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
@@ -17,10 +20,15 @@ import th.co.glr.hr.commission.CommissionAttachmentRepository;
 import th.co.glr.hr.commission.CommissionCalculator;
 import th.co.glr.hr.commission.CommissionRepository;
 import th.co.glr.hr.commission.CommissionService;
+import th.co.glr.hr.common.ApiException;
 import th.co.glr.hr.leave.LeaveRepository;
 import th.co.glr.hr.notification.CeoApproverRepository;
+import th.co.glr.hr.notification.NotificationEmailService;
 import th.co.glr.hr.notification.NotificationService;
 import th.co.glr.hr.payroll.PayrollReconciliationDtos.YtdSeedUpsertRequest;
+import th.co.glr.hr.payroll.export.PayrollExportKind;
+import th.co.glr.hr.salarydocument.SalaryDocumentDtos.PaidMonth;
+import th.co.glr.hr.salarydocument.SalaryDocumentRepository;
 import th.co.glr.hr.support.AbstractPostgresIntegrationTest;
 import th.co.glr.hr.ticket.TicketRepository;
 
@@ -30,10 +38,12 @@ import th.co.glr.hr.ticket.TicketRepository;
 class PayrollYtdAndSsoIntegrationTest extends AbstractPostgresIntegrationTest {
     private PayrollRepository payrollRepository;
     private PayrollService payrollService;
+    private PayslipRenderer payslipRenderer;
 
     @BeforeEach
     void wireRealCollaborators() {
         payrollRepository = new PayrollRepository(jdbc);
+        payslipRenderer = mock(PayslipRenderer.class);
         CommissionService commissionService = new CommissionService(
             new CommissionRepository(jdbc),
             mock(CommissionAttachmentRepository.class),
@@ -50,7 +60,7 @@ class PayrollYtdAndSsoIntegrationTest extends AbstractPostgresIntegrationTest {
             new PayrollCalculator(),
             commissionService,
             mock(AuditService.class),
-            mock(PayslipRenderer.class),
+            payslipRenderer,
             new LeaveRepository(jdbc),
             new th.co.glr.hr.payroll.export.KBankPctExporter(),
             new th.co.glr.hr.payroll.export.Pnd1Exporter(),
@@ -126,7 +136,81 @@ class PayrollYtdAndSsoIntegrationTest extends AbstractPostgresIntegrationTest {
         assertThat(line.socialSecurity()).isEqualByComparingTo("0.00");
     }
 
+    // ---- HISTORICAL: a month paid outside the ERP, kept only for its payslip -----------------------
+
+    /** Jan-Jun is already in the YTD seed, so a HISTORICAL June must change no figure the engine derives, and its
+     * payslip must still download. */
+    @Test
+    void historicalMonthNeverCountsInYearToDateTaxOrSocialSecurityButItsPayslipDownloads() {
+        LocalDate june = LocalDate.of(2026, 6, 1);
+        LocalDate july = LocalDate.of(2026, 7, 1);
+        long employeeId = seedEmployee("HIS-001", "ย้อนหลัง", "ทดสอบ", new BigDecimal("100000.00"));
+        seedJanuaryToJune(employeeId);
+
+        PayrollYearToDate ytdBefore = payrollRepository.findYearToDateByEmployee(july).get(employeeId);
+        PayrollLineDto julyBefore = previewLineFor(july, employeeId);
+        BigDecimal yearSsoBefore = payrollRepository.sumSocialSecurityForTaxYear(employeeId, 2026);
+
+        long juneId = saveHistoricalPeriod(june, employeeId);
+
+        assertThat(payrollRepository.findYearToDateByEmployee(july).get(employeeId)).isEqualTo(ytdBefore);
+        PayrollLineDto julyAfter = previewLineFor(july, employeeId);
+        assertThat(julyAfter.withholdingTax()).isEqualByComparingTo(julyBefore.withholdingTax());
+        assertThat(julyAfter.socialSecurity()).isEqualByComparingTo(julyBefore.socialSecurity());
+        assertThat(julyAfter.projectedAnnualIncome()).isEqualByComparingTo(julyBefore.projectedAnnualIncome());
+        assertThat(payrollRepository.sumSocialSecurityForTaxYear(employeeId, 2026)).isEqualByComparingTo(yearSsoBefore);
+        assertThat(payrollRepository.findCarryForwardSuggestions(july))
+            .noneMatch(row -> row.employeeId() == employeeId);
+
+        byte[] pdf = {1, 2, 3};
+        when(payslipRenderer.toPdf(any(), any())).thenReturn(pdf);
+        assertThat(payrollService.employeePayslipPdf(juneId, employeeId, hr())).isEqualTo(pdf);
+        assertThat(new SalaryDocumentRepository(jdbc).findPaidMonths(employeeId))
+            .extracting(PaidMonth::periodId).containsExactly(juneId);
+    }
+
+    /** A HISTORICAL month holds the accountant's figures: nothing in the app may rewrite, re-send or re-file it. */
+    @Test
+    void historicalMonthRefusesProcessDraftEmailAndStatutoryExport() {
+        LocalDate june = LocalDate.of(2026, 6, 1);
+        long employeeId = seedEmployee("HIS-002", "ย้อนหลัง", "สอง", new BigDecimal("100000.00"));
+        long juneId = saveHistoricalPeriod(june, employeeId);
+        PayslipDistributionService distribution = new PayslipDistributionService(
+            payrollRepository, payslipRenderer, mock(NotificationEmailService.class), mock(AuditService.class));
+
+        assertThatThrownBy(() -> payrollService.process(new ProcessPayrollRequest(june, List.of()), hr()))
+            .isInstanceOf(ApiException.class).hasMessageContaining("ข้อมูลย้อนหลัง");
+        assertThatThrownBy(() -> payrollService.saveInputDraft(new ProcessPayrollRequest(june, List.of()), hr(), "\"x\""))
+            .isInstanceOf(ApiException.class).hasMessageContaining("ข้อมูลย้อนหลัง");
+        assertThatThrownBy(() -> distribution.queueDistribution(juneId, hr()))
+            .isInstanceOf(ApiException.class).hasMessageContaining("ข้อมูลย้อนหลัง");
+        assertThatThrownBy(() -> payrollService.export(PayrollExportKind.KBANK, juneId, null, hr()))
+            .isInstanceOf(ApiException.class).hasMessageContaining("ข้อมูลย้อนหลัง");
+
+        PayrollPeriodDto untouched = payrollRepository.findPeriodById(juneId).orElseThrow();
+        assertThat(untouched.status()).isEqualTo("HISTORICAL");
+        assertThat(untouched.lines()).hasSize(1);
+    }
+
     // --- helpers ------------------------------------------------------------
+
+    /** The go-live seed: six months at 100,000 already paid and filed by the accountant. */
+    private void seedJanuaryToJune(long employeeId) {
+        payrollRepository.upsertYtdSeed(2026, List.of(
+            new YtdSeedUpsertRequest(employeeId,
+                new BigDecimal("600000.00"), new BigDecimal("5250.00"), new BigDecimal("13275.00"),
+                "paid outside the ERP Jan-Jun")
+        ), employeeId);
+    }
+
+    /** What the separate data load does: the accountant's June line, under a HISTORICAL period. */
+    private long saveHistoricalPeriod(LocalDate month, long employeeId) {
+        long periodId = payrollRepository.saveProcessedPeriod(month, employeeId, List.of(
+            priorLine(employeeId, "HIS", "ย้อนหลัง ทดสอบ",
+                new BigDecimal("100000.00"), new BigDecimal("875.00"), new BigDecimal("2212.50"))));
+        jdbc.update("UPDATE hr.payroll_period SET status = 'HISTORICAL' WHERE period_id = :id", Map.of("id", periodId));
+        return periodId;
+    }
 
     private PayrollLineDto previewLineFor(LocalDate payrollMonth, long employeeId) {
         PayrollPeriodDto period = payrollService.preview(

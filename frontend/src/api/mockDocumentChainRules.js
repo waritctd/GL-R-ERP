@@ -7,7 +7,6 @@
 
 const BYPASS_POLICIES = ['NOT_REQUIRED', 'WAIVED', 'CREDIT_CUSTOMER']; // DepositPolicy.bypassesDepositNotice
 const DEPOSIT_PAID_STATUSES = ['DEPOSIT_PAID', 'AWAITING_FINAL_PAYMENT', 'FULLY_PAID'];
-const READY_FULFILMENT = ['GOODS_RECEIVED', 'FROM_STOCK', 'PARTIALLY_DELIVERED', 'FULLY_DELIVERED'];
 
 // DocumentChainRules#dead / #active: a lost / cancelled lifecycle or the legacy cancelled status is dead; active means
 // an ACTIVE lifecycle on a deal that is not dead.
@@ -53,7 +52,14 @@ export function chainRemainingBlockedReason(f) {
   if (state !== 'TO_CREATE') return null;
   if (!active(f)) return 'DEAL_NOT_ACTIVE';
   if (!quotationIssued) return 'ORDER_NOT_CONFIRMED';
-  return READY_FULFILMENT.includes(f.fulfillmentStatus) ? null : 'GOODS_NOT_READY';
+  return chainRemainingPrerequisiteReason(f.depositPolicy, f.paymentStatus);
+}
+
+// DocumentChainRules#remainingPrerequisiteReason: also RemainingInvoiceService's create and issue guard.
+export function chainRemainingPrerequisiteReason(depositPolicy, paymentStatus) {
+  if (paymentStatus == null) return 'ORDER_NOT_CONFIRMED';
+  if (!BYPASS_POLICIES.includes(depositPolicy) && !DEPOSIT_PAID_STATUSES.includes(paymentStatus)) return 'DEPOSIT_NOT_RECEIVED';
+  return null;
 }
 
 export function chainListStage(f, promoted, confirmedQuotationId, quotationId) {

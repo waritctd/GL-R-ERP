@@ -116,7 +116,7 @@ class ReleaseNoticeIntegrationTest extends AbstractPostgresIntegrationTest {
         ceo = insertEmployee("CEO-1", md, true, null, CEO_MAIL, "ซีอีโอ", false);
         account = insertEmployee("AC-1", ac, true, null, AC_MAIL, "บัญชี", false);
         warehouse = insertEmployee("WH-1", wh, true, null, "wh@example.com", "คลัง", false);
-        // roleFor turns an employee-tier holder of can_create_quotation into `sales` — targeting must agree.
+        // roleFor turns an employee-tier holder of CREATE_QUOTATION into `sales` — targeting must agree.
         warehouseWithQuotationGrant = insertEmployee("WH-2", wh, true, null, WH2_MAIL, "คลังขาย", true);
         hr = insertEmployee("HR-1", hrDivision, true, null, "hr@example.com", "บุคคล", false);
     }
@@ -192,7 +192,7 @@ class ReleaseNoticeIntegrationTest extends AbstractPostgresIntegrationTest {
                 .doesNotContain(RECEIPTS).doesNotContain(RECEIPTS_WHY);
         }
         assertThat(repMail.subject()).contains("16 พ.ย. 2569").contains(RELEASE_TITLE);
-        // The can_create_quotation grant makes WH-2 a rep: same mail as a rep, nothing else.
+        // The CREATE_QUOTATION grant makes WH-2 a rep: same mail as a rep, nothing else.
         assertThat(mail.get(WH2_MAIL).html()).contains(MY_WORK_WHY).doesNotContain(BOARD).doesNotContain(RECEIPTS);
         assertThat(mail.get(SM_MAIL).html()).contains(MY_WORK).contains(BOARD).contains(BOARD_WHY)
             .doesNotContain(RECEIPTS).doesNotContain(RECEIPTS_WHY);
@@ -397,14 +397,16 @@ class ReleaseNoticeIntegrationTest extends AbstractPostgresIntegrationTest {
         params.put("email", email);
         params.put("divisionId", divisionId);
         params.put("active", active);
-        params.put("grant", canCreateQuotation);
         params.put("positionId", positionTh == null ? null : ensurePosition(positionTh));
-        return jdbc.queryForObject("""
-            INSERT INTO hr.employee (employee_code, first_name_th, email, division_id, position_id, is_active,
-                                     can_create_quotation)
-            VALUES (:code, :firstName, :email, :divisionId, :positionId, :active, :grant)
+        long id = jdbc.queryForObject("""
+            INSERT INTO hr.employee (employee_code, first_name_th, email, division_id, position_id, is_active)
+            VALUES (:code, :firstName, :email, :divisionId, :positionId, :active)
             RETURNING employee_id
             """, params, Long.class);
+        if (canCreateQuotation) {
+            jdbc.update("INSERT INTO hr.employee_grant (employee_id, capability) VALUES (:id, 'CREATE_QUOTATION')", Map.of("id", id));
+        }
+        return id;
     }
 
     private long ensurePosition(String nameTh) {

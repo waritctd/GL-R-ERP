@@ -21,6 +21,7 @@ import th.co.glr.hr.attachment.AttachmentRepository;
 import org.springframework.http.HttpStatus;
 import th.co.glr.hr.auth.UserPrincipal;
 import th.co.glr.hr.common.ApiException;
+import th.co.glr.hr.common.PdfPages;
 import th.co.glr.hr.dealquotation.DealQuotationService;
 import th.co.glr.hr.ticket.AttachType;
 
@@ -197,7 +198,7 @@ public class DocumentBundle {
         PDDocument src = Loader.loadPDF(pdf);
         open.add(src);
         for (int i = 0; i < src.getNumberOfPages(); i++) {
-            out.importPage(src.getPage(i));
+            PdfPages.importPage(out, src.getPage(i));
         }
     }
 

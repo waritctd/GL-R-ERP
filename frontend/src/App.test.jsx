@@ -30,7 +30,7 @@ vi.mock('./api/index.js', () => ({
     pricingRequests: {
       queue: vi.fn().mockResolvedValue({ items: [] }),
     },
-    // SalesOverview (งานของฉัน) is what a sales user lands on at '/': GET /api/sales/my-work plus the stage
+    // SalesOverview (งานวันนี้) is what a sales user lands on at '/': GET /api/sales/my-work plus the stage
     // catalog MarkLostModal reads.
     salesBoard: {
       myWork: vi.fn().mockResolvedValue({ followUp: [], board: [], quietDays: 14 }),
@@ -189,7 +189,6 @@ describe('App login errors (UX-06)', () => {
 // ROLE_PERMISSIONS.canViewPricingRequestQueue.
 describe('App route guard for /pricing-requests (commit 6)', () => {
   const importUser = { employeeId: 20, name: 'ฝ่ายนำเข้า ทดสอบ', role: 'import', email: 'import@glr.co' };
-  const salesUser = { employeeId: 21, name: 'พนักงานขาย ทดสอบ', role: 'sales', email: 'sales@glr.co' };
 
   beforeEach(() => {
     vi.clearAllMocks();
@@ -219,8 +218,9 @@ describe('App route guard for /pricing-requests (commit 6)', () => {
     expect(await screen.findByRole('heading', { name: 'คิวขอราคา' })).toBeTruthy();
   });
 
-  it('shows an in-place access-denied view for a role without canViewPricingRequestQueue (sales), instead of redirecting to the dashboard (#391)', async () => {
-    renderAppAt('/pricing-requests', salesUser);
+  it('shows an in-place access-denied view for a role outside the pricing queue (employee), instead of redirecting to the dashboard (#391)', async () => {
+    const employeeUser = { employeeId: 33, name: 'พนักงาน ทดสอบ', role: 'employee', email: 'employee@glr.co' };
+    renderAppAt('/pricing-requests', employeeUser);
 
     // RequireAccess now renders AccessDeniedPage in place of the guarded route instead of <Navigate to="/"
     // replace/> — the user must NOT land on SalesOverview, and the refused path must be named in the copy, proving
@@ -228,7 +228,7 @@ describe('App route guard for /pricing-requests (commit 6)', () => {
     expect(await screen.findByRole('heading', { name: 'ไม่มีสิทธิ์เข้าถึงหน้านี้' })).toBeTruthy();
     expect(screen.getByText('/pricing-requests')).toBeTruthy();
     expect(screen.queryByRole('heading', { name: 'คิวขอราคา' })).toBeNull();
-    expect(screen.queryByRole('heading', { name: `สวัสดี คุณ${salesUser.name}` })).toBeNull();
+    expect(screen.queryByRole('heading', { name: `สวัสดี คุณ${employeeUser.name}` })).toBeNull();
   });
 });
 
@@ -323,7 +323,7 @@ describe('App / release lockdown (SELF_SERVICE_ONLY)', () => {
   it('lands a sales rep on SalesOverview — sales is exempt from the lock', async () => {
     await renderLockedAppAt('/', salesUser);
 
-    expect(await screen.findByRole('heading', { name: 'งานของฉัน' })).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: 'งานวันนี้' })).toBeTruthy();
     expect(screen.queryByText(/เวลาทำงานและคำขอของคุณ/)).toBeNull();
   });
 

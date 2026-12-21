@@ -99,8 +99,8 @@ class ImportRequestLeadTimeFromPricingRequestIntegrationTest extends AbstractPos
 
     private long insertTicketItem(long ticket, String factory, String model, int sort, Long catalogPriceId) {
         return jdbc.queryForObject("""
-            INSERT INTO sales.ticket_item (ticket_id, brand, model, size, qty, unit, sort_order, factory, catalog_price_id)
-            VALUES (:t, 'Brand', :model, '60x60', 10, 'pcs', :sort, :factory, :cp)
+            INSERT INTO sales.ticket_item (ticket_id, brand, model, size, qty, unit, sort_order, factory, catalog_price_id, catalog_product_code)
+            VALUES (:t, 'Brand', :model, '60x60', 10, 'pcs', :sort, :factory, :cp, :model)
             RETURNING item_id
             """, new MapSqlParameterSource().addValue("t", ticket).addValue("model", model)
                 .addValue("sort", sort).addValue("factory", factory).addValue("cp", catalogPriceId), Long.class);

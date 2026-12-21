@@ -39,3 +39,13 @@ export function orderTotalLabel(deal) {
   const open = deal.openOrderCount ?? n;
   return open === n || open === 0 ? `รวม ${n} ออเดอร์` : `รวม ${open} จาก ${n} ออเดอร์ที่ยังเปิดอยู่`;
 }
+
+const BEFORE_ORDER_STAGES = ['LEAD_APPROACH', 'PRESENTATION', 'SPEC_APPROVED', 'QUOTE_DESIGN_SIDE', 'QUOTE_OWNER', 'OWNER_SIGNOFF',
+  'AWAITING_BUYER', 'QUOTE_BUYER', 'NEGOTIATION'];
+
+/** The project's add-on orders (GET /api/tickets/{id}/orders rows) the customer has not confirmed yet: a new price
+ * request can go in one of these instead of opening another order. The server still decides on create. */
+export function openAddOnOrders(orders) {
+  return (orders ?? []).filter((order) => order.childKind === 'ADD_ON' && order.lifecycle === 'ACTIVE'
+    && BEFORE_ORDER_STAGES.includes(order.salesStage));
+}

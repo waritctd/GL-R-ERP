@@ -9,6 +9,7 @@ import BriefcaseBusiness from 'lucide-react/dist/esm/icons/briefcase-business.mj
 import Building2 from 'lucide-react/dist/esm/icons/building-2.mjs';
 import CalendarClock from 'lucide-react/dist/esm/icons/calendar-clock.mjs';
 import Camera from 'lucide-react/dist/esm/icons/camera.mjs';
+import MapPin from 'lucide-react/dist/esm/icons/map-pin.mjs';
 import Check from 'lucide-react/dist/esm/icons/check.mjs';
 import ChevronDown from 'lucide-react/dist/esm/icons/chevron-down.mjs';
 import ChevronLeft from 'lucide-react/dist/esm/icons/chevron-left.mjs';
@@ -32,6 +33,9 @@ import Mail from 'lucide-react/dist/esm/icons/mail.mjs';
 import Menu from 'lucide-react/dist/esm/icons/menu.mjs';
 import Minus from 'lucide-react/dist/esm/icons/minus.mjs';
 import Pencil from 'lucide-react/dist/esm/icons/pencil.mjs';
+import Bookmark from 'lucide-react/dist/esm/icons/bookmark.mjs';
+import CircleX from 'lucide-react/dist/esm/icons/circle-x.mjs';
+import Trash2 from 'lucide-react/dist/esm/icons/trash-2.mjs';
 import Phone from 'lucide-react/dist/esm/icons/phone.mjs';
 import Plus from 'lucide-react/dist/esm/icons/plus.mjs';
 import RefreshCcw from 'lucide-react/dist/esm/icons/refresh-ccw.mjs';
@@ -45,11 +49,17 @@ import Upload from 'lucide-react/dist/esm/icons/upload.mjs';
 import Paperclip from 'lucide-react/dist/esm/icons/paperclip.mjs';
 import Copy from 'lucide-react/dist/esm/icons/copy.mjs';
 import Download from 'lucide-react/dist/esm/icons/download.mjs';
+import Eye from 'lucide-react/dist/esm/icons/eye.mjs';
 import Calculator from 'lucide-react/dist/esm/icons/calculator.mjs';
 import UserCog from 'lucide-react/dist/esm/icons/user-cog.mjs';
 import UserPlus from 'lucide-react/dist/esm/icons/user-plus.mjs';
 import Users from 'lucide-react/dist/esm/icons/users.mjs';
 import X from 'lucide-react/dist/esm/icons/x.mjs';
+import CalendarPlain from 'lucide-react/dist/esm/icons/calendar.mjs';
+import CircleDollarSign from 'lucide-react/dist/esm/icons/circle-dollar-sign.mjs';
+import List from 'lucide-react/dist/esm/icons/list.mjs';
+import Tag from 'lucide-react/dist/esm/icons/tag.mjs';
+import UserRound from 'lucide-react/dist/esm/icons/user-round.mjs';
 
 const icons = {
   badge: Badge,
@@ -87,7 +97,11 @@ const icons = {
   menu: Menu,
   minus: Minus,
   pencil: Pencil,
+  bookmark: Bookmark,
+  circleX: CircleX,
+  trash: Trash2,
   phone: Phone,
+  mapPin: MapPin,
   plus: Plus,
   refresh: RefreshCcw,
   save: Save,
@@ -101,10 +115,16 @@ const icons = {
   calculator: Calculator,
   copy: Copy,
   download: Download,
+  eye: Eye,
   user: CircleUserRound,
   userCog: UserCog,
   userPlus: UserPlus,
   users: Users,
+  calendarPlain: CalendarPlain,
+  circleDollar: CircleDollarSign,
+  list: List,
+  tag: Tag,
+  userRound: UserRound,
 };
 
 export function Icon({ name, size = 18, strokeWidth = 2, ...props }) {

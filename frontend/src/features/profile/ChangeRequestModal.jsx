@@ -64,6 +64,7 @@ export function ChangeRequestModal({ requestField, onClose, onSubmit }) {
             <span className="mt-1 block whitespace-pre-wrap text-sm text-text-secondary">{currentValue}</span>
           </div>
           <FormField
+            phoneMarks
             label={`ค่าใหม่ของ${requestField.fieldLabel}`}
             htmlFor={newValueId}
             error={errors.newValue?.message}

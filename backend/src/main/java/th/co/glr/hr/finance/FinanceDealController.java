@@ -46,18 +46,34 @@ public class FinanceDealController {
         return Map.of("deal", service.addComment(id, request, sessions.requireUser(session)));
     }
 
+    /** {@code amount}: what actually came in, any amount above 0 (no body: the notice's total). */
+    record DepositPaidRequest(java.math.BigDecimal amount, Long slipId) {}
+
+    record FinalPaymentRequest(Long slipId) {}
+
     @PostMapping("/{id}/deposit-paid")
     Map<String, FinanceDealDto> confirmDepositPaid(@PathVariable long id,
                                                    @RequestParam(defaultValue = "false") boolean confirmPossibleDuplicate,
+                                                   @RequestBody(required = false) DepositPaidRequest request,
                                                    HttpSession session) {
-        return Map.of("deal", service.confirmDepositPaid(id, sessions.requireUser(session), confirmPossibleDuplicate));
+        return Map.of("deal", service.confirmDepositPaid(id, sessions.requireUser(session), confirmPossibleDuplicate,
+            request == null ? null : request.amount(), request == null ? null : request.slipId()));
+    }
+
+    /** Corrects the confirmed deposit receipt's amount (account only, until the remaining-balance invoice is issued). */
+    @PostMapping("/{id}/deposit-amount")
+    Map<String, FinanceDealDto> editDepositAmount(@PathVariable long id, @RequestBody DepositPaidRequest request,
+                                                  HttpSession session) {
+        return Map.of("deal", service.editDepositAmount(id, sessions.requireUser(session), request.amount()));
     }
 
     @PostMapping("/{id}/final-payment")
     Map<String, FinanceDealDto> confirmFinalPayment(@PathVariable long id,
                                                     @RequestParam(defaultValue = "false") boolean confirmPossibleDuplicate,
+                                                    @RequestBody(required = false) FinalPaymentRequest request,
                                                     HttpSession session) {
-        return Map.of("deal", service.confirmFinalPayment(id, sessions.requireUser(session), confirmPossibleDuplicate));
+        return Map.of("deal", service.confirmFinalPayment(id, sessions.requireUser(session), confirmPossibleDuplicate,
+            request == null ? null : request.slipId()));
     }
 
     @PostMapping("/{id}/payments")
@@ -65,7 +81,7 @@ public class FinanceDealController {
                                               @RequestParam(defaultValue = "false") boolean confirmPossibleDuplicate,
                                               HttpSession session) {
         return Map.of("deal", service.recordPayment(id, request, sessions.requireUser(session),
-            confirmPossibleDuplicate));
+            confirmPossibleDuplicate, request.slipId()));
     }
 
     @PostMapping("/{id}/close/confirm")

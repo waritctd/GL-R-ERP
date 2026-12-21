@@ -166,8 +166,8 @@ abstract class SplitFixtureSupport extends AbstractPostgresIntegrationTest {
                               int sort, Long catalogPriceId) {
         return jdbc.queryForObject("""
             INSERT INTO sales.ticket_item
-                (ticket_id, brand, model, size, qty, qty_from_stock, unit, sort_order, factory, catalog_price_id)
-            VALUES (:t, 'Brand', :model, :size, :qty, :stock, 'pcs', :sort, :factory, :cp)
+                (ticket_id, brand, model, size, qty, qty_from_stock, unit, sort_order, factory, catalog_price_id, catalog_product_code)
+            VALUES (:t, 'Brand', :model, :size, :qty, :stock, 'pcs', :sort, :factory, :cp, :model)
             RETURNING item_id
             """, new MapSqlParameterSource().addValue("t", ticket).addValue("model", model).addValue("size", size)
                 .addValue("qty", new BigDecimal(qty)).addValue("stock", new BigDecimal(fromStock))

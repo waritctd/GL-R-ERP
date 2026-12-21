@@ -3,6 +3,8 @@ import { Button } from '../../components/common/Button.jsx';
 import { ConfirmDialog } from '../../components/common/ConfirmDialog.jsx';
 import { Icon } from '../../components/common/Icon.jsx';
 import { Modal } from '../../components/common/Modal.jsx';
+import { PhoneCallout } from '../../components/common/phone.jsx';
+import { useIsMobile } from '../../hooks/useIsMobile.js';
 
 /** HR's two-step reset-password flow for a single employee (issue #744). Step 1 confirms, because the reset is
  * destructive: `EmployeeAuthRepository#setTemporaryPassword` replaces the password hash immediately, so the
@@ -12,6 +14,7 @@ export function ResetPasswordDialog({ employee, onConfirm, onClose }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
   const [copied, setCopied] = useState(false);
+  const phone = useIsMobile();
 
   async function runReset() {
     setBusy(true);
@@ -112,10 +115,21 @@ export function ResetPasswordDialog({ employee, onConfirm, onClose }) {
       tone="danger"
       busy={busy}
       title="ตั้งรหัสผ่านชั่วคราว"
-      confirmLabel="ตั้งรหัสผ่านชั่วคราว"
+      confirmLabel={phone ? 'ตั้งรหัสผ่านชั่วคราวและทำให้รหัสเดิมใช้ไม่ได้' : 'ตั้งรหัสผ่านชั่วคราว'}
       onConfirm={runReset}
       onCancel={dismiss}
-      message={(
+      message={phone ? (
+        // H05: the question, the code, the warning, and what happens next.
+        <div className="grid gap-3">
+          <div>
+            <p className="m-0 text-xl font-bold text-text">ตั้งรหัสผ่านชั่วคราวให้{employee.nameTh}?</p>
+            <code className="text-sm text-text-muted">{employee.code}</code>
+          </div>
+          <PhoneCallout tone="warn" icon="triangleAlert">รหัสผ่านเดิมจะใช้ไม่ได้ทันที</PhoneCallout>
+          <p className="m-0 text-sm leading-normal text-text-muted">ระบบจะแสดงรหัสผ่านใหม่เพียงครั้งเดียว กรุณาเตรียมส่งให้พนักงานทันที พนักงานต้องตั้งรหัสผ่านใหม่ก่อนใช้งานต่อ</p>
+          {error ? <p className="m-0 text-danger" role="alert">{error}</p> : null}
+        </div>
+      ) : (
         <div className="grid gap-3">
           <p className="text-text-secondary leading-normal">
             ระบบจะสร้างรหัสผ่านชั่วคราวให้ <strong>{employee.nameTh}</strong> ({employee.code})

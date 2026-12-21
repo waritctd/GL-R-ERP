@@ -15,7 +15,16 @@ public final class ShipmentRoundDtos {
                                 String containerNos, String port, LocalDate goodsReadyOn, LocalDate etdPlannedOn,
                                 LocalDate etdActualOn, LocalDate etaOn, LocalDate arrivedOn,
                                 LocalDate customsReleasedOn, String grNumber, Boolean completePerInvoice,
-                                String completeNote, String note) {}
+                                String completeNote, String note, LocalDate etaSingaporeOn) {
+        /** Without the Singapore ETA. */
+        public ShipmentFacts(String label, String transportMode, String vessel, String voyage, String forwarder,
+                             String containerNos, String port, LocalDate goodsReadyOn, LocalDate etdPlannedOn,
+                             LocalDate etdActualOn, LocalDate etaOn, LocalDate arrivedOn, LocalDate customsReleasedOn,
+                             String grNumber, Boolean completePerInvoice, String completeNote, String note) {
+            this(label, transportMode, vessel, voyage, forwarder, containerNos, port, goodsReadyOn, etdPlannedOn,
+                etdActualOn, etaOn, arrivedOn, customsReleasedOn, grNumber, completePerInvoice, completeNote, note, null);
+        }
+    }
 
     /** A document of a round: a number, a file, or both. */
     public record ShipmentDocumentDto(long id, String kind, String docNo, LocalDate docDate, String note,
@@ -31,11 +40,18 @@ public final class ShipmentRoundDtos {
                          int lotNo, int lotCount, BigDecimal remainingQty, BigDecimal receivedQty, String orderPurpose,
                          String purposeNote, String requesterName) {}
 
+    /** A free-text line the factory adds to the supplier invoice (sample, catalogue); on no deal and no IR. */
+    public record ExtraLineDto(long id, String description, BigDecimal qty, String unit) {}
+
+    public record ExtraLineRequest(String description, BigDecimal qty, String unit) {}
+
+    /** {@code factoryCountry} is the factory's ISO code (null when the round has no factory); {@code extraLines} follow the documents' rule: import and the CEO only. */
     public record ShipmentRoundDto(long id, Long factoryId, String factoryName, String source, String importStep,
                            LocalDate contactedOn, LocalDate orderedOn, LocalDate pickedUpOn, LocalDate inTransitOn,
                            LocalDate awaitingCustomsOn, LocalDate receivedOn, String stepByName, String stepNote,
                            ShipmentFacts facts, List<ShipmentLotDto> lots, List<ShipmentDocumentDto> documents, Instant undoUntil,
-                           Long undoById, String undoFromStep, String advanceId, Instant updatedAt) {}
+                           Long undoById, String undoFromStep, String advanceId, Instant updatedAt, String factoryCountry,
+                           List<ExtraLineDto> extraLines) {}
 
     /** An ISSUED IR with quantity on no round. */
     public record ShipmentWaitingLine(long itemId, String code, String brand, String model, String size, String unit,

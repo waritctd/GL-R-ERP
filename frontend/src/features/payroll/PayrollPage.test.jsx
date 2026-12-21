@@ -533,4 +533,17 @@ describe('PayrollPage read-only CEO view (issue #390)', () => {
     fireEvent.click(await screen.findByRole('button', { name: /^ดาวน์โหลดสลิป$/i }));
     await waitFor(() => expect(api.payroll.downloadPayslip).toHaveBeenCalledWith(7, 55));
   });
+
+  // HISTORICAL = paid outside the ERP (PayrollService#requireNotHistorical refuses every write), so even HR gets
+  // the read-only view for that month, and the payslip stays downloadable.
+  it('shows a HISTORICAL month read-only to HR, with no process button, while its payslip still downloads', async () => {
+    api.payroll.current.mockResolvedValue({ period: previewPeriod({ id: 7, status: 'HISTORICAL' }) });
+    renderWithClient(<PayrollPage user={hrUser} showToast={vi.fn()} />);
+
+    expect(await screen.findByText('ข้อมูลย้อนหลัง จ่ายนอกระบบ — อ่านอย่างเดียว')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /ประมวลผลเงินเดือน/i })).toBeNull();
+    fireEvent.click(await screen.findByRole('button', { name: /^ดาวน์โหลดสลิป$/i }));
+    await waitFor(() => expect(api.payroll.downloadPayslip).toHaveBeenCalledWith(7, 55));
+    expect(api.payroll.saveInputDraft).not.toHaveBeenCalled();
+  });
 });

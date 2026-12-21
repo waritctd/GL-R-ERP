@@ -13,6 +13,11 @@ services:
     image: postgres:17
     restart: unless-stopped
     shm_size: 256mb
+    # Counts how long each query takes, for speed-report.sh. Changing this line recreates the database container.
+    command: >-
+      postgres -c shared_preload_libraries=pg_stat_statements
+      -c pg_stat_statements.max=10000
+      -c pg_stat_statements.track_utility=off
     environment:
       POSTGRES_DB: hris
       POSTGRES_USER: postgres
@@ -58,6 +63,8 @@ services:
       JAVA_TOOL_OPTIONS: -Xmx${BACKEND_HEAP:-2g} -XX:+UseG1GC
     volumes:
       - uploads:/app/uploads
+      # Files that must never be in git, such as the payslip signer's signature image.
+      - ./private:/app/private:ro
 
   web:
     <<: *logging

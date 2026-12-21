@@ -9,6 +9,8 @@ import { QuotaBar } from '../../components/common/QuotaBar.jsx';
 import { SkeletonCard } from '../../components/common/Skeleton.jsx';
 import { StatePanel } from '../../components/common/StatePanel.jsx';
 import { cn } from '../../utils/cn.js';
+import { useIsMobile } from '../../hooks/useIsMobile.js';
+import { PHONE_PAD, PhoneCard, PhonePill, PhoneSection } from '../../components/common/phone.jsx';
 import { formatDays } from './leaveFormatting.js';
 import { EVERYDAY_LEAVE_TYPE_CODES } from './MyLeaveTab.jsx';
 
@@ -52,7 +54,9 @@ function RemainingChip({ balance }) {
   );
 }
 
-function TeamMemberQuotaCard({ member }) {
+const PHONE_PILL_TONE = { success: 'ok', warning: 'warn', danger: 'bad' };
+
+function TeamMemberQuotaCard({ member, phone = false }) {
   const [expanded, setExpanded] = useState(false);
   const everydayBalances = useMemo(
     () => member.balances.filter((balance) => EVERYDAY_LEAVE_TYPE_CODES.has(balance.leaveTypeCode)),
@@ -65,6 +69,38 @@ function TeamMemberQuotaCard({ member }) {
     [member.balances],
   );
   const detailId = `team-quota-detail-${member.employeeId}`;
+
+  if (phone) {
+    return (
+      <div className={cn(PHONE_PAD, 'border-0 border-t border-solid border-border-subtle first:border-t-0')}>
+        <div className="min-w-0">
+          <b className="block text-lg">{member.employeeName}</b>
+          <small className="text-sm text-text-muted">{member.employeeCode}{member.departmentName ? ` · ${member.departmentName}` : ''}</small>
+        </div>
+        {everydayBalances.length > 0 ? (
+          <div className="flex flex-wrap gap-2">
+            {everydayBalances.map((balance) => (
+              <PhonePill key={balance.leaveTypeCode} tone={PHONE_PILL_TONE[remainingTone(balance)]}>{balance.leaveTypeNameTh} {formatDays(balance.remainingDays)}</PhonePill>
+            ))}
+          </div>
+        ) : null}
+        {otherBalances.length > 0 ? (
+          <div>
+            <Button type="button" variant="text" className="text-md" aria-expanded={expanded} aria-controls={detailId} onClick={() => setExpanded((current) => !current)}>
+              {expanded ? 'ซ่อนวันลาประเภทอื่น' : `ดูวันลาประเภทอื่น (${otherBalances.length})`}
+            </Button>
+            {expanded ? (
+              <div id={detailId} className="mt-2 grid gap-2">
+                {otherBalances.map((balance) => (
+                  <QuotaBar key={balance.leaveTypeCode} label={balance.leaveTypeNameTh} used={Number(balance.approvedDays || 0) + Number(balance.pendingDays || 0)} cap={balance.annualQuotaDays} formatValue={formatDays} />
+                ))}
+              </div>
+            ) : null}
+          </div>
+        ) : null}
+      </div>
+    );
+  }
 
   return (
     <div className="flex min-w-0 flex-col gap-3 rounded-md border border-border bg-surface p-4">
@@ -134,6 +170,7 @@ export function TeamQuotaSummary({
     queryFn: () => api.leave.teamBalances().then((response) => response.team || []),
   });
   const team = query.data ?? [];
+  const isPhone = useIsMobile();
 
   let body;
   if (query.isPending) {
@@ -149,6 +186,12 @@ export function TeamQuotaSummary({
   } else if (team.length === 0) {
     body = (
       <StatePanel state="empty" title="ยังไม่มีลูกทีม" description={emptyDescription} />
+    );
+  } else if (isPhone) {
+    return (
+      <PhoneSection title={title}>
+        <PhoneCard>{team.map((member) => <TeamMemberQuotaCard key={member.employeeId} member={member} phone />)}</PhoneCard>
+      </PhoneSection>
     );
   } else {
     body = (

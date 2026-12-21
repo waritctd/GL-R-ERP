@@ -488,7 +488,7 @@ public final class DealQuotationRenderAdapter {
      * either way.
      */
     private static String depositLine(int depositPct, String fullPaymentTerm, String remainderMode,
-                                       Integer creditDays, String remainderText) {
+                                       Integer creditDays, String remainderText, String depositKind) {
         // A 100% deposit is full payment, not "a deposit, with a
         // remainder" -- remainderMode/creditDays describe money that, at 100%, does not exist, and
         // printing them anyway ("...ส่วนที่เหลือขอรับก่อนส่งมอบสินค้าหรือเมื่อส่งมอบสินค้า" on top of
@@ -499,6 +499,10 @@ public final class DealQuotationRenderAdapter {
             return "2.บริษัทขอรับเงินค่าสินค้า 100% เมื่อสั่งซื้อสินค้า";
         }
         if (depositPct != 0) {
+            // V278 "รับมัดจำ" RESERVE: stock or incoming goods, no IR.
+            if ("RESERVE".equals(depositKind)) {
+                return "2.บริษัทขอรับเงินมัดจำ " + depositPct + "% เพื่อยืนยันการจองสินค้า ส่วนที่เหลือ" + remainderText;
+            }
             return "2.บริษัทฯ ขอรับมัดจำ " + depositPct + "% เมื่อสั่งซื้อสินค้า ส่วนที่เหลือ" + remainderText;
         }
         // "ไม่รับมัดจำ" (V181): a zero-deposit document names ONE
@@ -605,11 +609,12 @@ public final class DealQuotationRenderAdapter {
         List<String> lines = new ArrayList<>();
         lines.add(NON_TILE_LINE1);
         lines.add(depositLine(depositPct, quotation.fullPaymentTerm(), quotation.remainderMode(),
-            quotation.creditDays(), remainderText));
+            quotation.creditDays(), remainderText, quotation.depositKind()));
         int leadTimeLineIndex = lines.size();
         lines.add(nonTileLeadTimeLine(quotation.items(), depositPct));
         lines.add(noReturnLine(4));
-        return dropLeadTimeLineAndRenumber(lines, hasAnyLeadTime(quotation.items()), leadTimeLineIndex);
+        return dropUnpickedTermLine(quotation,
+            dropLeadTimeLineAndRenumber(lines, hasAnyLeadTime(quotation.items()), leadTimeLineIndex));
     }
 
     private static List<String> remarkLines(DealQuotationDto quotation) {
@@ -625,13 +630,15 @@ public final class DealQuotationRenderAdapter {
         String line7 = WastageCalculator.VALIDITY_MODE_DATE.equals(quotation.validityMode())
             && quotation.validityUntil() != null
             && hasSpecialPricing(quotation)
-            ? LINE7_DATE_PREFIX + shortThaiDate(quotation.validityUntil())
+            // ไม่รับมัดจำ has no deposit to pay by that date (feedback #123).
+            ? (depositPct == 0 ? LINE7_DATE_PREFIX.replace("และชำระมัดจำ", "") : LINE7_DATE_PREFIX)
+                + shortThaiDate(quotation.validityUntil())
             : "7.กำหนดยืนยันราคา " + validityDays + " วัน นับจากวันที่ในใบเสนอราคา";
 
         List<String> lines = new ArrayList<>();
         lines.add("1.จำนวนที่เสนอข้างต้นเป็นจำนวนที่ได้รับมาเมื่อวันที่  " + shortThaiDate(offerDate));
         lines.add(depositLine(depositPct, quotation.fullPaymentTerm(), quotation.remainderMode(),
-            quotation.creditDays(), remainderText));
+            quotation.creditDays(), remainderText, quotation.depositKind()));
         int leadTimeLineIndex = lines.size();
         lines.add(leadTimeLine(quotation.items()));
         lines.add(LINE4);
@@ -642,7 +649,8 @@ public final class DealQuotationRenderAdapter {
         // When NOTHING on the document carries a lead time (leadTimeLine above would
         // have printed LINE3_FALLBACK), the line is dropped ENTIRELY (not left blank) and every
         // remark after it renumbers down by one. See #dropLeadTimeLineAndRenumber.
-        return dropLeadTimeLineAndRenumber(lines, hasAnyLeadTime(quotation.items()), leadTimeLineIndex);
+        return dropUnpickedTermLine(quotation,
+            dropLeadTimeLineAndRenumber(lines, hasAnyLeadTime(quotation.items()), leadTimeLineIndex));
     }
 
     /** {@code "3.ระยะเวลานำเข้า : รายการที่ 1-2 ประมาณ 75-90 วัน  รายการที่ 3 ประมาณ 30-45 วัน"} —
@@ -671,7 +679,7 @@ public final class DealQuotationRenderAdapter {
      * group — {@code "รายการที่ {range} ประมาณ {days} วัน"} in Thai, {@code "item(s) {range}
      * approximately {days} days"} in English — for the caller to {@code String.join("  ", ...)}.
      */
-    private static List<String> leadTimeGroups(List<DealQuotationItemDto> items, boolean english) {
+    static List<String> leadTimeGroups(List<DealQuotationItemDto> items, boolean english) {
         List<DealQuotationItemDto> ordered = items.stream()
             .sorted((a, b) -> Integer.compare(a.seq(), b.seq())).toList();
         List<String> groups = new ArrayList<>();
@@ -679,17 +687,20 @@ public final class DealQuotationRenderAdapter {
         Integer groupMax = null;
         Integer groupFirstSeq = null;
         Integer groupLastSeq = null;
+        String groupNote = null;
         for (DealQuotationItemDto item : ordered) {
             Integer min = item.leadTimeMinDays();
             Integer max = item.leadTimeMaxDays();
             boolean hasLeadTime = hasImportLeadTime(item);
             boolean continuesGroup = hasLeadTime && groupMin != null
-                && min.equals(groupMin) && max.equals(groupMax) && item.seq() == groupLastSeq + 1;
+                && min.equals(groupMin) && max.equals(groupMax) && item.seq() == groupLastSeq + 1
+                && java.util.Objects.equals(leadTimeNote(item), groupNote);
             if (continuesGroup) {
                 groupLastSeq = item.seq();
             } else {
-                flushLeadTimeGroup(groups, groupMin, groupMax, groupFirstSeq, groupLastSeq, english);
+                flushLeadTimeGroup(groups, groupMin, groupMax, groupFirstSeq, groupLastSeq, groupNote, english);
                 if (hasLeadTime) {
+                    groupNote = leadTimeNote(item);
                     groupMin = min;
                     groupMax = max;
                     groupFirstSeq = item.seq();
@@ -702,7 +713,7 @@ public final class DealQuotationRenderAdapter {
                 }
             }
         }
-        flushLeadTimeGroup(groups, groupMin, groupMax, groupFirstSeq, groupLastSeq, english);
+        flushLeadTimeGroup(groups, groupMin, groupMax, groupFirstSeq, groupLastSeq, groupNote, english);
         return groups;
     }
 
@@ -713,6 +724,11 @@ public final class DealQuotationRenderAdapter {
      * fields at all) or a DRAFT preview before any TILE row's lead time has been filled in both answer false here. */
     private static boolean hasAnyLeadTime(List<DealQuotationItemDto> items) {
         return items.stream().anyMatch(DealQuotationRenderAdapter::hasImportLeadTime);
+    }
+
+    /** V251: the item's optional note after its lead time, null when blank; items with different notes never share a group. */
+    private static String leadTimeNote(DealQuotationItemDto item) {
+        return item.leadTimeNote() == null || item.leadTimeNote().isBlank() ? null : item.leadTimeNote().trim();
     }
 
     /** A stock line (IN_THAILAND) is not imported, so its lead time (if any is stored) is never printed. */
@@ -726,6 +742,17 @@ public final class DealQuotationRenderAdapter {
     // for any other reason.
     private static final java.util.regex.Pattern LEADING_REMARK_NUMBER =
         java.util.regex.Pattern.compile("^(\\d+)\\.");
+
+    /**
+     * ไม่รับมัดจำ with no term picked prints NO payment remark (feedback #123): line 2 is dropped and the rest renumber.
+     * An older document with a remainderMode keeps its line (every save since forces it to null at 0%); production
+     * held no approved 0% document with both columns null when this was written.
+     */
+    private static List<String> dropUnpickedTermLine(DealQuotationDto quotation, List<String> lines) {
+        boolean unpicked = Integer.valueOf(0).equals(quotation.depositPercent())
+            && blank(quotation.fullPaymentTerm()) && blank(quotation.remainderMode());
+        return dropLeadTimeLineAndRenumber(lines, !unpicked, 1);
+    }
 
     /** Drops the lead-time line at leadTimeLineIndex from lines when hasLeadTime is false — ENTIRELY, not blanked —
      * and renumbers every subsequent line's leading "N." digit down by one, so e.g. old 4→3, 5→4, 6→5, 7→6, 8→7
@@ -755,7 +782,7 @@ public final class DealQuotationRenderAdapter {
     /** Formats and appends ONE flushed group (Thai or English, per english) — shared by #leadTimeGroups, the ONE
      * place either language's grouping traversal lives now. */
     private static void flushLeadTimeGroup(List<String> groups, Integer min, Integer max,
-                                            Integer first, Integer last, boolean english) {
+                                            Integer first, Integer last, String note, boolean english) {
         if (min == null) {
             return;
         }
@@ -769,10 +796,10 @@ public final class DealQuotationRenderAdapter {
             // RANGE ("75-90") is always plural regardless of its endpoints, so only the single-value
             // branch routes through the shared helper.
             String dayWord = min.equals(max) ? DealQuotationLines.plural(min, "day", "days") : "days";
-            groups.add(range + " approximately " + days + " " + dayWord);
+            groups.add(range + " approximately " + days + " " + dayWord + (note == null ? "" : " (" + note + ")"));
         } else {
             String range = first.equals(last) ? String.valueOf(first) : first + "-" + last;
-            groups.add("รายการที่ " + range + " ประมาณ " + days + " วัน");
+            groups.add("รายการที่ " + range + " ประมาณ " + days + " วัน" + (note == null ? "" : " (" + note + ")"));
         }
     }
 
@@ -807,13 +834,16 @@ public final class DealQuotationRenderAdapter {
      */
     /** The English twin of #depositLine -- same zero-deposit rule, same two remainderMode variants, English words. */
     private static String englishDepositLine(int depositPct, String fullPaymentTerm, String remainderMode,
-                                              Integer creditDays, String remainderText) {
+                                              Integer creditDays, String remainderText, String depositKind) {
         // English twin of the Thai branch above; see its own comment for why 100% and the 0%
         // fullPaymentTerm sentences are different cases.
         if (depositPct == 100) {
             return "2.Full payment (100%) is required upon order confirmation.";
         }
         if (depositPct != 0) {
+            if ("RESERVE".equals(depositKind)) {
+                return "2.A deposit of " + depositPct + "% is required to confirm the stock reservation, " + remainderText + ".";
+            }
             return "2.A deposit of " + depositPct + "% is required upon order confirmation, " + remainderText + ".";
         }
         // Item 4 (V181) English twin of the Thai branch above — same legacy fallback, same reason.
@@ -873,11 +903,13 @@ public final class DealQuotationRenderAdapter {
         boolean hasBankBlock = bankBlockLines != null && bankBlockLines.size() == 3
             && bankBlockLines.stream().noneMatch(DealQuotationRenderAdapter::blank);
 
+        String specialPriceFor = depositPct == 0 ? "Special price for orders placed by "
+            : "Special price for orders with deposit paid by ";
         List<String> lines = new ArrayList<>();
         lines.add("1.The quantities above are as received on " + shortEnglishDate(offerDate)
             + ". Please re-confirm the actual quantities with your installer before ordering.");
         lines.add(englishDepositLine(depositPct, quotation.fullPaymentTerm(), quotation.remainderMode(),
-            quotation.creditDays(), remainderText));
+            quotation.creditDays(), remainderText, quotation.depositKind()));
         int leadTimeLineIndex;
         if (hasBankBlock) {
             // The block sits straight after the PAYMENT remark, unnumbered, as it does in both of her samples. Numbering
@@ -890,7 +922,7 @@ public final class DealQuotationRenderAdapter {
             // border. Both are now well inside the 130 that the pre-existing line 1 proves fits in both PDF engines, and
             // DealQuotationEnglishFormTest guards the length of every line in both layouts.
             lines.add(validityIsDate
-                ? "4.Special price for orders with deposit paid by " + validityUntilEn
+                ? "4." + specialPriceFor + validityUntilEn
                     + "; sizes may vary slightly within ISO and TIS tolerances."
                 : "4.Price validity : " + validityDays + " " + validityDayWord + " from the date of this quotation; "
                     + "sizes may vary slightly within ISO and TIS tolerances.");
@@ -901,7 +933,7 @@ public final class DealQuotationRenderAdapter {
             lines.add(englishLeadTimeLine(quotation.items()));
             lines.add(BANK_BLOCK_PLACEHOLDER_LINE);
             lines.add(validityIsDate
-                ? "5.Special price for orders with deposit paid by " + validityUntilEn + "."
+                ? "5." + specialPriceFor + validityUntilEn + "."
                 : "5.Price validity : " + validityDays + " " + validityDayWord + " from the date of this quotation.");
             lines.add("6.Actual tile sizes may vary slightly from the sizes stated above, within ISO "
                 + "and TIS tolerances.");
@@ -914,7 +946,8 @@ public final class DealQuotationRenderAdapter {
         // bank-block layout (after the 2 numbered + 3 unnumbered bank lines) and 2 in the no-bank
         // layout; either way the method only ever renumbers a NUMBERED line, so the bank block's
         // own unnumbered lines are untouched.
-        return dropLeadTimeLineAndRenumber(lines, hasAnyLeadTime(quotation.items()), leadTimeLineIndex);
+        return dropUnpickedTermLine(quotation,
+            dropLeadTimeLineAndRenumber(lines, hasAnyLeadTime(quotation.items()), leadTimeLineIndex));
     }
 
     /** The standalone "no exchange or return" sentence — the English twin of #LINE6, reused (not retyped) by both
@@ -979,14 +1012,15 @@ public final class DealQuotationRenderAdapter {
         List<String> lines = new ArrayList<>();
         lines.add(EN_NON_TILE_LINE1);
         lines.add(englishDepositLine(depositPct, quotation.fullPaymentTerm(), quotation.remainderMode(),
-            quotation.creditDays(), remainderText));
+            quotation.creditDays(), remainderText, quotation.depositKind()));
         if (hasBankBlock) {
             lines.addAll(bankBlockLines);
         }
         int leadTimeLineIndex = lines.size();
         lines.add(englishNonTileLeadTimeLine(quotation.items(), depositPct));
         lines.add(enNoReturnLine(4));
-        return dropLeadTimeLineAndRenumber(lines, hasAnyLeadTime(quotation.items()), leadTimeLineIndex);
+        return dropUnpickedTermLine(quotation,
+            dropLeadTimeLineAndRenumber(lines, hasAnyLeadTime(quotation.items()), leadTimeLineIndex));
     }
 
     /**

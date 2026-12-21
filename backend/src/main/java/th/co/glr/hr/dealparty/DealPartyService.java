@@ -28,12 +28,14 @@ import th.co.glr.hr.dealparty.DealPartyDtos.OrderTotalsDto;
 import th.co.glr.hr.dealparty.DealPartyDtos.ProjectOrdersDto;
 import th.co.glr.hr.dealparty.DealPartyDtos.PatchPartyRequest;
 import th.co.glr.hr.dealquotation.DealQuotationService;
+import th.co.glr.hr.ticket.DealCancelReason;
 import th.co.glr.hr.ticket.DealLifecycle;
 import th.co.glr.hr.ticket.DealOwnership;
 import th.co.glr.hr.ticket.DealStage;
 import th.co.glr.hr.ticket.TicketEventKind;
 import th.co.glr.hr.ticket.TicketRepository;
 import th.co.glr.hr.ticket.TicketService;
+import th.co.glr.hr.ticket.TicketStatus;
 import th.co.glr.hr.ticket.TicketSummaryDto;
 
 /**
@@ -194,8 +196,9 @@ public class DealPartyService {
         Map<Long, Long> approvedQuotationByParty = new java.util.HashMap<>();
         for (DealPartyDto w : winners) {
             long quotationId = parties.findLatestApprovedDirectQuotationId(w.id())
-                .orElseThrow(() -> new ApiException(HttpStatus.CONFLICT,
-                    "ใบเสนอราคาของ " + w.customerName() + " ยังไม่อนุมัติ จึงบันทึกว่าได้งานไม่ได้"));
+                .orElseThrow(() -> new ApiException(HttpStatus.CONFLICT, parties.hasIssuedPricingRequestQuotation(w.id())
+                    ? "ใบเสนอราคาของ " + w.customerName() + " มาจากคำขอราคา กรุณาบันทึกว่าลูกค้ายอมรับ แล้วยืนยันคำสั่งซื้อที่คำขอราคานั้น"
+                    : "ใบเสนอราคาของ " + w.customerName() + " ยังไม่อนุมัติ จึงบันทึกว่าได้งานไม่ได้"));
             approvedQuotationByParty.put(w.id(), quotationId);
         }
         String othersOutcome = request.othersOutcome() == null ? DealPartyDtos.OTHERS_NOT_AWARDED
@@ -216,6 +219,10 @@ public class DealPartyService {
                 && (DealPartyDtos.STATUS_QUOTED.equals(p.status()) || DealPartyDtos.STATUS_NEGOTIATING.equals(p.status())))
             .toList();
 
+        // What the undo needs, read before anything changes.
+        DealPartyRepository.BillTo billToBefore = parties.currentBillTo(ticketId);
+        List<DealPartyRepository.OutcomeParty> changed = new ArrayList<>();
+
         // 2. extra winners -> child deals, BEFORE the primary confirmation cancels the deal's other open documents.
         List<Long> childTicketIds = new ArrayList<>();
         List<String> childLines = new ArrayList<>();
@@ -234,6 +241,7 @@ public class DealPartyService {
                 "แยกจากงาน " + summary.code() + " — " + w.customerName() + " ได้งานส่วนของตน");
             dealQuotations.confirmOrderFromDirectQuotation(approvedQuotationByParty.get(w.id()), actor, Set.of());
             childTicketIds.add(childId);
+            changed.add(snapshot(w, "SPLIT_WINNER", childId));
             childLines.add(code + " → " + w.customerName());
         }
         // 3. the rest
@@ -243,10 +251,12 @@ public class DealPartyService {
                 keepPartyIds.add(o.id());
             } else {
                 parties.markNotAwarded(o.id(), reason);
+                changed.add(snapshot(o, "OTHER", null));
             }
         }
         // 4. the primary winner
         if (primary != null) {
+            changed.add(snapshot(primary, "PRIMARY", null));
             parties.setBillTo(ticketId, primary.customerId(), primary.customerName(), primary.contactId());
             parties.markAwarded(primary.id());
             parties.setHeadline(ticketId, primary.id());
@@ -263,7 +273,235 @@ public class DealPartyService {
                 .append(others.stream().map(DealPartyDto::customerName).collect(Collectors.joining(", ")));
         }
         tickets.addEvent(ticketId, actor.id(), actor.name(), TicketEventKind.BID_OUTCOME_RECORDED, null, null, message.toString());
+        parties.insertOutcome(ticketId, actor.id(), billToBefore, changed);
         return new BidOutcomeResult(ticketId, childTicketIds, requireSummary(ticketId));
+    }
+
+    private static DealPartyRepository.OutcomeParty snapshot(DealPartyDto p, String role, Long childTicketId) {
+        return new DealPartyRepository.OutcomeParty(p.id(), role, p.status(), p.notAwardedReason(), childTicketId);
+    }
+
+    /**
+     * "ยกเลิกผลประมูล" (docs/specs/0005-undo-bid-outcome.md): takes back the LATEST bid result in one transaction, or
+     * refuses (409) naming the deal that has moved on. {@code outcomeId}, when sent, makes a retry harmless: an
+     * already-undone result writes nothing, an older one is refused. No notification of any kind.
+     */
+    @Transactional
+    public TicketSummaryDto undoBidOutcome(long ticketId, String reason, Long outcomeId, UserPrincipal actor) {
+        requireManageAccess(requireSummary(ticketId), actor);
+        dealQuotations.lockDeal(ticketId);
+        TicketSummaryDto summary = requireSummary(ticketId);
+
+        if (outcomeId != null && parties.isOutcomeUndone(ticketId, outcomeId)) {
+            return summary;
+        }
+        Long latest = parties.findLatestOpenOutcome(ticketId).orElse(null);
+        if (latest == null && outcomeId == null && parties.isOutcomeUndone(ticketId, null)) {
+            return summary;
+        }
+        // Without an id, a second press must not walk on to the result before the one just undone.
+        if (latest != null && outcomeId == null && parties.hasUndoneOutcomeAfter(ticketId, latest)) {
+            return summary;
+        }
+        if (latest == null) {
+            throw new ApiException(HttpStatus.CONFLICT, "งานนี้ไม่มีผลประมูลให้ยกเลิก");
+        }
+        if (outcomeId != null && !outcomeId.equals(latest)) {
+            throw new ApiException(HttpStatus.CONFLICT, "ยกเลิกได้เฉพาะผลประมูลล่าสุด กรุณาโหลดข้อมูลใหม่");
+        }
+        List<DealPartyRepository.OutcomeParty> changed = parties.findOutcomeParties(ticketId, latest);
+        childIds(changed).forEach(dealQuotations::lockDeal);
+        boolean confirmedOrder = parties.outcomeConfirmedOrder(ticketId, latest);
+        String refusal = bidUndoRefusal(summary, changed);
+        if (refusal != null) {
+            throw new ApiException(HttpStatus.CONFLICT, refusal);
+        }
+
+        List<String> cancelled = new ArrayList<>();
+        StringBuilder deleted = new StringBuilder();
+        for (DealPartyRepository.OutcomeParty p : changed) {
+            if (p.childTicketId() != null) {
+                cancelled.add(cancelSplitChild(ticketId, p, "ยกเลิกผลประมูล", actor, deleted));
+            }
+        }
+        if (confirmedOrder) {
+            deleted.append(dealQuotations.revertOrderForBidUndo(ticketId));
+        }
+        changed.forEach(parties::restoreParty);
+        // A result recorded before V257 has no remembered bill-to: it stays as it is.
+        parties.findBillToBefore(latest).ifPresent(before -> {
+            if (confirmedOrder) {
+                parties.restoreBillTo(ticketId, before);
+            } else if (before.headlinePartyId() != null && parties.currentBillTo(ticketId).headlinePartyId() == null) {
+                // A later winner leaves the bill-to alone, but the split took the headline off that party.
+                parties.setHeadline(ticketId, before.headlinePartyId());
+            }
+        });
+        String trimmed = trimmedReason(reason);
+        parties.markOutcomeUndone(ticketId, latest, actor.id(), trimmed);
+        tickets.addEvent(ticketId, actor.id(), actor.name(), TicketEventKind.BID_OUTCOME_UNDONE, null, null,
+            "ยกเลิกผลประมูล" + (cancelled.isEmpty() ? "" : " · ยกเลิกงาน " + String.join(", ", cancelled))
+                + (trimmed == null ? "" : " · เหตุผล: " + trimmed) + deleted);
+        return requireSummary(ticketId);
+    }
+
+    /**
+     * "ยกเลิกผลของรายนี้" (docs/specs/0013-undo-one-split-winner.md): takes back ONE split winner, from its child deal.
+     * The rest of the result stays. A retry writes nothing. Returns the main deal.
+     */
+    @Transactional
+    public TicketSummaryDto undoSplitWinner(long childId, String reason, UserPrincipal actor) {
+        TicketSummaryDto child = requireSummary(childId);
+        if (!isSplitChild(child)) {
+            requireManageAccess(child, actor);
+            throw new ApiException(HttpStatus.CONFLICT, "งานนี้ไม่ได้แยกออกมาจากผลประมูล");
+        }
+        long mainId = child.parentTicketId();
+        requireManageAccess(requireSummary(mainId), actor);
+        dealQuotations.lockDeal(mainId);
+        dealQuotations.lockDeal(childId);
+        TicketSummaryDto main = requireSummary(mainId);
+        child = requireSummary(childId);
+
+        DealPartyRepository.OpenSplit open = parties.findOpenSplit(childId).orElse(null);
+        if (open == null && parties.findSplitPartyId(mainId, childId).isEmpty()) {
+            return main;
+        }
+        String refusal = winnerUndoRefusal(main, child, open);
+        if (refusal != null) {
+            throw new ApiException(HttpStatus.CONFLICT, refusal);
+        }
+        DealPartyRepository.OutcomeParty row = open.party();
+        String contractor = requireParty(row.partyId()).customerName();
+        StringBuilder deleted = new StringBuilder();
+        String code = cancelSplitChild(mainId, row, "ยกเลิกผลของรายนี้", actor, deleted);
+        parties.restoreParty(row);
+        // The split took the headline off this party; give it back only if no one else holds it.
+        parties.findBillToBefore(open.outcomeId()).ifPresent(before -> {
+            if (Long.valueOf(row.partyId()).equals(before.headlinePartyId())
+                    && parties.currentBillTo(mainId).headlinePartyId() == null) {
+                parties.setHeadline(mainId, row.partyId());
+            }
+        });
+        String trimmed = trimmedReason(reason);
+        parties.markOutcomePartyUndone(open.outcomeId(), row.partyId(), actor.id(), trimmed);
+        if (parties.findOutcomeParties(mainId, open.outcomeId()).isEmpty()) {
+            parties.markOutcomeUndone(mainId, open.outcomeId(), actor.id(), trimmed);
+        }
+        tickets.addEvent(mainId, actor.id(), actor.name(), TicketEventKind.BID_WINNER_UNDONE, null, null,
+            "ยกเลิกผลของรายนี้: " + contractor + " · ยกเลิกงาน " + code
+                + (trimmed == null ? "" : " · เหตุผล: " + trimmed) + deleted);
+        return requireSummary(mainId);
+    }
+
+    /** The one-winner undo as the child's document chain shows it; {@code refusal} null means it can be done now. */
+    public record WinnerUndo(String refusal) {}
+
+    /** Null when hidden: not a live split winner, or this actor may not manage the main deal. Read only. */
+    public WinnerUndo winnerUndoState(TicketSummaryDto child, UserPrincipal actor) {
+        if (!isSplitChild(child)) {
+            return null;
+        }
+        TicketSummaryDto main = requireSummary(child.parentTicketId());
+        if (!mayManage(main, actor)) {
+            return null;
+        }
+        DealPartyRepository.OpenSplit open = parties.findOpenSplit(child.id()).orElse(null);
+        if (open == null && parties.findSplitPartyId(main.id(), child.id()).isEmpty()) {
+            return null;
+        }
+        return new WinnerUndo(winnerUndoRefusal(main, child, open));
+    }
+
+    private static boolean isSplitChild(TicketSummaryDto summary) {
+        return "BID_SPLIT".equals(summary.childKind()) && summary.parentTicketId() != null;
+    }
+
+    /** {@code open} null: split by a result recorded before V257, which has no remembered row. */
+    private String winnerUndoRefusal(TicketSummaryDto main, TicketSummaryDto child, DealPartyRepository.OpenSplit open) {
+        if (open == null) {
+            return "ใช้ ยกเลิกผลประมูล ที่งานหลัก";
+        }
+        if (!DealLifecycle.ACTIVE.equals(main.lifecycle())) {
+            return "งาน " + main.code() + ": ไม่ได้อยู่ในสถานะ ACTIVE จึงยกเลิกผลของรายนี้ไม่ได้";
+        }
+        return childUndoRefusal(child);
+    }
+
+    /** The per-child writes both undos share. The caller holds the locks. Returns the cancelled child's code. */
+    private String cancelSplitChild(long mainId, DealPartyRepository.OutcomeParty p, String eventReason,
+                                    UserPrincipal actor, StringBuilder deleted) {
+        long childId = p.childTicketId();
+        String childDeleted = dealQuotations.revertOrderForBidUndo(childId);
+        parties.returnQuotations(childId, mainId, p.partyId());
+        String code = requireSummary(childId).code();
+        if (!childDeleted.isEmpty()) {
+            deleted.append(" · ").append(code).append(childDeleted);
+        }
+        // cancel_reason is a closed list (chk_ticket_cancel_reason): OTHER, with the wording on the event.
+        tickets.cancelDeal(childId, DealCancelReason.OTHER);
+        if (tickets.transitionStatus(childId, TicketStatus.DRAFT, TicketStatus.CANCELLED) != 1) {
+            throw new ApiException(HttpStatus.CONFLICT, "สถานะงาน " + code + " ถูกเปลี่ยนโดยผู้ใช้อื่น กรุณาโหลดข้อมูลใหม่");
+        }
+        tickets.addEvent(childId, actor.id(), actor.name(), TicketEventKind.CANCELLED, TicketStatus.DRAFT,
+            TicketStatus.CANCELLED, eventReason);
+        tickets.updateLifecycle(childId, DealLifecycle.CANCELLED);
+        return code;
+    }
+
+    private static String trimmedReason(String reason) {
+        return reason == null || reason.isBlank() ? null : reason.trim();
+    }
+
+    /** Why one split child cannot be taken back; the message names it. */
+    private String childUndoRefusal(TicketSummaryDto child) {
+        String refusal = parties.findLatestOpenOutcome(child.id()).isPresent()
+            ? "มีผลประมูลของงานนี้เอง ยกเลิกผลนั้นก่อน"
+            : parties.hasLiveAddOn(child.id()) ? "เปิดออเดอร์เพิ่มแล้ว จึงยกเลิกผลประมูลไม่ได้"
+            : dealQuotations.bidUndoRefusal(child);
+        return refusal == null ? null : "งาน " + child.code() + ": " + refusal;
+    }
+
+    /** The latest result as the document chain shows it; {@code refusal} null means it can be undone now. */
+    public record BidUndo(long outcomeId, String refusal, List<String> childCodes) {}
+
+    /** Null when there is nothing to undo or this actor may not (the button is hidden). Read only. */
+    public BidUndo bidUndoState(TicketSummaryDto summary, UserPrincipal actor) {
+        if (!mayManage(summary, actor)) {
+            return null;
+        }
+        Long latest = parties.findLatestOpenOutcome(summary.id()).orElse(null);
+        if (latest == null) {
+            return null;
+        }
+        List<DealPartyRepository.OutcomeParty> changed = parties.findOutcomeParties(summary.id(), latest);
+        return new BidUndo(latest,
+            bidUndoRefusal(summary, changed),
+            childIds(changed).map(id -> requireSummary(id).code()).toList());
+    }
+
+    private static java.util.stream.Stream<Long> childIds(List<DealPartyRepository.OutcomeParty> changed) {
+        return changed.stream().map(DealPartyRepository.OutcomeParty::childTicketId)
+            .filter(java.util.Objects::nonNull).sorted();
+    }
+
+    /** The one rule behind both the 409 and the chain: every deal the result touched must still be undoable. */
+    private String bidUndoRefusal(TicketSummaryDto primary, List<DealPartyRepository.OutcomeParty> changed) {
+        if (!DealLifecycle.ACTIVE.equals(primary.lifecycle())) {
+            return "งาน " + primary.code() + ": ไม่ได้อยู่ในสถานะ ACTIVE จึงยกเลิกผลประมูลไม่ได้";
+        }
+        // Always, even when this result did not confirm the primary's order: that order may have moved on since (AC-5).
+        String primaryRefusal = dealQuotations.bidUndoRefusal(primary);
+        if (primaryRefusal != null) {
+            return "งาน " + primary.code() + ": " + primaryRefusal;
+        }
+        for (Long childId : childIds(changed).toList()) {
+            String refusal = childUndoRefusal(requireSummary(childId));
+            if (refusal != null) {
+                return refusal;
+            }
+        }
+        return null;
     }
 
     /**
@@ -274,6 +512,12 @@ public class DealPartyService {
      */
     @Transactional
     public AddOnOrderResult createAddOnOrder(long ticketId, UserPrincipal actor) {
+        return createAddOnOrder(ticketId, actor, false);
+    }
+
+    /** {@code fromFinished}: a COMPLETED order may also start one (AddOnPricingRequestService: a price asked after the job closed). */
+    @Transactional
+    public AddOnOrderResult createAddOnOrder(long ticketId, UserPrincipal actor, boolean fromFinished) {
         TicketSummaryDto source = requireSummary(ticketId);
         if (!(DealOwnership.isOwnerOrKeyer(source, actor.id()) || tickets.holdsAllSalesDocumentsGrant(actor))) {
             throw new ApiException(HttpStatus.FORBIDDEN, "ไม่มีสิทธิ์เปิดออเดอร์เพิ่มในงานนี้");
@@ -289,7 +533,10 @@ public class DealPartyService {
             tickets.lockTicketForUpdate(rootId);
         }
         tickets.lockTicketForUpdate(ticketId);
-        requireActive(requireSummary(ticketId));
+        TicketSummaryDto locked = requireSummary(ticketId);
+        if (!(fromFinished && DealLifecycle.COMPLETED.equals(locked.lifecycle()))) {
+            requireActive(locked);
+        }
         TicketSummaryDto root = requireSummary(rootId);
         String code = root.code() + "-" + (parties.countChildren(rootId, "ADD_ON") + 2);
         long newId = parties.forkAddOn(rootId, code, actor.id());
@@ -449,12 +696,16 @@ public class DealPartyService {
     }
 
     private void requireManageAccess(TicketSummaryDto summary, UserPrincipal actor) {
+        if (!mayManage(summary, actor)) {
+            throw new ApiException(HttpStatus.FORBIDDEN, "ไม่มีสิทธิ์เข้าถึงรายการนี้");
+        }
+    }
+
+    private boolean mayManage(TicketSummaryDto summary, UserPrincipal actor) {
         String role = actor.role();
         boolean owner = ("sales".equals(role) && DealOwnership.isOwnerOrKeyer(summary, actor.id()))
             || tickets.holdsAllSalesDocumentsGrant(actor);
-        if (!owner && !"sales_manager".equals(role) && !"ceo".equals(role)) {
-            throw new ApiException(HttpStatus.FORBIDDEN, "ไม่มีสิทธิ์เข้าถึงรายการนี้");
-        }
+        return owner || "sales_manager".equals(role) || "ceo".equals(role);
     }
 
     private static String roleLabel(String role) {

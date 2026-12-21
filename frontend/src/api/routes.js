@@ -21,10 +21,16 @@ export const API_ROUTES = {
   },
   // Admin-only. Mirrors ActivityLogController.
   activityLog: {
-    list: '/api/activity-log',
     audit: '/api/activity-log/audit',
     events: '/api/activity-log/events',
-    summary: '/api/activity-log/summary',
+  },
+  // System admins only (is_admin). Mirrors GrantAdminController.
+  adminGrants: {
+    root: '/api/admin/grants',
+  },
+  // Admin-only. Mirrors WeeklyDigestController.
+  weeklyDigest: {
+    test: '/api/admin/weekly-digest/test',
   },
   employees: {
     list: '/api/employees',
@@ -146,6 +152,7 @@ export const API_ROUTES = {
     myWork: '/api/sales/my-work',
     teamOverview: '/api/sales/team-overview',
     teamBoard: '/api/sales/team-board',
+    weeklyReport: '/api/sales/weekly-report',
     // PipelineImportController (salesboard/pipelineimport/): the one-time pipeline import, sales_manager / ceo.
     pipelineImports: '/api/sales/pipeline-imports',
     pipelineImportTemplate: '/api/sales/pipeline-imports/template',
@@ -154,6 +161,7 @@ export const API_ROUTES = {
   salesAnalytics: {
     snapshot: '/api/sales-analytics/snapshot',
     metrics: '/api/sales-analytics/metrics',
+    erp: '/api/sales-analytics/erp',
   },
   // PeopleInsightsController (peopleinsights/): leave + check-in analytics, ceo/hr (any scope) and team heads (their team).
   peopleInsights: {
@@ -192,8 +200,10 @@ export const API_ROUTES = {
     create: '/api/tickets',
     detail: (id) => `/api/tickets/${id}`,
     payments: (id) => `/api/tickets/${id}/payments`,
+    receiptExpressDone: (receiptId) => `/api/payment-receipts/${receiptId}/express-done`,
     billing: (id) => `/api/tickets/${id}/billing`,
     deliveries: (id) => `/api/tickets/${id}/deliveries`,
+    path: (id) => `/api/tickets/${id}/path`,
     deliveryAllowance: (id) => `/api/tickets/${id}/delivery-allowance`,
     notDelivered: (id, itemId) => `/api/tickets/${id}/items/${itemId}/not-delivered`,
     // The sales view of a deal's incoming goods: lots per IR with their round's status (no price, no factory document).
@@ -223,6 +233,8 @@ export const API_ROUTES = {
     parties: (id) => `/api/tickets/${id}/parties`,
     party: (id, partyId) => `/api/tickets/${id}/parties/${partyId}`,
     bidOutcome: (id) => `/api/tickets/${id}/bid-outcome`,
+    undoBidOutcome: (id) => `/api/tickets/${id}/bid-outcome/undo`,
+    undoSplitWinner: (id) => `/api/tickets/${id}/bid-outcome/winner/undo`,
     addOnOrders: (id) => `/api/tickets/${id}/add-on-orders`,
     orders: (id) => `/api/tickets/${id}/orders`,
     reusableApprovedItems: (id) => `/api/tickets/${id}/reusable-approved-items`,
@@ -238,6 +250,8 @@ export const API_ROUTES = {
     update: (id) => `/api/deposit-notices/${id}`,
     preview: (id) => `/api/deposit-notices/${id}/preview`,
     issue: (id) => `/api/deposit-notices/${id}/issue`,
+    cancel: (id) => `/api/deposit-notices/${id}/cancel`,
+    ai: (id) => `/api/deposit-notices/${id}/ai`,
     bundleSelection: (id) => `/api/deposit-notices/${id}/bundle-selection`,
     file: (id, fmt) => `/api/deposit-notices/${id}/file?format=${fmt}`,
     noteTemplates: '/api/document-note-templates',
@@ -247,8 +261,12 @@ export const API_ROUTES = {
     // RemainingInvoiceOptionsDto's quotationOptions/defaultQuotationId). There is no stateless
     // remaining-invoice file route; only an ISSUED/SUPERSEDED STORED remaining invoice is
     // downloadable, via `storedRemainingInvoices.file` below.
-    remainingInvoiceOptions: (ticketId, quotationId) =>
-      `/api/tickets/${ticketId}/remaining-invoice/options${quotationId != null ? `?quotationId=${quotationId}` : ''}`,
+    remainingInvoiceOptions: (ticketId, quotationId, deliveryRequestId, draftId) => {
+      const query = [quotationId != null ? `quotationId=${quotationId}` : null, deliveryRequestId != null ? `deliveryRequestId=${deliveryRequestId}` : null,
+        draftId != null ? `draftId=${draftId}` : null]
+        .filter(Boolean).join('&');
+      return `/api/tickets/${ticketId}/remaining-invoice/options${query ? `?${query}` : ''}`;
+    },
   },
   // ใบขอซื้อ (F-SM-001): one form per BRAND on a deal, generated on demand. Read-only: there is no
   // POST because nothing is stored. `ref` and `requiredBy` are caller-supplied for the same reason
@@ -286,6 +304,9 @@ export const API_ROUTES = {
     issue: (id) => `/api/import-requests/${id}/issue`,
     revise: (id) => `/api/import-requests/${id}/revise`,
     advanceStep: (id) => `/api/import-requests/${id}/advance-step`,
+    lineCode: (lineId) => `/api/import-requests/lines/${lineId}/code`,
+    dealLineCodes: (ticketId) => `/api/tickets/${ticketId}/import-requests/line-codes`,
+    askLineCodes: (ticketId) => `/api/tickets/${ticketId}/import-requests/line-codes/ask`,
     linkLine: (lineId) => `/api/import-requests/lines/${lineId}/link`,
     undoStep: (id) => `/api/import-requests/${id}/advance-step/undo`,
     leadTime: (id) => `/api/import-requests/${id}/lead-time`,
@@ -299,6 +320,22 @@ export const API_ROUTES = {
   // สั่งของไม่มีโครงการ (create) and ของที่ฉันสั่ง (every incoming lot of the caller's orders and project deals).
   noProjectOrders: { create: '/api/no-project-orders', withdraw: (id) => `/api/no-project-orders/${id}/withdraw` },
   myIncoming: { get: '/api/my-incoming' },
+  // การเงินนำเข้า (ImportTreasuryController, spec 0016): import writes, ceo and account read.
+  importTreasury: {
+    summary: '/api/import-treasury/summary',
+    factories: '/api/import-treasury/factories',
+    factoryFiles: (factoryId) => `/api/import-treasury/factories/${factoryId}/files`,
+    factoryFile: (fileId) => `/api/import-treasury/factory-files/${fileId}`,
+    factoryFileDownload: (fileId) => `/api/import-treasury/factory-files/${fileId}/file`,
+    factoryCreditDays: (factoryId) => `/api/import-treasury/factories/${factoryId}/credit-days`,
+    supplierInvoices: '/api/import-treasury/supplier-invoices',
+    supplierInvoice: (id) => `/api/import-treasury/supplier-invoices/${id}`,
+    supplierInvoiceFile: (id) => `/api/import-treasury/supplier-invoices/${id}/file`,
+    supplierInvoicePaid: (id) => `/api/import-treasury/supplier-invoices/${id}/paid`,
+    supplierInvoiceCancel: (id) => `/api/import-treasury/supplier-invoices/${id}/cancel`,
+    fxRates: '/api/import-treasury/fx-rates',
+    fxRatesReadNow: '/api/import-treasury/fx-rates/read-now',
+  },
   // Shipment rounds (ShipmentRoundController): import's queue and round page. Documents and their files are import/CEO only.
   shipmentRounds: {
     list: () => '/api/shipment-rounds',
@@ -310,6 +347,8 @@ export const API_ROUTES = {
     lot: (id, lotId) => `/api/shipment-rounds/${id}/lots/${lotId}`,
     moveLot: (id, lotId) => `/api/shipment-rounds/${id}/lots/${lotId}/move`,
     returnLotToWaiting: (id, lotId) => `/api/shipment-rounds/${id}/lots/${lotId}/return-to-waiting`,
+    extraLines: (id) => `/api/shipment-rounds/${id}/extra-lines`,
+    extraLine: (id, lineId) => `/api/shipment-rounds/${id}/extra-lines/${lineId}`,
     documents: (id) => `/api/shipment-rounds/${id}/documents`,
     document: (id, docId) => `/api/shipment-rounds/${id}/documents/${docId}`,
     documentFile: (id, docId) => `/api/shipment-rounds/${id}/documents/${docId}/file`,
@@ -338,6 +377,7 @@ export const API_ROUTES = {
     forTicket: (ticketId) => `/api/tickets/${ticketId}/remaining-invoices`,
     get: (id) => `/api/remaining-invoices/${id}`,
     issue: (id) => `/api/remaining-invoices/${id}/issue`,
+    ai: (id) => `/api/remaining-invoices/${id}/ai`,
     bundleSelection: (id) => `/api/remaining-invoices/${id}/bundle-selection`,
     revise: (id) => `/api/remaining-invoices/${id}/revise`,
     file: (id, fmt = 'pdf') => `/api/remaining-invoices/${id}/file?format=${fmt}`,
@@ -358,6 +398,7 @@ export const API_ROUTES = {
     file: (id) => `/api/billing-notes/${id}/file`,
   },
   catalog: {
+    codes: (q) => `/api/catalog/codes?q=${encodeURIComponent(q)}`,
     search: (q) => `/api/catalog${q ? `?q=${encodeURIComponent(q)}` : ''}`,
     prices: (q, factoryId, limit) => {
       const p = new URLSearchParams();
@@ -408,6 +449,7 @@ export const API_ROUTES = {
     // alone (see CustomerController#update).
     update: (customerId) => `/api/customers/${customerId}`,
     search: (q) => `/api/customers${q ? `?search=${encodeURIComponent(q)}` : ''}`,
+    codes: '/api/customers/codes',
     contacts: (customerId) => `/api/customers/${customerId}/contacts`,
     createContact: (customerId) => `/api/customers/${customerId}/contacts`,
     // PUT /api/customers/{customerId}/contacts/{contactId}: PATCH-shaped, so a contact created
@@ -459,22 +501,90 @@ export const API_ROUTES = {
     freightRates: '/api/pricing-formula-config/freight-rates',
     freightRate: (freightRateId) => `/api/pricing-formula-config/freight-rates/${freightRateId}`,
   },
+  paymentSlips: {
+    list: '/api/payment-slips',
+    openDeals: '/api/payment-slips/open-deals',
+    missing: '/api/payment-slips/missing',
+    file: (id) => `/api/payment-slips/${id}/file`,
+    action: (id, action) => `/api/payment-slips/${id}/${action}`,
+  },
+  salesDocuments: {
+    taxInvoices: '/api/sales-documents/tax-invoices',
+    money: '/api/sales-documents/money',
+    moneyExport: '/api/sales-documents/money/export',
+  },
+  creditNotes: {
+    list: (ticketId) => `/api/tickets/${ticketId}/credit-notes`,
+    file: (id) => `/api/credit-notes/${id}/file`,
+    action: (id, action) => `/api/credit-notes/${id}/${action}`,
+  },
   finance: {
     deal: (id) => `/api/finance/deals/${id}`,
     action: (id, action) => `/api/finance/deals/${id}/${action}`,
   },
+  // Warehouse delivery trips (V248, spec 0023). Mirrors DeliveryTripController: every warehouse person reads, delays a stop and
+  // types เอกสารอื่น ๆ; the warehouse manager plans, edits, cancels and delivers.
+  deliveryTrips: {
+    home: '/api/delivery-trips/home',
+    list: '/api/delivery-trips/list',
+    outbound: '/api/delivery-trips/outbound',
+    outboundExport: '/api/delivery-trips/outbound/export',
+    driverMatch: '/api/delivery-trips/driver-match',
+    create: '/api/delivery-trips',
+    schedule: '/api/delivery-trips/schedule',
+    otherDocs: (id, ticketId) => `/api/delivery-trips/${id}/tickets/${ticketId}/other-docs`,
+    one: (id) => `/api/delivery-trips/${id}`,
+    delay: (id, rid) => `/api/delivery-trips/${id}/rounds/${rid}/delay`,
+    cancel: (id) => `/api/delivery-trips/${id}/cancel`,
+    deliver: (id) => `/api/delivery-trips/${id}/deliver`,
+  },
   // Delivery rounds (V236): one request per round from sales to the warehouse; files ride on the round.
+  goodsIssues: {
+    list: '/api/goods-issues',
+    jobs: '/api/goods-issues/jobs',
+    byId: (id) => `/api/goods-issues/${id}`,
+    file: (id) => `/api/goods-issues/${id}/file`,
+    cancel: (id) => `/api/goods-issues/${id}/cancel`,
+    nextNumber: '/api/goods-issues/next-number',
+  },
   deliveryRequests: {
+    awaitingInvoice: '/api/delivery-requests/awaiting-invoice',
+    report: '/api/delivery-requests/report',
+    reportExport: '/api/delivery-requests/report/export',
+    replaceProof: (rid, attachmentId) => `/api/delivery-requests/${rid}/proof/${attachmentId}/replace`,
+    removeProof: (rid, attachmentId) => `/api/delivery-requests/${rid}/proof/${attachmentId}/remove`,
+    detail: (rid) => `/api/delivery-requests/${rid}/detail`,
+    issued: '/api/delivery-requests/issued',
+    cancelled: '/api/delivery-requests/cancelled',
+    counts: '/api/delivery-requests/counts',
+    paymentProof: (rid) => `/api/delivery-requests/${rid}/payment-proof`,
     list: (ticketId) => `/api/tickets/${ticketId}/delivery-requests`,
     one: (rid) => `/api/delivery-requests/${rid}`,
     files: (rid) => `/api/delivery-requests/${rid}/files`,
     send: (rid) => `/api/delivery-requests/${rid}/send`,
     forward: (rid) => `/api/delivery-requests/${rid}/forward`,
+    plannedShipDate: (rid) => `/api/delivery-requests/${rid}/planned-ship-date`,
     sendBack: (rid) => `/api/delivery-requests/${rid}/return`,
+    sendBackForwarded: (rid) => `/api/delivery-requests/${rid}/return-to-sales`,
     taxInvoice: (rid) => `/api/delivery-requests/${rid}/tax-invoice`,
+    taxInvoiceFromAttachment: (rid) => `/api/delivery-requests/${rid}/tax-invoice/from-attachment`,
+    checkInvoiceFile: (rid) => `/api/delivery-requests/${rid}/check-invoice-file`,
+    attachInvoiceFile: (rid) => `/api/delivery-requests/${rid}/attach-invoice-file`,
+    replaceInvoiceFile: (rid) => `/api/delivery-requests/${rid}/replace-invoice-file`,
     confirmInvoice: (rid) => `/api/delivery-requests/${rid}/confirm-invoice`,
     voidInvoice: (rid) => `/api/delivery-requests/${rid}/void-invoice`,
     recordDelivery: (rid) => `/api/delivery-requests/${rid}/deliveries`,
+    latestDelivery: (rid) => `/api/delivery-requests/${rid}/deliveries/latest`,
+    goodsIssuePrefill: (rid) => `/api/delivery-requests/${rid}/goods-issue-prefill`,
+    undoDelivery: (rid) => `/api/delivery-requests/${rid}/deliveries/undo`,
+    pickup: (rid) => `/api/delivery-requests/${rid}/pickup`,
+    shipStatus: (rid) => `/api/delivery-requests/${rid}/ship-status`,
+    shipStatuses: '/api/delivery-requests/ship-statuses',
+    shipStatusOne: (code) => `/api/delivery-requests/ship-statuses/${encodeURIComponent(code)}`,
+    // รหัสลูกค้า of a round (spec 0022)
+    customerCodeOptions: (rid, q) => `/api/delivery-requests/${rid}/customer-code-options${q ? `?q=${encodeURIComponent(q)}` : ''}`,
+    customerCode: (rid) => `/api/delivery-requests/${rid}/customer-code`,
+    customerCodes: (rid) => `/api/delivery-requests/${rid}/customer-codes`,
   },
   attachments: {
     list: (ticketId) => `/api/tickets/${ticketId}/attachments`,
@@ -492,6 +602,8 @@ export const API_ROUTES = {
     // sales_manager-only per-item weight adjustment. Mirrors CommissionController#pendingApproval / #itemWeights.
     pendingApproval: '/api/commissions/pending-approval',
     itemWeights: (id) => `/api/commissions/${id}/item-weights`,
+    // The tax invoice file behind a record (sales_manager/ceo). A same-origin cookie link, opened in a new tab.
+    invoiceFile: (id) => `/api/commissions/${id}/invoice-file`,
     deductions: (id) => `/api/commissions/${id}/deductions`,
     approve: (id) => `/api/commissions/${id}/approve`,
     reject: (id) => `/api/commissions/${id}/reject`,
@@ -507,6 +619,15 @@ export const API_ROUTES = {
     // A rep's own live monthly commission estimate, computed server-side from the same tier/incentive
     // config a real payroll run uses. Mirrors CommissionController#monthlySummary.
     monthlySummary: '/api/commissions/monthly-summary',
+  },
+  // Mirrors SalaryDocumentController. The own payslip stays payroll.ownPayslip.
+  salaryDocuments: {
+    myMonths: '/api/salary-documents/me/months',
+    myCertificate: (periodId, lang) => `/api/salary-documents/me/certificate?periodId=${periodId}&lang=${lang}`,
+    employeeMonths: (employeeId) => `/api/salary-documents/employees/${employeeId}/months`,
+    employeePayslip: (employeeId, periodId) => `/api/salary-documents/employees/${employeeId}/payslip?periodId=${periodId}`,
+    employeeCertificate: (employeeId, periodId, lang) =>
+      `/api/salary-documents/employees/${employeeId}/certificate?periodId=${periodId}&lang=${lang}`,
   },
   payroll: {
     current: '/api/payroll',
@@ -610,6 +731,10 @@ export const API_ROUTES = {
   pricingRequests: {
     listForTicket: (ticketId) => `/api/tickets/${ticketId}/pricing-requests`,
     create: (ticketId) => `/api/tickets/${ticketId}/pricing-requests`,
+    createInAddOn: (ticketId) => `/api/tickets/${ticketId}/add-on-orders/pricing-requests`,
+    // A request raised before its job is known; link ties it to one (PricingRequestController#createDraftWithoutJob / #link).
+    createWithoutJob: () => '/api/pricing-requests',
+    link: (id) => `/api/pricing-requests/${id}/link`,
     queue: (params = {}) => {
       const p = new URLSearchParams();
       if (params.status) p.set('status', params.status);
@@ -621,6 +746,8 @@ export const API_ROUTES = {
     // Import fills in the factory on one line Sales left blank — mirrors PricingRequestController.setItemFactory.
     // Shaped like the CEO's per-item overrides above (PUT .../items/{itemId}/...) because it writes exactly one
     // field on one line.
+    // Import/CEO corrects the specs of existing lines in place (PricingRequestController.editItems).
+    items: (id) => `/api/pricing-requests/${id}/items`,
     itemFactory: (id, itemId) => `/api/pricing-requests/${id}/items/${itemId}/factory`,
     // CEO price-review fixes (PricingDecisionController): re-point a quote's factory, set a line's
     // origin country, rename a line. CEO only, open DRAFT decision only.
@@ -838,6 +965,9 @@ export const ROLE_PERMISSIONS = {
   // transitions in place. PRESENTATION ONLY, like every entry in this map: adding a role here would show it the
   // page and earn it four 403s, not grant it anything.
   canActOnFulfilment: ['import', 'ceo'],
+  // การเงินนำเข้า (/import-treasury): ImportTreasuryPolicy. Import edits, the CEO and accounting read.
+  canViewImportTreasury: ['import', 'ceo', 'account'],
+  canManageImportTreasury: ['import'],
   canProposePrices: ['import'],
   canApproveReject: ['ceo'],
   canGenerateQuotation: ['sales'],

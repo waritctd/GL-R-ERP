@@ -38,6 +38,7 @@ public class AttachmentRepository {
                    attach_type, mime_type, file_size, uploaded_by, uploaded_at, delivery_request_id
               FROM sales.attachment
              WHERE ticket_id = :ticketId
+               AND NOT EXISTS (SELECT 1 FROM sales.payment_slip ps WHERE ps.attachment_id = sales.attachment.attachment_id)
                AND (:includeRound OR NOT """ + ROUND_FILE + """
 )
                AND (:includeDraft OR NOT EXISTS (SELECT 1 FROM sales.delivery_request r
@@ -46,6 +47,11 @@ public class AttachmentRepository {
             """,
             Map.of("ticketId", ticketId, "includeRound", includeRoundFiles, "includeDraft", includeDraftRoundFiles),
             (rs, i) -> map(rs));
+    }
+
+    public boolean isPaymentSlip(long id) {
+        return Boolean.TRUE.equals(jdbc.queryForObject(
+            "SELECT EXISTS (SELECT 1 FROM sales.payment_slip WHERE attachment_id = :id)", Map.of("id", id), Boolean.class));
     }
 
     public boolean isRoundFile(long id) {
@@ -101,9 +107,9 @@ public class AttachmentRepository {
         jdbc.update("""
             INSERT INTO sales.attachment
                 (ticket_id, quotation_id, file_name, file_path, mime_type,
-                 file_size, attach_type, uploaded_by, delivery_request_id, uploader_side)
+                 file_size, attach_type, uploaded_by, delivery_request_id, uploader_side, uploaded_at)
             VALUES (:ticketId, :quotationId, :fileName, :filePath, :mimeType,
-                    :fileSize, :attachType, :uploadedBy, :deliveryRequestId, :uploaderSide)
+                    :fileSize, :attachType, :uploadedBy, :deliveryRequestId, :uploaderSide, clock_timestamp())
             """,
             new MapSqlParameterSource()
                 .addValue("ticketId", ticketId)
@@ -122,6 +128,14 @@ public class AttachmentRepository {
 
     public void delete(long id) {
         jdbc.update("DELETE FROM sales.attachment WHERE attachment_id = :id", Map.of("id", id));
+    }
+
+    /** Whether a deposit notice or remaining invoice names this file as its Express AI document. */
+    public boolean backsNoticeAi(long attachmentId) {
+        return Boolean.TRUE.equals(jdbc.queryForObject("""
+            SELECT EXISTS (SELECT 1 FROM sales.deposit_notice WHERE ai_attachment_id = :id)
+                OR EXISTS (SELECT 1 FROM sales.remaining_invoice WHERE ai_attachment_id = :id)
+            """, Map.of("id", attachmentId), Boolean.class));
     }
 
     /** CommissionService#createFromDeal registers ONE physical file into TWO independent registries that share

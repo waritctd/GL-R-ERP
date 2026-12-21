@@ -1,9 +1,9 @@
 import React from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { QuotationListPage, groupQuotationRows, quotationRowClassName } from './QuotationListPage.jsx';
+import { QuotationListPage, groupQuotationRows, quotationDateLine, quotationRowClassName } from './QuotationListPage.jsx';
 import { api } from '../../api/index.js';
 
 globalThis.React = React;
@@ -16,9 +16,15 @@ vi.mock('../../api/index.js', async (importOriginal) => {
       dealQuotations: {
         list: vi.fn(),
         counts: vi.fn(),
+        downloadPdf: vi.fn(),
       },
       depositNotices: { listAll: vi.fn(), counts: vi.fn() },
       storedRemainingInvoices: { listAll: vi.fn(), counts: vi.fn() },
+      paymentSlips: { list: vi.fn() },
+      deliveryTrips: { home: vi.fn(async () => ({ toCheck: [], toInvoice: [], waiting: [], pickups: [] })) },
+      pricingRequests: { downloadCustomerQuotationPdf: vi.fn() },
+      salesDocuments: { taxInvoices: vi.fn(), money: vi.fn() },
+      attachments: { fileUrl: (id) => `/api/attachments/${id}/file` },
     },
   };
 });
@@ -231,7 +237,7 @@ describe('QuotationListPage — เอกสารขาย document tabs', () =
     api.depositNotices.listAll.mockResolvedValue({ depositNotices: [noticeRow()] });
     api.depositNotices.counts.mockResolvedValue({ all: 3, draft: 1, issued: 2 });
     api.storedRemainingInvoices.listAll.mockResolvedValue({ remainingInvoices: [] });
-    api.storedRemainingInvoices.counts.mockResolvedValue({ all: 0, draft: 0, issued: 0 });
+    api.storedRemainingInvoices.counts.mockResolvedValue({ all: 1, draft: 0, issued: 1 });
   });
 
   const docTabs = () => within(screen.getByRole('tablist', { name: 'ประเภทเอกสาร' })).getAllByRole('tab');
@@ -252,11 +258,17 @@ describe('QuotationListPage — เอกสารขาย document tabs', () =
     expect((await screen.findAllByText('ยังไม่มีใบแจ้งหนี้ส่วนที่เหลือ')).length).toBeGreaterThan(0);
   });
 
+  it('hides a document tab whose count is zero', async () => {
+    api.storedRemainingInvoices.counts.mockResolvedValue({ all: 0, draft: 0, issued: 0 });
+    renderListPage(salesUser);
+    await waitFor(() => expect(screen.queryByRole('tab', { name: /^ใบแจ้งหนี้ส่วนที่เหลือ/ })).toBeNull());
+  });
+
   it('a notice row names its quotation and links it only when the quotation is known', async () => {
     renderListPage(salesUser, '/quotations?doc=deposit');
     const link = await screen.findByRole('link', { name: 'QT-2026-9001' });
     expect(link.getAttribute('href')).toBe('/quotations/11');
-    expect(screen.getByText('รับเงินแล้ว')).not.toBeNull();
+    expect(screen.getAllByText('รับเงินแล้ว').length).toBeGreaterThan(0); // the row badge (sales has no money chips)
 
     api.depositNotices.listAll.mockResolvedValue({ depositNotices: [noticeRow({ quotationId: null, quotationNumber: 'QT-2026-9003' })] });
     renderListPage(salesUser, '/quotations?doc=deposit');
@@ -270,12 +282,24 @@ describe('QuotationListPage — เอกสารขาย document tabs', () =
     expect(screen.queryByRole('button', { name: /ฉบับร่าง/ })).toBeNull();
     expect(screen.getByRole('button', { name: /ออกแล้ว/ })).not.toBeNull();
     expect(screen.getByRole('combobox', { name: 'กรองตามพนักงานขาย' })).not.toBeNull();
+    expect(screen.queryByTestId('request-invoice-button')).toBeNull();
   });
 
   it('sales sees the draft chip', async () => {
     renderListPage(salesUser, '/quotations?doc=deposit');
     await screen.findByText('GLRD69041');
     expect(screen.getByRole('button', { name: /ฉบับร่าง/ })).not.toBeNull();
+  });
+
+  it('ขอออกใบกำกับ follows the step 11 write rule: sales and grant holders only', async () => {
+    renderListPage({ ...salesManagerUser, canManageAllSalesDocuments: true });
+    expect(await screen.findByTestId('request-invoice-button')).not.toBeNull();
+    for (const u of [salesManagerUser, { ...accountUser, canCreateQuotation: true }]) {
+      cleanup();
+      renderListPage(u);
+      await screen.findByText('QD69-0001');
+      expect(screen.queryByTestId('request-invoice-button')).toBeNull();
+    }
   });
 
   it('import sees only the quotation tab, and ?doc= is ignored', async () => {
@@ -285,18 +309,168 @@ describe('QuotationListPage — เอกสารขาย document tabs', () =
     expect(api.depositNotices.listAll).not.toHaveBeenCalled();
   });
 
+  it('S8: the การเงิน toggle shows only to account, ceo and Sales Support; its three lists carry counts and the AI kind renders', async () => {
+    api.paymentSlips.list.mockResolvedValue({ slips: [
+      { id: 1, ticketId: 91, ticketCode: 'PR-2026-9001', customerName: 'บริษัท ตัวอย่าง จำกัด', amount: 10000, transferDate: '2026-12-08', status: 'PENDING', submittedAt: '2026-12-08T03:00:00Z' },
+      { id: 2, ticketId: 91, ticketCode: 'PR-2026-9001', customerName: 'บริษัท ตัวอย่าง จำกัด', amount: 48150, status: 'RETURNED', returnReason: 'ยอดในสลิปไม่ตรง', submittedAt: '2026-12-05T03:00:00Z' },
+    ] });
+    api.salesDocuments.taxInvoices.mockResolvedValue({ rows: [
+      { kind: 'AI', number: 'AI2699901', ticketId: 91, ticketCode: 'PR-2026-9001', customerName: 'บริษัท ตัวอย่าง จำกัด', roundNo: null, date: '2026-12-08', amount: null, moneyState: 'AI_WAITING' },
+      { kind: 'IV', number: 'IV2699901', ticketId: 91, ticketCode: 'PR-2026-9001', customerName: 'บริษัท ตัวอย่าง จำกัด', roundNo: 1, date: '2026-12-06', amount: 48150, moneyState: 'SLIP_SENT', fileId: 501, ownerId: 7, ownerName: 'พนักงาน ตัวอย่าง' },
+    ] });
+    const line = (extra) => ({ rowType: 'RECEIPT', status: 'COMPLETE', docType: 'QT', docNumber: null, receiptKind: 'DEPOSIT', irNumber: null, irCount: 0, dueDate: null, overdue: false, moneyState: null,
+      docCode: null, expressDoneAt: null, expressDoneByName: null, docDate: null, noticeKind: null, noticeId: null, aiNumber: null, aiDate: null, aiAttachmentId: null, fileId: null, quotationId: null, quotationLegacy: null, ...extra });
+    const moneyRows = [
+      line({ status: 'AWAITING_NUMBER', docNumber: 'QD69-0001', ticketId: 91, ticketCode: 'PR-2026-9001', customerName: 'บริษัท ตัวอย่าง จำกัด', docCode: 'GLRD69901', amount: 66250, date: '2026-12-02', receivedAt: '2026-12-02T03:00:00Z', receiptId: 1, noticeKind: 'deposit', noticeId: 501, quotationId: 7001, quotationLegacy: false }),
+      line({ rowType: 'DOCUMENT', status: 'AWAITING_MONEY', docType: 'AI', docNumber: 'AI2699901', receiptKind: null, ticketId: 95, ticketCode: 'PR-2026-9005', customerName: 'ห้างตัวอย่าง', amount: 12500, date: '2026-12-08', moneyState: 'AI_WAITING', irNumber: 'IR26905', irCount: 1, noticeKind: 'deposit' }),
+      line({ rowType: 'DOCUMENT', status: 'AWAITING_MONEY', docType: 'AI', docNumber: 'AI2699902', receiptKind: null, ticketId: 97, ticketCode: 'PR-2026-9007', customerName: 'คลังตัวอย่าง', amount: 20000, date: '2026-12-09', moneyState: 'AI_WAITING', noticeKind: 'remaining' }),
+      line({ rowType: 'DOCUMENT', status: 'AWAITING_MONEY', docType: 'IV', docNumber: 'IV2699901', receiptKind: null, ticketId: 96, ticketCode: 'PR-2026-9006', customerName: 'โรงงานตัวอย่าง', amount: 48150, date: '2026-11-20', dueDate: '2026-12-01', overdue: true, moneyState: 'BILLING', fileId: 601 }),
+      line({ docType: 'AI', docNumber: 'AI2699015', receiptKind: 'BALANCE', ticketId: 93, ticketCode: 'PR-2026-9003', customerName: 'ร้านตัวอย่าง', docCode: 'GLRD69903', amount: 24075, date: '2026-12-08', receivedAt: '2026-12-08T03:00:00Z', receiptId: 2, docDate: '2026-12-08', noticeKind: 'remaining', noticeId: 502, aiNumber: 'AI2699015', aiDate: '2026-12-08' }),
+      line({ docNumber: 'QD69-0004', receiptKind: 'BALANCE', ticketId: 94, ticketCode: 'PR-2026-9004', customerName: 'คุณตัวอย่าง', amount: 4200, date: '2026-12-07', receivedAt: '2026-12-07T03:00:00Z', receiptId: 3, expressDoneAt: '2026-12-08T07:05:00Z', expressDoneByName: 'Sales Support' }),
+    ];
+    const counts = { all: 6, awaitingNumber: 1, awaitingMoney: 3, complete: 2, overdue: 1, notDue: 0, noDueDate: 2, todayCount: 0, todayTotal: 0 };
+    api.salesDocuments.money.mockImplementation(async ({ status } = {}) => ({ rows: moneyRows.filter((r) => !status || r.status === status), counts }));
+
+    renderListPage(salesUser);
+    await screen.findByRole('tablist', { name: 'ประเภทเอกสาร' });
+    expect(screen.queryByTestId('view-finance')).toBeNull();
+    cleanup();
+    renderListPage(importUser, '/quotations?view=finance');
+    await screen.findByText('QD69-0001');
+    expect(screen.queryByTestId('sales-finance')).toBeNull();
+    cleanup();
+
+    renderListPage({ ...salesUser, canManageAllSalesDocuments: true });
+    fireEvent.click(await screen.findByTestId('view-finance'));
+    expect(screen.getByTestId('location-search').textContent).toBe('?view=finance');
+    await waitFor(() => expect(screen.getByTestId('fin-slips').textContent).toBe('สลิปรอยืนยัน2'));
+    expect(screen.getByTestId('fin-delivery').getAttribute('href')).toMatch(/\?leg=out$/); // Sales Support also reads ส่งของออก
+    expect(screen.getByText('PR-2026-9001 · ส่งกลับ: ยอดในสลิปไม่ตรง')).not.toBeNull();
+    expect(screen.getAllByRole('button', { name: 'แนบสลิปใหม่' })).toHaveLength(1); // only the sent-back row
+    expect(screen.queryByTestId('record-money')).toBeNull(); // Sales Support records money only with the invoice grant
+    await waitFor(() => expect(screen.getByTestId('fin-invoices').textContent).toBe('ใบกำกับภาษี2'));
+    fireEvent.click(screen.getByTestId('fin-invoices'));
+    expect(await screen.findByText('AI2699901')).not.toBeNull();
+    expect(screen.getByText('ออก AI แล้ว รอรับเงิน')).not.toBeNull();
+    expect(screen.getByText('สลิปถูกส่งกลับ')).not.toBeNull();
+    expect(screen.queryByRole('link', { name: 'ไปหน้าใบกำกับภาษี' })).toBeNull(); // not an issuer
+    // chips and the rep picker narrow the list; the เงิน column goes on รับเงินแล้ว
+    expect(screen.getByTestId('fin-invoice-chip-WAITING').textContent).toBe('รอรับเงิน2');
+    fireEvent.change(screen.getByLabelText('กรองตามพนักงานขาย'), { target: { value: '7' } });
+    expect(screen.queryByText('AI2699901')).toBeNull();
+    expect(screen.getByText('IV2699901')).not.toBeNull();
+    fireEvent.change(screen.getByLabelText('กรองตามพนักงานขาย'), { target: { value: '' } });
+    fireEvent.click(screen.getByTestId('fin-invoice-chip-PAID'));
+    expect((await screen.findAllByText('ไม่มีใบกำกับในเงื่อนไขนี้')).length).toBeGreaterThan(0);
+    fireEvent.click(screen.getByTestId('fin-invoice-chip-all'));
+    expect(screen.getByTestId('location-search').textContent).toBe('?view=finance&fin=invoices');
+    // a focused row downloads its file on Enter; a row with nothing attached fetches nothing
+    const fetched = vi.fn(async () => ({ ok: false, json: async () => ({}) }));
+    vi.stubGlobal('fetch', fetched);
+    fireEvent.click(screen.getByText('AI2699901').closest('tr'));
+    expect(fetched).not.toHaveBeenCalled();
+    fireEvent.keyDown(screen.getByText('IV2699901').closest('tr'), { key: 'Enter' });
+    await waitFor(() => expect(fetched).toHaveBeenCalledWith(expect.stringContaining('/api/attachments/501/file'), expect.anything()));
+    vi.unstubAllGlobals();
+    await waitFor(() => expect(screen.getByTestId('fin-received').textContent).toBe('การรับเงิน6'));
+    fireEvent.click(screen.getByTestId('fin-received'));
+    expect(await screen.findByText('PR-2026-9001')).not.toBeNull();
+    expect(screen.getByTestId('money-chip-AWAITING_NUMBER').textContent).toBe('รอออก AI / IV1');
+    expect(screen.getByTestId('money-chip-AWAITING_MONEY').textContent).toBe('AI / IV รอตามเงิน3');
+    expect(screen.getByTestId('money-chip-COMPLETE').textContent).toBe('รับเงินและออกเอกสารครบแล้ว2');
+    // a deposit AI is never overdue: no due date, no red; a real due date past today is overdue
+    const depositAi = screen.getByText('AI2699901').closest('tr');
+    expect(within(depositAi).getByText('ไม่มีวันครบกำหนด')).not.toBeNull();
+    expect(within(depositAi).queryByText(/เกินกำหนด/)).toBeNull();
+    expect(within(depositAi).getByText('ออก AI แล้ว · ยังไม่จ่าย')).not.toBeNull();
+    expect(within(screen.getByText('IV2699901').closest('tr')).getByText(/เกินกำหนด/)).not.toBeNull();
+    // an unpaid remaining invoice AI reads ส่วนที่เหลือ, a deposit AI reads มัดจำ (request #136)
+    const remainingAi = screen.getByText('AI2699902').closest('tr');
+    expect(within(remainingAi).getByText('ส่วนที่เหลือ')).not.toBeNull();
+    expect(within(remainingAi).queryByText('มัดจำ')).toBeNull();
+    expect(within(depositAi).getByText('มัดจำ')).not.toBeNull();
+    // Q4: a number (or the old tick) marks a receipt done, and the main button records it
+    expect(screen.getByText('รับเงินแล้ว · รอออก AI/IV')).not.toBeNull();
+    expect(screen.queryByRole('checkbox')).toBeNull();
+    expect(screen.getAllByRole('button', { name: 'บันทึกเลข AI / IV' })).toHaveLength(1);
+    const menuOf = (i) => { fireEvent.click(screen.getAllByTestId('received-menu')[i]); const items = screen.getAllByRole('menuitem').map((m) => m.textContent); fireEvent.keyDown(document, { key: 'Escape' }); return items; };
+    expect(menuOf(0)).toEqual(['บันทึกเลข AI / IV', 'เอกสารสำหรับ Express', 'เปิดหน้างาน', 'ติ๊ก ทำใน Express แล้ว']);
+    expect(screen.getAllByText('รับเงินแล้ว · ออกเอกสารแล้ว')).toHaveLength(2);
+    expect(screen.getByText('AI2699015')).not.toBeNull();
+    expect(menuOf(1)).toEqual(['แก้เลข AI / IV', 'เอกสารสำหรับ Express', 'เปิดหน้างาน']);
+    // the old tick still marks a row done, and only such a row (no number) offers the untick
+    expect(screen.getByText(/ติ๊ก ทำใน Express แล้ว · Sales Support/)).not.toBeNull();
+    expect(menuOf(2)).toEqual(['เอกสารสำหรับ Express', 'เปิดหน้างาน', 'ยกเลิกติ๊ก ทำใน Express']);
+    // the source number opens its document only when the row holds one (QT quotation, IV file); a bare number stays text
+    expect(screen.getAllByTestId('money-doc-link').map((b) => b.getAttribute('aria-label'))).toEqual(['เปิดดู QD69-0001', 'เปิดดู IV2699901']);
+    expect(within(screen.getByText('QD69-0004').closest('tr')).queryByTestId('money-doc-link')).toBeNull();
+    const tab = { location: {}, close: vi.fn() };
+    vi.spyOn(window, 'open').mockReturnValue(tab);
+    URL.createObjectURL = vi.fn(() => 'blob:x');
+    api.dealQuotations.downloadPdf.mockResolvedValue(new Blob(['x'], { type: 'application/pdf' }));
+    fireEvent.click(screen.getByRole('button', { name: 'เปิดดู QD69-0001' }));
+    await waitFor(() => expect(api.dealQuotations.downloadPdf).toHaveBeenCalledWith(7001));
+    await waitFor(() => expect(tab.location.href).toBe('blob:x'));
+    // a quotation from the pricing request flow opens through its own endpoint
+    api.pricingRequests.downloadCustomerQuotationPdf.mockResolvedValue(new Blob(['x'], { type: 'application/pdf' }));
+    api.salesDocuments.money.mockResolvedValue({ rows: [line({ status: 'AWAITING_NUMBER', docNumber: 'QT69-0009', ticketId: 98, ticketCode: 'PR-2026-9008', customerName: 'บริษัท เก่าตัวอย่าง จำกัด', docCode: 'GLRD69902', amount: 5000, date: '2026-12-03', receivedAt: '2026-12-03T03:00:00Z', receiptId: 4, quotationId: 7002, quotationLegacy: true })], counts });
+    fireEvent.click(screen.getByTestId('money-chip-COMPLETE'));
+    fireEvent.click(await screen.findByRole('button', { name: 'เปิดดู QT69-0009' }));
+    await waitFor(() => expect(api.pricingRequests.downloadCustomerQuotationPdf).toHaveBeenCalledWith(7002));
+    // a chip asks the server for that status
+    fireEvent.click(screen.getByTestId('money-chip-AWAITING_NUMBER'));
+    await waitFor(() => expect(api.salesDocuments.money).toHaveBeenLastCalledWith(expect.objectContaining({ status: 'AWAITING_NUMBER' })));
+    expect(screen.queryByTestId('money-capped')).toBeNull(); // every row of the chip is shown
+    api.salesDocuments.money.mockResolvedValue({ rows: moneyRows.slice(0, 2), counts: { ...counts, all: 700 } });
+    fireEvent.click(screen.getByTestId('money-chip-all'));
+    await waitFor(() => expect(screen.getByTestId('money-capped').textContent).toContain('700'));
+    cleanup();
+
+    // A grant holder who may record money: a button on each waiting slip and one in the header, both to the finance page
+    renderListPage({ ...salesUser, canManageAllSalesDocuments: true, canIssueTaxInvoice: true }, '/quotations?view=finance');
+    expect((await screen.findByRole('link', { name: 'บันทึกการรับเงิน' })).getAttribute('href')).toBe('/finance/deals/91?slip=1');
+    fireEvent.click(screen.getByTestId('record-money'));
+    expect(await screen.findByRole('radio')).not.toBeNull();
+    expect(screen.getByRole('button', { name: 'ไปยืนยันรับเงิน' })).not.toBeNull();
+  });
+
   it('a quotation row lists the documents made from it; an invoice opens the dialog on that quotation', async () => {
     api.dealQuotations.list.mockResolvedValue({ items: [row({
       ticketId: 91,
       documents: { depositNotice: { id: 501, status: 'ISSUED', docNumber: 'GLRD69041', forThisQuotation: true }, remainingInvoices: [{ id: 7, status: 'DRAFT', docNumber: null, version: 3 }], viewerMayWrite: true },
     })] });
     renderListPage(salesUser);
-    expect((await screen.findByRole('link', { name: /GLRD69041/ })).getAttribute('href')).toBe('/tickets/91/deposit');
+    expect((await screen.findByRole('link', { name: /GLRD69041/ })).getAttribute('href')).toBe('/tickets/91/deposit?from=docs');
     fireEvent.click(screen.getByRole('button', { name: /ฉบับร่าง -3/ }));
     expect(screen.getByTestId('invoice-dialog').textContent).toBe('ticket 91 quotation 1/1 write true');
   });
 
-  it('a writable issued notice offers แก้ไข into edit mode; a read-only one offers เปิดดู and the lock note', async () => {
+  it('requests #84/#89: รอรับเงิน / รับเงินแล้ว chips filter the deposit list for a manage-all rep, not a plain rep', async () => {
+    api.depositNotices.listAll.mockResolvedValue({ depositNotices: [
+      noticeRow({}, { id: 501, docNumber: 'GLRD69041', moneyReceived: true }),
+      noticeRow({}, { id: 502, docNumber: 'GLRD69042', moneyReceived: false }),
+      noticeRow({}, { id: 503, docNumber: 'GLRD69043', status: 'DRAFT', moneyReceived: false }),
+    ] });
+    // the money chips are for the people who follow the money; a plain rep (board QD2) has ทั้งหมด / ฉบับร่าง / ออกแล้ว only
+    renderListPage(salesUser, '/quotations?doc=deposit');
+    await screen.findByText('GLRD69041');
+    expect(screen.queryByRole('button', { name: /รอรับเงิน/ })).toBeNull();
+    cleanup();
+    renderListPage({ ...salesUser, canManageAllSalesDocuments: true }, '/quotations?doc=deposit');
+    await screen.findByText('GLRD69041');
+    const waiting = screen.getByRole('button', { name: /รอรับเงิน/ });
+    expect(waiting.textContent).toBe('รอรับเงิน1');
+    expect(screen.getByRole('button', { name: /รับเงินแล้ว/ }).textContent).toBe('รับเงินแล้ว1');
+    fireEvent.click(waiting);
+    expect(screen.queryByText('GLRD69041')).toBeNull();
+    expect(screen.getAllByText('GLRD69042').length).toBeGreaterThan(0);
+    expect(screen.queryByText('GLRD69043')).toBeNull();
+    cleanup();
+    renderListPage(salesManagerUser, '/quotations?doc=deposit');
+    expect(await screen.findByRole('button', { name: /รอรับเงิน/ })).toBeTruthy();
+  });
+
+  it('a writable issued notice offers แก้ไข into edit mode; a read-only one offers เปิดดู', async () => {
     api.depositNotices.listAll.mockResolvedValue({ depositNotices: [
       noticeRow(),
       noticeRow({}, { id: 502, docNumber: 'GLRD69042', viewerMayWrite: false, origin: { ticketId: 92, ownerName: 'คุณอื่น', quotationId: 12, quotationNumber: 'QT-2026-9002' } }),
@@ -305,7 +479,6 @@ describe('QuotationListPage — เอกสารขาย document tabs', () =
     await screen.findByText('GLRD69041');
     expect(screen.getAllByRole('link', { name: 'แก้ไข' })[0].getAttribute('href')).toBe('/tickets/91/deposit?from=docs&edit=1');
     expect(screen.getAllByRole('link', { name: 'เปิดดู' })[0].getAttribute('href')).toBe('/tickets/92/deposit?from=docs');
-    expect(screen.getAllByText('แก้ไขได้เฉพาะเจ้าของงาน คุณอื่น').length).toBeGreaterThan(0);
     expect(screen.getAllByRole('button', { name: /ดาวน์โหลด/ }).length).toBeGreaterThan(0);
   });
 
@@ -409,7 +582,7 @@ describe('QuotationListPage — flat list by number (sales request 2026-11-16)',
   ])('search finds a quotation by its total (%s)', async (_label, typed) => {
     const { container } = renderListPage(salesManagerUser);
     await screen.findByText('QT-2026-0141-3');
-    fireEvent.change(screen.getByPlaceholderText('ค้นหาลูกค้า / โครงการ / ยอดรวม'), { target: { value: typed } });
+    fireEvent.change(screen.getByPlaceholderText('ค้นหาลูกค้า / โครงการ / เลขที่เอกสาร'), { target: { value: typed } });
     await waitFor(() => expect(bodyRows(container)).toHaveLength(1));
     expect(bodyRows(container)[0].textContent).toContain('QT-2026-0119-2');
   });
@@ -422,5 +595,12 @@ describe('QuotationListPage — flat list by number (sales request 2026-11-16)',
     expect(within(draft).getByTestId('quotation-approved-date').textContent).toBe('—');
     expect(draft.textContent).not.toContain('13 พ.ย. 2569');
   });
-});
 
+  it('the phone card dates a quotation by its approval in Bangkok time, else when it was sent or last edited', () => {
+    // 18:30 UTC on the 15th is already the 16th in Bangkok
+    expect(quotationDateLine({ docStatus: 'APPROVED', approvedAt: '2026-11-15T18:30:00Z' })).toBe('อนุมัติ 16 พ.ย. 2569');
+    expect(quotationDateLine({ docStatus: 'PENDING_APPROVAL', submittedAt: '2026-11-19T03:00:00Z' })).toBe('ส่งขออนุมัติ 19 พ.ย. 2569');
+    expect(quotationDateLine({ docStatus: 'DRAFT', updatedAt: '2026-11-20T03:00:00Z' })).toBe('แก้ไขล่าสุด 20 พ.ย. 2569');
+    expect(quotationDateLine({ docStatus: 'DRAFT' })).toBeNull();
+  });
+});

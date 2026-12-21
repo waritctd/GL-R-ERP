@@ -4,25 +4,30 @@
  */
 import { useMemo, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { Link } from 'react-router-dom';
 import { api } from '../../api/index.js';
 import { Button } from '../../components/common/Button.jsx';
 import { Icon } from '../../components/common/Icon.jsx';
 import { Modal } from '../../components/common/Modal.jsx';
+import { useIsMobile } from '../../hooks/useIsMobile.js';
 import { cn } from '../../utils/cn.js';
 import { formatMoney, formatThaiDate } from '../../utils/format.js';
+import { OpenRequestNote } from '../quotations/ConfirmOrderDialog.jsx';
 import { dealQuotationStatusLabel } from '../quotations/quotationMeta.js';
 import {
   BID_OUTCOME_REASONS, NOT_AWARDED_REASON_LABEL, childDealCode, isBiddingParty,
 } from './dealPartyMeta.js';
 
-const PILL = 'inline-flex min-h-[38px] mobile:min-h-[44px] cursor-pointer items-center gap-2 rounded-md border px-3 text-sm font-bold';
+const PILL = 'inline-flex min-h-[38px] mobile:min-h-[44px] cursor-pointer items-center gap-2 rounded-md mobile:rounded-full border px-3 text-sm font-bold';
 const PILL_ON = 'border-primary bg-primary/10 text-primary';
 const PILL_OFF = 'border-border bg-surface text-text-secondary';
 
 function Fieldset({ legend, children, className }) {
+  // On a phone the group is a plain labelled block, as M48 draws it; wider screens keep the bordered box.
+  const phone = useIsMobile();
   return (
-    <fieldset className={cn('m-0 grid gap-2.5 rounded-md border border-border p-3.5', className)}>
-      <legend className="px-1 text-sm font-extrabold text-text">{legend}</legend>
+    <fieldset className={cn('m-0 grid min-w-0 gap-2.5', phone ? 'border-0 p-0' : 'rounded-md border border-border p-3.5', className)}>
+      <legend className={phone ? 'mb-2 p-0 text-sm font-bold text-text-secondary' : 'px-1 text-sm font-extrabold text-text'}>{legend}</legend>
       {children}
     </fieldset>
   );
@@ -31,13 +36,14 @@ function Fieldset({ legend, children, className }) {
 /**
  * `parties`: the deal's parties (GET /tickets/{id}/parties). `quotations`: the deal's quotation rows,
  * only to show each bid's date. `summary`: the deal summary (code). `projectName`: the dialog's
- * subtitle. A 409 from the server (e.g. a bid whose quotation was un-approved meanwhile) is shown in
+ * subtitle. `openRequestCodes`: the live pricing requests recording a winner cancels. A 409 from the server (e.g. a bid whose quotation was un-approved meanwhile) is shown in
  * the dialog, in the server's own words.
  */
 export function BidOutcomeModal({
-  ticketId, summary, projectName, parties = [], quotations = [], onClose, showToast,
+  ticketId, summary, projectName, parties = [], quotations = [], openRequestCodes = [], onClose, showToast,
 }) {
   const queryClient = useQueryClient();
+  const phone = useIsMobile();
   const bidders = useMemo(() => parties.filter(isBiddingParty), [parties]);
   // A deal already awarded takes a LATER outcome: every newly ticked winner forks its own deal and
   // there is no second primary.
@@ -101,7 +107,7 @@ export function BidOutcomeModal({
     onError: (err) => setError(err.message || 'บันทึกผลประมูลไม่สำเร็จ'),
   });
 
-  const quotationDate = (party) => quotations.find((q) => q.id === party.latestQuotationId)?.quotationDate ?? null;
+  const quotationOf = (party) => quotations.find((q) => q.id === party.latestQuotationId) ?? null;
 
   return (
     <Modal
@@ -119,7 +125,7 @@ export function BidOutcomeModal({
             loading={mutation.isPending}
             onClick={() => { setError(null); mutation.mutate(); }}
           >
-            บันทึกผล
+            {phone ? 'บันทึกผลประมูล' : 'บันทึกผล'}
           </Button>
         </>
       )}
@@ -131,14 +137,18 @@ export function BidOutcomeModal({
             const approved = party.latestQuotationStatus === 'APPROVED';
             const isChecked = checked.includes(party.id);
             const status = party.latestQuotationStatus ? dealQuotationStatusLabel(party.latestQuotationStatus).label : null;
-            const date = quotationDate(party);
+            const row = quotationOf(party);
+            const date = row?.quotationDate ?? null;
+            // A quotation written from a price request is won on that request (accept, then confirm), not here:
+            // DealPartyService.recordBidOutcome refuses it with the same direction.
+            const fromRequest = row?.origin === 'PRICING_REQUEST' && ['ISSUED', 'ACCEPTED'].includes(party.latestQuotationStatus);
             return (
               <label
                 key={party.id}
                 data-testid={`bid-winner-${party.id}`}
                 className={cn(
                   'flex min-h-11 items-start gap-3 rounded-md border px-3 py-2.5',
-                  approved ? 'cursor-pointer' : 'cursor-not-allowed opacity-60',
+                  approved ? 'cursor-pointer' : fromRequest ? 'cursor-default' : 'cursor-not-allowed opacity-60',
                   isChecked ? 'border-success bg-success-bg shadow-[inset_3px_0_0_var(--color-success)]' : 'border-border bg-surface',
                 )}
               >
@@ -156,7 +166,14 @@ export function BidOutcomeModal({
                     {status ? ` · ${status}` : ''}
                     {date ? ` · ${formatThaiDate(date)}` : ''}
                   </span>
-                  {!approved ? <span className="text-xs font-bold text-warning-dark">ใบเสนอราคายังไม่อนุมัติ</span> : null}
+                  {fromRequest ? (
+                    <span className="text-xs text-text-secondary">
+                      ใบนี้มาจากคำขอราคา ถ้ารายนี้ได้งาน ให้บันทึกว่าลูกค้ายอมรับที่คำขอราคา{' '}
+                      <Link to={`/pricing-requests/${row.pricingRequestId}`} className="inline-flex min-h-[38px] items-center font-bold text-link underline mobile:min-h-[44px]">
+                        เปิดคำขอราคา {row.pricingRequestCode ?? ''}
+                      </Link>
+                    </span>
+                  ) : !approved ? <span className="text-xs font-bold text-warning-dark">ใบเสนอราคายังไม่อนุมัติ</span> : null}
                 </span>
                 <span className="shrink-0 tabular-nums text-sm font-bold text-text">
                   {party.latestQuotationAmount != null ? formatMoney(party.latestQuotationAmount) : '—'}
@@ -192,24 +209,27 @@ export function BidOutcomeModal({
         ) : null}
 
         {unselected > 0 ? (
-          <Fieldset legend={<>ผู้รับเหมาที่ไม่ได้เลือก <span className="text-xs font-normal text-text-muted">{`(${unselected} ราย)`}</span></>}>
+          <Fieldset legend={<>ผู้รับเหมาที่ไม่ได้เลือก <span className="text-xs font-normal text-text-muted">{phone ? `${unselected} ราย` : `(${unselected} ราย)`}</span></>}>
             <div role="radiogroup" aria-label="ผลของรายที่ไม่ได้เลือก" className="flex flex-wrap gap-2">
               {[['NOT_AWARDED', 'ไม่ได้งาน'], ['KEEP_WAITING', 'ยังรอผล']].map(([value, label]) => (
                 <label key={value} className={cn(PILL, othersOutcome === value ? PILL_ON : PILL_OFF)}>
-                  <input type="radio" name="bid-others" className="h-4 w-4" checked={othersOutcome === value} onChange={() => setOthersOutcome(value)} />
+                  <input type="radio" name="bid-others" className="h-4 w-4 mobile:sr-only" checked={othersOutcome === value} onChange={() => setOthersOutcome(value)} />
                   {label}
                 </label>
               ))}
             </div>
             {othersOutcome === 'NOT_AWARDED' ? (
+              <>
+              {phone ? <p aria-hidden="true" className="m-0 mt-1 w-full text-sm font-bold text-text">เหตุผลที่ไม่ได้งาน</p> : null}
               <div role="radiogroup" aria-label="เหตุผลที่ไม่ได้งาน" className="flex flex-wrap gap-2">
                 {BID_OUTCOME_REASONS.map((code_) => (
                   <label key={code_} className={cn(PILL, 'text-xs', reason === code_ ? PILL_ON : PILL_OFF)}>
-                    <input type="radio" name="bid-reason" className="h-4 w-4" checked={reason === code_} onChange={() => setReason(code_)} />
+                    <input type="radio" name="bid-reason" className="h-4 w-4 mobile:sr-only" checked={reason === code_} onChange={() => setReason(code_)} />
                     {NOT_AWARDED_REASON_LABEL[code_]}
                   </label>
                 ))}
               </div>
+              </>
             ) : null}
           </Fieldset>
         ) : null}
@@ -242,6 +262,7 @@ export function BidOutcomeModal({
           )}
         </div>
 
+        {won.length > 0 && !alreadyAwarded ? <OpenRequestNote codes={openRequestCodes} /> : null}
         {error ? <p role="alert" className="m-0 text-sm font-bold text-danger">{error}</p> : null}
       </div>
     </Modal>

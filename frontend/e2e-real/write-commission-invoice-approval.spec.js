@@ -64,7 +64,7 @@ const ITEM = {
  * Drives a brand-new deal to CLOSED_PAID through the real API, on the DIRECT-QUOTATION route this
  * release ships (see write-quotation.spec.js): customer + project + deal -> direct quotation ->
  * submit -> approve (sales_manager) -> confirm-order (owning rep; replaces ticket items with the
- * quotation's goods lines) -> waive deposit -> declare stock (CEO) -> deliver -> final payment (account).
+ * quotation's goods lines) -> waive deposit -> declare stock (CEO) -> deliver (warehouse manager) -> final payment (account).
  * The PricingRequest chain is NOT used: it needs factory/price-calc master data the demo seed lacks.
  */
 async function buildClosedPaidDeal(sessions) {
@@ -125,6 +125,7 @@ test.describe('commission invoice approval journey (real stack)', () => {
       ceo: await apiSessionFor('ceo'),
       account: await apiSessionFor('account'),
       sales_manager: await apiSessionFor('sales_manager'),
+      warehouse: await apiSessionFor('warehouse'),
     };
     deal = await buildClosedPaidDeal(sessions);
   });

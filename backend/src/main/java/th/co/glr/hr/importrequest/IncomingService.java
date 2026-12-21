@@ -101,7 +101,7 @@ public class IncomingService {
     /** A backfilled round is labelled with its proforma number, and round document numbers are import and CEO only: everyone else
      * gets a neutral label. */
     static String roundLabelFor(UserPrincipal actor, long roundId, String label) {
-        return "import".equals(actor.role()) || "ceo".equals(actor.role()) ? label : "รอบขนส่ง #" + roundId;
+        return "import".equals(actor.role()) || "ceo".equals(actor.role()) ? label : "รอบนำเข้า #" + roundId;
     }
 
     private static String unitOf(ImportRequestItemDto item) {

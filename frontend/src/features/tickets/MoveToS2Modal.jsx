@@ -25,7 +25,6 @@ export function MoveToS2Modal({ deal, needsFollowUp = false, needsActivity = fal
       title="ย้ายไป S2 · สเปคผ่าน"
       subtitle={deal?.projectName || deal?.title}
       onClose={onClose}
-      placement="sheet-on-phone"
       testId="move-s2-modal"
       footer={(
         <>
@@ -55,7 +54,7 @@ export function MoveToS2Modal({ deal, needsFollowUp = false, needsActivity = fal
               value={nextFollowUpAt}
               min={bangkokTodayIso()}
               onChange={(event) => setNextFollowUpAt(event.target.value)}
-              wrapperClassName="w-44"
+              wrapperClassName="w-44 mobile:w-full"
             />
           </div>
         ) : null}

@@ -3,7 +3,7 @@ package th.co.glr.hr.auth;
 import java.util.function.LongPredicate;
 
 /** The ONE definition of "oversight reader": may read every deal and its tabs but edits nothing of other teams. The role
- * {@code sales_manager}, or a holder of the per-person {@code hr.employee.can_read_all_sales} grant in any role except
+ * {@code sales_manager}, or a holder of the per-person {@code hr.employee_grant READ_ALL_SALES} grant in any role except
  * {@code import} (stays price-free whatever the flag says) and {@code account} (already reads by its own gates; the flag adds nothing). Use it ONLY at READ gates: it is never a write grant and
  * must not be OR-ed into an ownership predicate. {@code flag} is the live grant read (never cached on the session). */
 public final class OversightReader {

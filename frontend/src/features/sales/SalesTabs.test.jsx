@@ -6,10 +6,10 @@ import { SalesTabs } from './SalesTabs.jsx';
 
 globalThis.React = React;
 
-function renderTabs(role) {
+function renderTabs(role, salesSupport = false) {
   return render(
     <MemoryRouter initialEntries={['/tickets']}>
-      <SalesTabs role={role} />
+      <SalesTabs role={role} salesSupport={salesSupport} />
     </MemoryRouter>,
   );
 }
@@ -20,6 +20,12 @@ function renderTabs(role) {
 describe('SalesTabs (role-scoped views)', () => {
   it('gives ceo the deal-list tab and the pricing queue tab, queue trailing', () => {
     renderTabs('ceo');
+    expect(screen.getAllByRole('link').map((link) => link.textContent))
+      .toEqual(['งานทั้งหมด', 'คิวขอราคา']);
+  });
+
+  it('gives Sales Support the pricing queue tab too (ruling 2026-12-09)', () => {
+    renderTabs('sales', true);
     expect(screen.getAllByRole('link').map((link) => link.textContent))
       .toEqual(['งานทั้งหมด', 'คิวขอราคา']);
   });

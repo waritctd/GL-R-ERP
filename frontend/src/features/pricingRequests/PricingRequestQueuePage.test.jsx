@@ -22,6 +22,7 @@ vi.mock('../../api/index.js', async (importOriginal) => {
   return {
     ...actual,
     api: {
+      tickets: { list: vi.fn() },
       pricingRequests: {
         queue: vi.fn(),
         pickup: vi.fn(),
@@ -168,5 +169,27 @@ describe('PricingRequestQueuePage', () => {
       // make this pass for the wrong reason.
       expect(within(screen.getByRole('table')).queryByRole('button', { name: 'รับเรื่อง' })).toBeNull();
     });
+  });
+});
+
+describe('สร้างคำขอราคา (request #129, #131)', () => {
+  it('opens the blank request page for sales and Sales Support; import and the CEO get no button', async () => {
+    api.pricingRequests.queue.mockResolvedValue({ items: [] });
+    const { unmount } = renderQueuePage({ id: 7, name: 'ซัพพอร์ต', role: 'sales', canManageAllSalesDocuments: true });
+    expect(await screen.findByTestId('pcr-queue-create')).toBeTruthy();
+    unmount();
+
+    for (const user of [importUser, ceoUser]) {
+      const view = renderQueuePage(user);
+      await waitFor(() => expect(api.pricingRequests.queue).toHaveBeenCalled());
+      expect(screen.queryByTestId('pcr-queue-create')).toBeNull();
+      view.unmount();
+    }
+  });
+
+  it('tags a request that has no job', async () => {
+    api.pricingRequests.queue.mockResolvedValue({ items: [row({ ticketId: null, ticketCode: null })] });
+    renderQueuePage({ id: 7, name: 'ซัพพอร์ต', role: 'sales', canManageAllSalesDocuments: true });
+    expect((await screen.findAllByText('ยังไม่ระบุงาน')).length).toBeGreaterThan(0);
   });
 });

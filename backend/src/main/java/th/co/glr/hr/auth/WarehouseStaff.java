@@ -5,7 +5,7 @@ import java.util.List;
 /**
  * The ONE definition of "warehouse staff": a person whose effective role is {@code warehouse}, any rank. The effective
  * role is what {@link DivisionAccessPolicy#roleFor} resolves (WH division, not an executive, and not an employee-tier
- * person acting as sales through the can_create_quotation grant). Notification recipients, deal-document read/upload,
+ * person acting as sales through the CREATE_QUOTATION grant). Notification recipients, deal-document read/upload,
  * round review and recording a delivery all ask this class, so they cannot drift apart.
  */
 public final class WarehouseStaff {
@@ -17,6 +17,11 @@ public final class WarehouseStaff {
     /** The signed-in user (the session role is already the effective role). */
     public static boolean is(UserPrincipal actor) {
         return actor != null && ROLE.equals(actor.role());
+    }
+
+    /** The delivery planner: warehouse staff who are the warehouse manager. The ONE definition (trip writes, the inbound-round read). */
+    public static boolean isPlanner(UserPrincipal actor, EmployeeAuthRepository employees) {
+        return is(actor) && managerRecipientIds(employees).contains(actor.id());
     }
 
     public static boolean is(EmployeeLoginRecord employee) {

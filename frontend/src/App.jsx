@@ -13,7 +13,7 @@ import { useHrData } from './hooks/useHrData.js';
 import { useToast } from './hooks/useToast.js';
 import { useDocumentChain } from './features/documentChain/documentChain.js';
 import { SALES_ENABLED } from './app/features.js';
-import { hasPermission, isDivisionManager, landsOnSelfService } from './app/permissions.js';
+import { hasPermission, isDivisionManager, isWarehouseStaff, landsOnSelfService } from './app/permissions.js';
 import { RequireAccess } from './app/RequireAccess.jsx';
 import { userFromAuthResponse } from './app/authUser.js';
 import { clearLastPage, recordPage } from './features/whatsNew/lastPage.js';
@@ -26,7 +26,12 @@ const ChangePasswordModal = lazy(() => import('./features/auth/ChangePasswordMod
 const PeopleInsightsPage = lazy(() => import('./features/insights/PeopleInsightsPage.jsx').then(toDefault('PeopleInsightsPage')));
 const HrDashboard = lazy(() => import('./features/dashboard/HrDashboard.jsx').then(toDefault('HrDashboard')));
 const HrOverview = lazy(() => import('./features/dashboard/HrOverview.jsx').then(toDefault('HrOverview')));
+const NotificationsPage = lazy(() => import('./features/notifications/NotificationsPage.jsx').then(toDefault('NotificationsPage')));
+const PhoneMenuPage = lazy(() => import('./components/layout/PhoneMenuPage.jsx').then(toDefault('PhoneMenuPage')));
 const EmployeeDashboard = lazy(() => import('./features/dashboard/EmployeeDashboard.jsx').then(toDefault('EmployeeDashboard')));
+const InvoiceQueueLink = lazy(() => import('./features/tickets/delivery/InvoiceQueue.jsx').then(toDefault('InvoiceQueueLink')));
+const TaxInvoicesPage = lazy(() => import('./features/tickets/delivery/TaxInvoicesPage.jsx').then(toDefault('TaxInvoicesPage')));
+const IrDraftPage = lazy(() => import('./features/tickets/IrDraftPage.jsx').then(toDefault('IrDraftPage')));
 const SalesOverview = lazy(() => import('./features/dashboard/SalesOverview.jsx').then(toDefault('SalesOverview')));
 // CEO's exec-cockpit landing (docs/role-scoped-views.md).
 const CeoOverview = lazy(() => import('./features/dashboard/CeoOverview.jsx').then(toDefault('CeoOverview')));
@@ -36,6 +41,7 @@ const DivisionManagerOverview = lazy(() => import('./features/dashboard/Division
 // Role-scoped views: Sales Manager's team-cockpit Overview (landing).
 const ManagerOverview = lazy(() => import('./features/dashboard/ManagerOverview.jsx').then(toDefault('ManagerOverview')));
 const WhatsNewPage = lazy(() => import('./features/whatsNew/WhatsNewPage.jsx').then(toDefault('WhatsNewPage')));
+const RightsPage = lazy(() => import('./features/rights/RightsPage.jsx').then(toDefault('RightsPage')));
 const ActivityLogPage = lazy(() => import('./features/activityLog/ActivityLogPage.jsx').then(toDefault('ActivityLogPage')));
 const EmployeeListPage = lazy(() => import('./features/employees/EmployeeListPage.jsx').then(toDefault('EmployeeListPage')));
 const EmployeeDetailPage = lazy(() => import('./features/employees/EmployeeDetailPage.jsx').then(toDefault('EmployeeDetailPage')));
@@ -47,6 +53,7 @@ const RequestsPage = lazy(() => import('./features/requests/RequestsPage.jsx').t
 const LeaveSurfacePage = lazy(() => import('./features/leave/LeaveSurfacePage.jsx').then(toDefault('LeaveSurfacePage')));
 // The 3-step /leave/new route the "ยื่นคำขอลา" CTA navigates to -- see LeaveRequestPage.jsx's doc comment.
 const LeaveRequestPage = lazy(() => import('./features/leave/LeaveRequestPage.jsx').then(toDefault('LeaveRequestPage')));
+const LeavePolicyPage = lazy(() => import('./features/leave/LeavePolicyPage.jsx').then(toDefault('LeavePolicyPage')));
 const AllDealsPage = lazy(() => import('./features/tickets/AllDealsPage.jsx').then(toDefault('AllDealsPage')));
 const VisitsPage = lazy(() => import('./features/salesBoard/VisitsPage.jsx').then(toDefault('VisitsPage')));
 import { AccountFinanceRedirect, TicketDetailRoute } from './features/tickets/TicketDetailRoute.jsx';
@@ -55,6 +62,7 @@ const CommissionPage = lazy(() => import('./features/commissions/CommissionPage.
 const AccountOverview = lazy(() => import('./features/dashboard/AccountOverview.jsx').then(toDefault('AccountOverview')));
 const AccountFinancePage = lazy(() => import('./features/finance/AccountFinancePage.jsx').then(toDefault('AccountFinancePage')));
 const ReceiptsImportPage = lazy(() => import('./features/finance/ReceiptsImportPage.jsx').then(toDefault('ReceiptsImportPage')));
+const PaymentSlipsPage = lazy(() => import('./features/paymentSlips/PaymentSlipsPage.jsx').then(toDefault('PaymentSlipsPage')));
 const FinanceDealPage = lazy(() => import('./features/finance/FinanceDealPage.jsx').then(toDefault('FinanceDealPage')));
 const PayrollPage = lazy(() => import('./features/payroll/PayrollPage.jsx').then(toDefault('PayrollPage')));
 const DeductionShortfallsPage = lazy(() => import('./features/payroll/DeductionShortfallsPage.jsx').then(toDefault('DeductionShortfallsPage')));
@@ -69,9 +77,11 @@ const PriceImportPage = lazy(() => import('./features/catalog/PriceImportPage.js
 const CatalogSearchPage = lazy(() => import('./features/catalog/CatalogSearchPage.jsx').then(toDefault('CatalogSearchPage')));
 const PricingRequestQueuePage = lazy(() => import('./features/pricingRequests/PricingRequestQueuePage.jsx').then(toDefault('PricingRequestQueuePage')));
 const ImportDealPage = lazy(() => import('./features/importDeal/ImportDealPage.jsx').then(toDefault('ImportDealPage')));
-const MyOrdersPage = lazy(() => import('./features/myOrders/MyOrdersPage.jsx').then(toDefault('MyOrdersPage')));
 const ShipmentRoundPage = lazy(() => import('./features/fulfilment/ShipmentRoundPage.jsx').then(toDefault('ShipmentRoundPage')));
-const ImportFulfilmentPage = lazy(() => import('./features/fulfilment/ImportFulfilmentPage.jsx').then(toDefault('ImportFulfilmentPage')));
+const ShippingRoundPage = lazy(() => import('./features/fulfilment/ShippingRoundPage.jsx').then(toDefault('ShippingRoundPage')));
+const ImportTreasuryPage = lazy(() => import('./features/importTreasury/ImportTreasuryPage.jsx').then(toDefault('ImportTreasuryPage')));
+const ShippingPage = lazy(() => import('./features/fulfilment/ShippingPage.jsx').then(toDefault('ShippingPage')));
+const NewPricingRequestPage = lazy(() => import('./features/pricingRequests/NewPricingRequestPage.jsx').then(toDefault('NewPricingRequestPage')));
 const PricingRequestDetailPage = lazy(() => import('./features/pricingRequests/PricingRequestDetailPage.jsx').then(toDefault('PricingRequestDetailPage')));
 // Quotation v2 — direct deal quotation. Sibling feature to the PricingRequest chain above, not a
 // replacement.
@@ -95,7 +105,8 @@ export function DepositNoticeRoute({ user, showToast }) {
   const navigate = useNavigate();
   // "สร้าง" from the delivery request sheet (?returnTo=ship-request): back and after-issue land on that order's sheet again.
   const toRequest = searchParams.get('returnTo') === 'ship-request';
-  const backToRequest = () => navigate(`/tickets/${ticketId}?tab=ship&request=open`);
+  const requestPath = `/tickets/${ticketId}?tab=ship&request=open`;
+  const backToRequest = () => navigate(requestPath);
   // Opened from เอกสารขาย (?from=docs): back returns to its notice tab; ?edit=1 opens an issued notice in edit mode.
   const fromDocs = searchParams.get('from') === 'docs';
   // Opened from a quotation's chain card (?from=quotation&quotation=<id>): back returns to that quotation.
@@ -118,11 +129,13 @@ export function DepositNoticeRoute({ user, showToast }) {
     );
   }
   const canWrite = chain.data?.viewer?.mayWriteDepositNotice === true;
+  const backTo = toRequest ? requestPath : fromQuotation ? `/quotations/${fromQuotation}` : fromDocs ? '/quotations?doc=deposit' : `/tickets/${ticketId}`;
   return (
     <DepositNoticePage
       user={user}
       ticketId={ticketId}
-      onBack={toRequest ? backToRequest : fromQuotation ? () => navigate(`/quotations/${fromQuotation}`) : fromDocs ? () => navigate('/quotations?doc=deposit') : () => navigate(`/tickets/${ticketId}`)}
+      onBack={() => navigate(backTo)}
+      backTo={backTo}
       backLabel={toRequest ? 'กลับไปที่คำขอ' : fromQuotation ? 'กลับไปใบเสนอราคา' : fromDocs ? 'กลับไปเอกสารขาย' : undefined}
       canWrite={canWrite}
       startEditing={wantsEdit && canWrite}
@@ -292,6 +305,7 @@ export function App() {
               employee={currentEmployee}
               onLogout={handleLogout}
               pendingRequestCount={pendingCount}
+              showToast={showToast}
             />
           )}
         >
@@ -301,7 +315,15 @@ export function App() {
               // Role-scoped views: each role's landing branches off `/` to its own Overview instead of the generic
               // EmployeeDashboard — this generalizes into a role -> Overview map as more roles ship their own (see
               // docs/role-scoped-views.md).
-              selfServiceLocked ? (
+              <>
+              {/* The invoice issuer's one line to their queue at /tax-invoices. */}
+              {user.canIssueTaxInvoice && user.role !== 'import' && SALES_ENABLED ? (
+                <div className="mb-[18px] mobile:mb-4"><InvoiceQueueLink /></div>
+              ) : null}
+              {(user.canPlanDeliveries || isWarehouseStaff(user)) && SALES_ENABLED ? (
+                // The warehouse's one page is การขนส่ง, opened on ส่งของออก (spec 0023: every warehouse person, not only the manager).
+                <Navigate to="/fulfilment" replace />
+              ) : selfServiceLocked ? (
                 user.employeeId ? (
                   <EmployeeSelfService
                     user={user}
@@ -325,6 +347,7 @@ export function App() {
                 <HrOverview
                   employees={employees}
                   dashboardSummary={dashboardSummary}
+                  profileRequests={profileRequests}
                 />
               ) : user.role === 'sales_manager' && SALES_ENABLED ? (
                 <ManagerOverview user={user} employee={currentEmployee} dashboardSummary={dashboardSummary} showToast={showToast} />
@@ -365,9 +388,13 @@ export function App() {
                   taxAllowanceSummary={taxAllowanceSummary}
                   showToast={showToast}
                 />
-              )
+              )}
+              </>
             )}
           />
+          {/* The phone tab bar's แจ้งเตือน and เมนู (components/layout/PhoneShell.jsx): open to everyone, like `/`. */}
+          <Route path="/notifications" element={<NotificationsPage user={user} employee={currentEmployee} />} />
+          <Route path="/menu" element={<PhoneMenuPage />} />
 
           <Route element={<RequireAccess user={user} />}>
             <Route
@@ -404,6 +431,9 @@ export function App() {
             {/* Admin-only. permissions.js guards it on user.admin and exempts it narrowly from the self-service lockdown;
              * the server re-checks hr.employee.is_admin per call. */}
             <Route path="/activity-log" element={<ActivityLogPage />} />
+            <Route path="/settings/rights" element={<RightsPage />} />
+            <Route path="/settings/rights/:employeeId" element={<RightsPage />} />
+            <Route path="/tax-invoices" element={<TaxInvoicesPage user={user} />} />
             {/* มีอะไรใหม่: every employee (SELF_SERVICE_PATHS). The bell row and the release email link to /whats-new/:id. */}
             <Route path="/whats-new" element={<WhatsNewPage user={user} showToast={showToast} />} />
             <Route path="/whats-new/:releaseId" element={<WhatsNewPage user={user} showToast={showToast} />} />
@@ -417,6 +447,8 @@ export function App() {
                   profileRequests={ownRequests}
                   onCreateRequest={createProfileRequest}
                   taxAllowanceSummary={taxAllowanceSummary}
+                  onChangePassword={handleChangePassword}
+                  changingPassword={changingPassword}
                 />
               )}
             />
@@ -450,6 +482,7 @@ export function App() {
               path="/leave/new"
               element={<LeaveRequestPage user={user} currentEmployee={currentEmployee} showToast={showToast} />}
             />
+            <Route path="/leave/policy" element={<LeavePolicyPage />} />
             <Route path="/people-insights" element={<PeopleInsightsPage />} />
             <Route
               path="/payroll"
@@ -494,6 +527,10 @@ export function App() {
                   element={<TicketDetailRoute user={user} showToast={showToast} />}
                 />
                 <Route
+                  path="/tickets/:ticketId/import-requests/:irId"
+                  element={<AccountFinanceRedirect user={user}><IrDraftPage user={user} showToast={showToast} /></AccountFinanceRedirect>}
+                />
+                <Route
                   path="/tickets/:ticketId/deposit"
                   element={<AccountFinanceRedirect user={user}><DepositNoticeRoute user={user} showToast={showToast} /></AccountFinanceRedirect>}
                 />
@@ -505,6 +542,10 @@ export function App() {
                 <Route
                   path="/pricing-requests"
                   element={<PricingRequestQueuePage user={user} showToast={showToast} />}
+                />
+                <Route
+                  path="/pricing-requests/new"
+                  element={<NewPricingRequestPage user={user} showToast={showToast} />}
                 />
                 <Route
                   path="/pricing-requests/:id"
@@ -530,15 +571,21 @@ export function App() {
                  * Guarded by canActOnFulfilment in PATH_GUARDS; see .design/import-fulfilment/INFORMATION_ARCHITECTURE.md. */}
                 <Route
                   path="/fulfilment"
-                  element={<ImportFulfilmentPage user={user} showToast={showToast} />}
+                  element={<ShippingPage user={user} showToast={showToast} />}
                 />
-                {/* ของที่ฉันสั่ง: the rep's ONE page of all incoming goods (project lots + no-project orders). Guarded by canViewMyOrders. */}
-                <Route path="/my-orders" element={<MyOrdersPage user={user} showToast={showToast} />} />
+                {/* การเงินนำเข้า (spec 0016): import edits, ceo and account read. Guarded by canViewImportTreasury in PATH_GUARDS. */}
+                <Route path="/import-treasury" element={<ImportTreasuryPage user={user} showToast={showToast} />} />
+                {/* The old งานคลัง address: the warehouse works from การขนส่ง now. */}
+                <Route path="/warehouse" element={<Navigate to="/fulfilment" replace />} />
+                {/* การขนส่ง for the sales team: นำของเข้า = their incoming goods (MyOrdersPage), ส่งของออก = the warehouse queue, read only. Guarded by canViewMyOrders. */}
+                <Route path="/my-orders" element={<ShippingPage user={user} showToast={showToast} sales />} />
                 {/* One shipment round (N02/ND2): steps with real dates, shipment facts, the IRs on it. */}
                 <Route
                   path="/fulfilment/rounds/:id"
                   element={<ShipmentRoundPage user={user} showToast={showToast} />}
                 />
+                {/* One delivery round to the customer (spec 0015 S4, RV6): request, history, files. Import's inbound round above is untouched. */}
+                <Route path="/shipping/rounds/:rid" element={<ShippingRoundPage user={user} showToast={showToast} />} />
                 {/* Import's OWN per-deal page (GET /api/import/deals/{id}). Import is refused the whole-deal /tickets/:id, so
                  * this is where its deal links land. Guarded by canViewImportDeal (import/ceo) in PATH_GUARDS. */}
                 <Route
@@ -550,6 +597,7 @@ export function App() {
                   element={<CommissionPage user={user} showToast={showToast} />}
                 />
                 {/* Account's money-lifecycle worklist (Account role-scoped views). */}
+                <Route path="/payment-slips" element={<PaymentSlipsPage user={user} />} />
                 <Route
                   path="/finance"
                   element={<AccountFinancePage user={user} showToast={showToast} />}

@@ -7,6 +7,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.time.Instant;
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -17,8 +18,10 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import th.co.glr.hr.auth.DivisionAccessPolicy;
 import th.co.glr.hr.auth.DealEntryAccess;
 import th.co.glr.hr.auth.EmployeeAuthRepository;
+import th.co.glr.hr.auth.MoneyRecorder;
 import th.co.glr.hr.auth.OversightReader;
 import th.co.glr.hr.auth.UserPrincipal;
 import th.co.glr.hr.auth.WarehouseStaff;
@@ -56,7 +59,8 @@ public class TicketService {
     // "Sales declares, CEO may correct/override" (S18 is Sales's).
     // DERIVED from the two sets canDeclareStockCoverage actually tests ({@link #CEO_ROLES} +
     // {@link #SALES_ROLES}), never hand-written, so it cannot silently drift from them if either is
-    // ever changed. It is only the first of two gates: passing this set says "your role could declare
+    // ever changed. requireRole also admits an all-documents grant holder against this set, and
+    // canDeclareStockCoverage lets her through on every deal. It is only the first of two gates: passing this set says "your role could declare
     // on SOME deal", not "on THIS one" — a sales rep still has to own the deal. See requireViewAccess
     // for the same two-stage role-then-row shape.
     private static final Set<String> STOCK_DECLARATION_ROLES =
@@ -64,7 +68,7 @@ public class TicketService {
             .collect(Collectors.toUnmodifiableSet());
     // Per-item stock-commission weighting (V148): a DIFFERENT gate from STOCK_DECLARATION_ROLES
     // above, deliberately. qty_from_stock is the rep's own DECLARATION ("Sales
-    // declares" -- canDeclareStockCoverage excludes sales_manager from that gate on purpose, even
+    // declares" -- canDeclareStockCoverage excludes sales_manager oversight from that gate on purpose, even
     // though requireDealOwnership would otherwise grant it, because that write feeds the OWNING
     // rep's own commission input). This multiplier is the opposite direction: a manager APPROVING
     // a weight against a rep's commission input -- the same oversight role sales_manager already
@@ -74,26 +78,10 @@ public class TicketService {
     private static final Set<String> ITEM_WEIGHT_ROLES = Set.of("sales_manager", "ceo");
     // Money-receipt confirmations belong to ฝ่ายบัญชี (accounting), with CEO as fallback.
     private static final Set<String> ACCOUNT_ROLES = Set.of("account", "ceo");
-    // ยืนยันรับมัดจำ (confirmDepositPaid) is account ONLY —
-    // the CEO fallback ACCOUNT_ROLES still grants SET_BILLING (and read access generally) but is
-    // deliberately NOT extended here. Its own constant rather than reusing ACCOUNT_ROLES, so a
-    // future widening of ACCOUNT_ROLES cannot silently re-grant this one back to the CEO. Also NOT
-    // the same literal object as CLOSE_CONFIRM_ROLES or PAYMENT_RECORD_ROLES below even though all
-    // three happen to read Set.of("account") today — each constant exists for an unrelated reason
-    // (see each one's own Javadoc) and all must be free to diverge independently.
-    private static final Set<String> DEPOSIT_CONFIRM_ROLES = Set.of("account");
-    // Recording ANY payment — RECORD_PAYMENT (deposit
-    // or balance receipts alike, see recordPaymentInternal's PAYMENT_RECEIPT_KINDS) and
-    // FINAL_PAYMENT (confirmFinalPayment, which either calls recordPaymentInternal directly or
-    // advances payment_status straight to FULLY_PAID when nothing is outstanding) — is account
-    // ONLY. The CEO fallback ACCOUNT_ROLES is deliberately NOT extended here, same reasoning as
-    // DEPOSIT_CONFIRM_ROLES: a future widening of ACCOUNT_ROLES must not silently re-grant payment
-    // recording to the CEO. Every other role (sales/sales_manager/import, including the owning
-    // rep) is refused too — recording money received was never a sales-side action.
-    private static final Set<String> PAYMENT_RECORD_ROLES = Set.of("account");
+    // Recording money received (deposit, payments, final payment, deposit edit): account or a Sales Support grant holder, never the CEO.
     // Placing ONE row of account's uploaded Express receipts file on a deal (spec 2026-11-15 §7.8): ACCOUNT ONLY
     // (review H2/H3 — the CEO, who approves and closes deals, does not also put cash on them; no sales role attaches
-    // money). A separate constant from PAYMENT_RECORD_ROLES because the two may diverge (they hold the same set today).
+    // money).
     private static final Set<String> EXPRESS_RECEIPT_ROLES = Set.of("account");
     // Step 1 of the three-party close. Do not "fix" this by reusing ACCOUNT_ROLES. Deliberately EXCLUDES ceo,
     // unlike ACCOUNT_ROLES: the CEO signs the second half (verifyClose), so letting them sign the first half too
@@ -247,6 +235,13 @@ public class TicketService {
      */
     public Page<TicketSummaryDto> listPage(String status, String salesStage, LocalDate movementFrom,
                                            LocalDate movementTo, String fold, UserPrincipal actor, PageRequest page) {
+        return listPage(status, salesStage, movementFrom, movementTo, fold, null, actor, page);
+    }
+
+    /** @param q optional text typed in the top-bar search; trimmed, capped at 100 characters, blank means none. */
+    public Page<TicketSummaryDto> listPage(String status, String salesStage, LocalDate movementFrom,
+                                           LocalDate movementTo, String fold, String q, UserPrincipal actor, PageRequest page) {
+        String search = q == null || q.isBlank() ? null : q.strip().substring(0, Math.min(q.strip().length(), 100));
         boolean reader = oversightReader(actor);
         if (!reader) {
             requireRole(actor, VIEWER_ROLES);
@@ -268,20 +263,20 @@ public class TicketService {
             // Capped at PageRequest.MAX_SIZE orders; `total` then carries the real count so the client can see the cut.
             List<TicketSummaryDto> all = forRole(
                 tickets.findSummaries(status, salesStage, createdByFilter, actor.role(),
-                    new PageRequest(0, PageRequest.MAX_SIZE), movementFrom, movementTo),
+                    new PageRequest(0, PageRequest.MAX_SIZE), movementFrom, movementTo, search),
                 actor.role(), reader);
             List<TicketSummaryDto> folded = foldProjects(all);
             int total = all.size() < PageRequest.MAX_SIZE ? folded.size()
-                : Math.max(folded.size(), tickets.countSummaries(status, salesStage, createdByFilter, actor.role()));
+                : Math.max(folded.size(), tickets.countSummaries(status, salesStage, createdByFilter, actor.role(), search));
             return new Page<>(folded, 0, Math.max(folded.size(), 1), total);
         }
         List<TicketSummaryDto> rows =
-            forRole(tickets.findSummaries(status, salesStage, createdByFilter, actor.role(), page, movementFrom, movementTo),
+            forRole(tickets.findSummaries(status, salesStage, createdByFilter, actor.role(), page, movementFrom, movementTo, search),
                 actor.role(), reader);
         // Skip the COUNT round-trip when the whole result set fits on page 0.
         int total = (page.page() == 0 && rows.size() < page.size())
             ? rows.size()
-            : tickets.countSummaries(status, salesStage, createdByFilter, actor.role());
+            : tickets.countSummaries(status, salesStage, createdByFilter, actor.role(), search);
         return new Page<>(rows, page.page(), page.size(), total);
     }
 
@@ -539,7 +534,7 @@ public class TicketService {
         if (ownerId != actor.id()) {
             // Owner/keyer split (2026-11-05): the chosen owner must be someone who could have entered
             // this deal themselves: the SAME eligible set the เจ้าของงาน picker lists (active sales
-            // division members + can_create_quotation holders).
+            // division members + CREATE_QUOTATION holders).
             boolean eligible = tickets.isEligibleDealOwner(ownerId);
             if (!eligible) {
                 throw new ApiException(HttpStatus.BAD_REQUEST, "ผู้ที่เลือกไม่สามารถเป็นเจ้าของงานได้");
@@ -962,10 +957,10 @@ public class TicketService {
             "ฝ่ายบัญชียืนยันพร้อมปิดงาน — รอ CEO ตรวจสอบ");
         // Hand-off: the CEO's verification is the next (and last) step.
         notifications.notifyByRoleAtLink("ceo", TicketEventKind.CLOSE_READY_FOR_CEO,
-            "ฝ่ายบัญชี (" + actor.name() + ") ยืนยันว่าดีลนี้รับเงินครบและพร้อมปิดแล้ว\n"
+            "ฝ่ายบัญชี (" + actor.name() + ") ยืนยันว่างานนี้รับเงินครบและพร้อมปิดแล้ว\n"
                 + DealNoticeText.dealLabel(s.code(), s.customerName())
                 + (s.amountPayable() == null ? "" : " · ยอดรวม " + ThaiText.money(s.amountPayable()) + " บาท")
-                + "\nสิ่งที่ต้องทำต่อ: ตรวจสอบและยืนยันปิดดีล",
+                + "\nสิ่งที่ต้องทำต่อ: ตรวจสอบและยืนยันปิดงาน",
             "/tickets/" + ticketId);
         return requireTicket(ticketId);
     }
@@ -1001,13 +996,13 @@ public class TicketService {
         String label = DealNoticeText.dealLabel(s.code(), s.customerName());
         if ("ceo".equals(actor.role())) {
             notifications.notifyByRoleAtLink("account", TicketEventKind.CLOSE_CONFIRMATION_REVOKED,
-                "CEO (" + actor.name() + ") ถอนการยืนยันพร้อมปิดดีลแล้ว" + suffix + "\n" + label
-                    + "\nสิ่งที่ต้องทำต่อ: ตรวจสอบเหตุผล แล้วยืนยันพร้อมปิดดีลใหม่เมื่อพร้อม",
+                "CEO (" + actor.name() + ") ถอนการยืนยันพร้อมปิดงานแล้ว" + suffix + "\n" + label
+                    + "\nสิ่งที่ต้องทำต่อ: ตรวจสอบเหตุผล แล้วยืนยันพร้อมปิดงานใหม่เมื่อพร้อม",
                 "/finance/deals/" + ticketId, actor.id());
         } else {
             notifications.notifyByRoleAtLink("ceo", TicketEventKind.CLOSE_CONFIRMATION_REVOKED,
-                "ฝ่ายบัญชี (" + actor.name() + ") ถอนการยืนยันพร้อมปิดดีลแล้ว" + suffix + "\n" + label
-                    + "\nแจ้งเพื่อทราบ ยังไม่ต้องตรวจสอบปิดดีล — รอฝ่ายบัญชียืนยันใหม่",
+                "ฝ่ายบัญชี (" + actor.name() + ") ถอนการยืนยันพร้อมปิดงานแล้ว" + suffix + "\n" + label
+                    + "\nแจ้งเพื่อทราบ ยังไม่ต้องตรวจสอบปิดงาน — รอฝ่ายบัญชียืนยันใหม่",
                 "/tickets/" + ticketId, actor.id());
         }
         return requireTicket(ticketId);
@@ -1034,7 +1029,7 @@ public class TicketService {
         tickets.updateLifecycle(ticketId, DealLifecycle.COMPLETED);
         // FYI to the rep and account that the CEO closed it. (Commission is keyed to the CLOSED_PAID
         // stage, not to this close, so the message makes no commission claim.)
-        String closed = "CEO (" + actor.name() + ") ตรวจสอบและปิดดีลเรียบร้อยแล้ว\n"
+        String closed = "CEO (" + actor.name() + ") ตรวจสอบและปิดงานเรียบร้อยแล้ว\n"
             + DealNoticeText.dealLabel(s.code(), s.customerName()) + "\n" + DealNoticeText.FYI;
         if (s.createdById() != actor.id()) {
             notifications.notifyEmployeeAtLink(s.createdById(), TicketEventKind.DEAL_CLOSED, closed, "/tickets/" + ticketId);
@@ -1060,7 +1055,20 @@ public class TicketService {
         TicketSummaryDto s = loadAndVerifyStatus(ticketId, TicketStatus.QUOTATION_ISSUED);
         requireActive(s);
         requireOwner(s, actor);
-        return applyCustomerConfirmation(ticketId, s, quotationNumber, quotationDepositPercent, actor);
+        TicketDto confirmed = applyCustomerConfirmation(ticketId, s, quotationNumber, quotationDepositPercent, actor);
+        return s.paymentStatus() == null ? catchUpPayments(ticketId, actor) : confirmed;
+    }
+
+    /**
+     * Money recorded before the order was confirmed leaves {@code payment_status} null, so the status walks to what the
+     * receipts on file already cover as the last step of a first confirmation (after the deposit policy has settled).
+     * Public for the callers of {@link #confirmCustomerForPromotedQuotation}: the rep's confirm, {@code OrderAutoConfirm}
+     * and {@code PrePortal} (whose confirm switches the policy after the entry point has returned).
+     */
+    @Transactional
+    public TicketDto catchUpPayments(long ticketId, UserPrincipal actor) {
+        reconcilePaymentStatus(ticketId, actor, true);
+        return requireTicket(ticketId);
     }
 
     /**
@@ -1072,7 +1080,7 @@ public class TicketService {
      *
      * <p><strong>Why a second entry point instead of calling {@link #confirmCustomer}:</strong>
      * that method's gate is sales-role AND deal-owner only. Promotion's audience is wider
-     * — the owning rep, any {@code sales_manager}, or a {@code can_create_quotation} grantee
+     * — the owning rep, any {@code sales_manager}, or a {@code CREATE_QUOTATION} grantee
      * (the same audience that may write the direct quotation, {@code
      * DealQuotationService#requireEditAccess}) — and a sales_manager promoting a rep's approved
      * quotation would otherwise hit {@link #confirmCustomer}'s owner 403 halfway through the
@@ -1100,6 +1108,7 @@ public class TicketService {
         TicketSummaryDto s = anyOpenStatus ? requireTicket(ticketId).summary()
             : loadAndVerifyStatus(ticketId, TicketStatus.QUOTATION_ISSUED);
         requireActive(s);
+        // No payment catch up here: the callers run it once the confirm is final (an old deal's policy is switched after).
         return applyCustomerConfirmation(ticketId, s, quotationNumber, quotationDepositPercent, actor);
     }
 
@@ -1142,12 +1151,16 @@ public class TicketService {
             // Hand-off: no deposit notice will ever reach account for this order, so say so once.
             if (firstConfirmation) {
                 notifications.notifyByRoleAtLink("account", TicketEventKind.ORDER_CONFIRMED_NO_DEPOSIT,
-                    "ลูกค้ายืนยันคำสั่งซื้อแล้ว และดีลนี้ไม่เก็บเงินมัดจำ จึงจะไม่มีใบแจ้งรับมัดจำ\n"
+                    "ลูกค้ายืนยันคำสั่งซื้อแล้ว และงานนี้ไม่เก็บเงินมัดจำ จึงจะไม่มีใบแจ้งรับมัดจำ\n"
                         + DealNoticeText.dealLabel(confirmed.code(), confirmed.customerName())
                         + "\nแจ้งเพื่อทราบ ยอดเต็มจะเรียกเก็บด้วยใบแจ้งหนี้เมื่อสินค้าพร้อมส่ง",
                     "/finance/deals/" + ticketId);
             }
             routeAllStockDealToDelivery(ticketId, actor);
+            // A deposit waived by approval before the order was confirmed: straight to รอส่ง, as decideDepositWaiver does.
+            if (tickets.latestDepositWaiver(ticketId).filter(w -> "APPROVED".equals(w.status())).isPresent()) {
+                autoAdvanceStage(requireTicket(ticketId).summary(), DealStage.DELIVERY_SCHEDULING, actor);
+            }
         }
         return requireTicket(ticketId);
     }
@@ -1160,7 +1173,7 @@ public class TicketService {
      * {@code DealQuotationService#undoOrderConfirmation}, reverses a system flip and the next confirmation re-applies it).
      *
      * <p>A policy a person chose ({@link #waiveDeposit}: WAIVED, CREDIT_CUSTOMER, or a typed
-     * NOT_REQUIRED) is never touched, and nothing moves once a deposit notice is out. Both are
+     * NOT_REQUIRED) is never touched, nor is a policy saying the deposit was taken outside the portal, and nothing moves once a deposit notice is out. All are
      * enforced by the repository's compare-and-set ({@link TicketRepository
      * #syncDepositPolicyFromQuotation}), which also loses cleanly to a waiver that commits first:
      * 0 rows, no event. A null percent (a legacy quotation) changes nothing.
@@ -1238,7 +1251,7 @@ public class TicketService {
             + DealNoticeText.dealLabel(s.code(), s.customerName()) + "\nแจ้งเพื่อทราบ ไม่ต้องดำเนินการ";
         java.util.Set<Long> direct = new java.util.LinkedHashSet<>();
         direct.addAll(WarehouseStaff.managerRecipientIds(employeeAuth));
-        direct.addAll(notifications.taxInvoiceIssuerIds());
+        direct.addAll(th.co.glr.hr.auth.TaxInvoiceIssuer.withPlanner(notifications.taxInvoiceIssuerIds(), employeeAuth));
         direct.remove(actor.id());
         direct.forEach(id -> notifications.notifyEmployeeAtLink(id, PRE_PORTAL_NOTICE, message, "/tickets/" + ticketId));
         long[] skip = java.util.stream.LongStream.concat(java.util.stream.LongStream.of(actor.id()),
@@ -1274,88 +1287,149 @@ public class TicketService {
 
     @Transactional
     public TicketDto confirmDepositPaid(long ticketId, UserPrincipal actor, boolean confirmPossibleDuplicate) {
-        // Account only — see DEPOSIT_CONFIRM_ROLES's own Javadoc for why this is not
-        // ACCOUNT_ROLES (which would still let the CEO through).
-        requireRole(actor, DEPOSIT_CONFIRM_ROLES);
+        return confirmDepositPaid(ticketId, actor, confirmPossibleDuplicate, null);
+    }
+
+    /** How far over the deal's payable a received deposit may take the deal without the overpayment confirm (a 100%
+     * deposit paid a few satang over). Never a limit on the amount itself (Ploy 12-01: any amount above 0). */
+    static final BigDecimal DEPOSIT_RECEIVED_TOLERANCE = BigDecimal.ONE;
+
+    /** {@code receivedAmount}: what accounting actually received, any amount above 0 (Ploy 12-01); null records the
+     * notice's total as before. Correctable afterwards with {@link #editDepositAmount}. */
+    @Transactional
+    public TicketDto confirmDepositPaid(long ticketId, UserPrincipal actor, boolean confirmPossibleDuplicate,
+                                        BigDecimal receivedAmount) {
+        return confirmDepositPaid(ticketId, actor, confirmPossibleDuplicate, receivedAmount, null);
+    }
+
+    /** {@code receivedAt}: when the money came in (the slip's date); null = now. */
+    @Transactional
+    public TicketDto confirmDepositPaid(long ticketId, UserPrincipal actor, boolean confirmPossibleDuplicate,
+                                        BigDecimal receivedAmount, Instant receivedAt) {
+        requireMoneyRecorder(ticketId, actor);
         requireAccountScope(ticketId, actor);
-        // Lock before the DEPOSIT_NOTICE_ISSUED check: two concurrent confirms must not both pass it and record two receipts.
+        // Lock before the already-confirmed check: two concurrent confirms must not both pass it and record two receipts.
         tickets.lockTicketForUpdate(ticketId);
         TicketDto ticket = requireTicket(ticketId);
         TicketSummaryDto s = ticket.summary();
         requireActive(s);
-        if (!"DEPOSIT_NOTICE_ISSUED".equals(s.paymentStatus())) {
-            throw new ApiException(HttpStatus.CONFLICT, "ต้องออกใบแจ้งรับมัดจำก่อนจึงจะยืนยันรับชำระมัดจำได้");
+        if (PaymentTrack.DEPOSIT_PAID.equals(s.paymentStatus())
+                || PaymentTrack.AWAITING_FINAL_PAYMENT.equals(s.paymentStatus())
+                || PaymentTrack.FULLY_PAID.equals(s.paymentStatus())
+                || (s.paymentStatus() == null && tickets.hasDepositConfirmReceipt(ticketId))) {
+            throw new ApiException(HttpStatus.CONFLICT, "ยืนยันรับมัดจำไปแล้ว");
         }
         var notice = tickets.latestIssuedDepositNotice(ticketId).orElse(null);
-        // The deal payable is VAT-inclusive, so the receipt is the notice's total_payable
-        // (deposit + VAT), not the pre-VAT deposit_amount.
-        BigDecimal amount = notice != null && notice.totalPayable() != null
-            ? notice.totalPayable()
-            : payableAmount(ticket).multiply(new BigDecimal("0.50"));
+        // The deal payable is VAT-inclusive, so with a notice the receipt defaults to its total_payable (deposit + VAT),
+        // not the pre-VAT deposit_amount. With no notice the amount received must be typed.
+        BigDecimal noticeAmount = notice != null ? notice.totalPayable() : null;
+        BigDecimal amount = noticeAmount;
+        String note = "ยืนยันรับมัดจำ";
+        if (receivedAmount != null) {
+            BigDecimal received = receivedAmount.setScale(2, java.math.RoundingMode.HALF_UP);
+            if (received.signum() <= 0) {
+                throw new ApiException(HttpStatus.BAD_REQUEST, "ยอดที่รับจริงต้องมากกว่า 0");
+            }
+            note = depositConfirmNote(received, noticeAmount);
+            amount = received;
+        } else if (noticeAmount == null) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "ต้องระบุยอดที่รับจริง");
+        }
         if (amount.signum() <= 0) {
             throw new ApiException(HttpStatus.CONFLICT,
                 "ไม่พบยอดมัดจำสำหรับบันทึกรับชำระ");
         }
+        // A surplus inside the tolerance (a 100% deposit paid a few satang over) is this same deposit, not an
+        // overpayment to acknowledge; the note above already says what came in.
+        // Only while the deal as a whole ends up under 1 baht over its payable: the shared writer's override covers the
+        // deal's whole excess, so receipts already over the payable are refused as before, never waved through here.
+        boolean surplusWithinTolerance = noticeAmount != null && amount.compareTo(noticeAmount) > 0
+            && nullToZero(tickets.sumPaid(ticketId)).add(amount).subtract(payableAmount(ticket))
+                .compareTo(DEPOSIT_RECEIVED_TOLERANCE) < 0;
         RecordPaymentRequest request = new RecordPaymentRequest(
-            "DEPOSIT", amount, null, "ยืนยันรับมัดจำ", notice != null ? notice.id() : null, null, false);
+            "DEPOSIT", amount, receivedAt, note, notice != null ? notice.id() : null, null, surplusWithinTolerance);
         return recordPaymentInternal(ticketId, request, actor, confirmPossibleDuplicate);
     }
 
-    /**
-     * The deposit/status readiness gate an import request must clear before it may be issued —
-     * kept in one place (V184) so {@link ImportRequestService
-     * } (the per-factory stored aggregate's {@code issue}) can share EXACTLY this rule rather than
-     * re-deriving it in a sibling package, the same "one predicate, never two copies" discipline this
-     * class already applies elsewhere (e.g. the other action predicates documents it for itself).
-     *
-     * <p>Deliberately does NOT include the {@code fulfillmentStatus == null} check that sits
-     * beside this in {@link #issueImportRequest} — that check means "never restart an in-flight
-     * DEAL-level fulfilment track", which makes sense for the legacy one-shot deal-level IR but not
-     * for a per-factory issue: a deal's second, third, ... factory is issued perfectly legitimately
-     * while {@code fulfillment_status} already reads {@code IR_ISSUED} from the first. Callers that DO
-     * need that narrower rule (this method, the other action predicates) apply it themselves on top.
-     */
-    public void requireImportRequestIssuable(TicketSummaryDto s) {
-        requireImportRequestIssuable(s, false);
+    /** The ยืนยันรับมัดจำ receipt's note; it also names the receipt {@link TicketRepository#editableDepositReceipt} finds. */
+    private static String depositConfirmNote(BigDecimal received, BigDecimal noticeTotal) {
+        return noticeTotal == null || received.compareTo(noticeTotal) == 0 ? "ยืนยันรับมัดจำ"
+            : "ยืนยันรับมัดจำ (รับจริง " + ThaiText.money(received) + " จากยอดแจ้ง " + ThaiText.money(noticeTotal) + " บาท)";
+    }
+
+    /** What {@link #editDepositAmount} changed, for the caller's audit row. */
+    public record DepositAmountEdit(long receiptId, BigDecimal before, BigDecimal after) {}
+
+    /** True while account may still correct the deal's ยืนยันรับมัดจำ receipt: the gates {@link #editDepositAmount} checks. */
+    public boolean depositAmountEditable(long ticketId, TicketSummaryDto s) {
+        return DealLifecycle.ACTIVE.equals(s.lifecycle()) && tickets.isInAccountScope(ticketId)
+            && tickets.editableDepositReceipt(ticketId).isPresent();
     }
 
     /**
-     * @param allowAdvancedPayment (REVIEW ROUND 2, S-C) {@code false} keeps the ORIGINAL gate — the
-     *      three states this method has always accepted, unchanged — for the deal's very-first-IR
-     *      semantics: the narrow overload above (once used by the now-closed one-shot
-     *      {@link #issueImportRequest}) stays the first-IR gate, since "the deal's FIRST IR may issue" is a
-     *      narrower question than "may THIS factory's IR issue" once a deal can have several. {@code
-     *      true} — used ONLY by {@link th.co.glr.hr.importrequest.ImportRequestService#issue}, the
-     *      per-factory STORED path — WIDENS {@code depositReady} to any payment status AT OR AFTER
-     *      deposit-ready ({@code AWAITING_FINAL_PAYMENT}, {@code FULLY_PAID} too): a deal's second,
-     *      third, ... factory's first issue, or ANY factory's revision issue, must not be blocked
-     *      just because the customer finished paying the REST of the deal in the meantime — the
-     *      original three-state gate was written back when one deal had at most one IR ever, so
-     *      "payment has since moved past deposit" could only mean the deal's ONE IR was already long
-     *      issued; per-factory, it can just as easily mean a LATER factory has not been touched yet.
+     * Accounting corrects the amount on the deal's ยืนยันรับมัดจำ receipt (Ploy 12-01): account only, any amount above 0,
+     * until a remaining-balance invoice is issued (its amount was worked out from this deposit). The balance follows
+     * from the receipts; the stage and payment status never move back, so a cut that would leave a FULLY_PAID deal short
+     * is refused. The edit is a PAYMENT_RECORDED event on the
+     * receipt (old and new amount); the caller writes the audit row.
      */
-    public void requireImportRequestIssuable(TicketSummaryDto s, boolean allowAdvancedPayment) {
-        // DEPOSIT_PAID is also acceptable: the customer often pays (and accounting
-        // confirms) before import gets to the IR — requiring DEPOSIT_NOTICE_ISSUED
-        // exactly deadlocked the fulfillment track in that ordering.
-        //
-        // Rule 5 (payment-track state machine): null is no longer treated as "deposit bypassed"
-        // here — null may only ever advance to CUSTOMER_CONFIRMED, so a bypass-policy deal must
-        // have actually reached CUSTOMER_CONFIRMED (via confirmCustomer) before an IR can issue.
-        // This is a deliberate behaviour change; see the branch report.
-        // One deposit predicate: a notice issued, or depositSettled (paid / no-deposit); the paid-further states
-        // (AWAITING_FINAL_PAYMENT, FULLY_PAID) count only with allowAdvancedPayment.
-        boolean paidFurther = PaymentTrack.AWAITING_FINAL_PAYMENT.equals(s.paymentStatus())
-            || PaymentTrack.FULLY_PAID.equals(s.paymentStatus());
-        boolean depositReady = PaymentTrack.DEPOSIT_NOTICE_ISSUED.equals(s.paymentStatus())
-            || (depositSettled(s) && (allowAdvancedPayment || !paidFurther));
-        // Gated on the deposit ALONE: the ticket's legacy status is not
-        // required to be quotation_issued — the redesigned pricing chain does not always
-        // advance it, and a deal whose deposit is in hand must be able to import.
-        if (!depositReady) {
-            throw new ApiException(HttpStatus.CONFLICT,
-                "ออกใบขอซื้อ (IR) ได้เฉพาะเมื่อรับชำระมัดจำแล้ว (หรือได้รับการยกเว้นมัดจำ) เท่านั้น");
+    @Transactional
+    public DepositAmountEdit editDepositAmount(long ticketId, UserPrincipal actor, BigDecimal newAmount) {
+        requireMoneyRecorder(ticketId, actor);
+        requireAccountScope(ticketId, actor);
+        tickets.lockTicketForUpdate(ticketId);
+        TicketDto ticket = requireTicket(ticketId);
+        TicketSummaryDto s = ticket.summary();
+        requireActive(s);
+        // Checked after rounding: 0.001 rounds to 0.00, which the receipt's amount > 0 check would refuse with a 500.
+        BigDecimal amount = newAmount == null ? null : newAmount.setScale(2, java.math.RoundingMode.HALF_UP);
+        if (amount == null || amount.signum() <= 0) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "ยอดที่รับจริงต้องมากกว่า 0");
         }
+        var receipt = tickets.editableDepositReceipt(ticketId).orElseThrow(() -> new ApiException(HttpStatus.CONFLICT,
+            "แก้ยอดรับมัดจำไม่ได้แล้ว: ออกใบแจ้งหนี้ส่วนที่เหลือแล้ว หรือยังไม่ได้ยืนยันรับมัดจำ"));
+        BigDecimal delta = amount.subtract(receipt.amount());
+        if (delta.signum() == 0) {
+            return new DepositAmountEdit(receipt.receiptId(), receipt.amount(), amount);
+        }
+        boolean wasFullyPaid = PaymentTrack.FULLY_PAID.equals(s.paymentStatus());
+        BigDecimal payable = payableAmount(ticket);
+        BigDecimal newPaid = nullToZero(tickets.sumPaid(ticketId)).add(delta);
+        if (newPaid.signum() < 0) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "ยอดรับชำระสุทธิห้ามติดลบ");
+        }
+        // The payment status never moves back (Ploy 12-01), so a cut may not leave a FULLY_PAID deal short: the
+        // document chain and the tax-invoice void read that flag, not the ledger.
+        if (wasFullyPaid && delta.signum() < 0 && newPaid.compareTo(payable) < 0) {
+            throw new ApiException(HttpStatus.CONFLICT,
+                "งานนี้ชำระครบแล้ว ลดยอดมัดจำจนยอดรับไม่ครบไม่ได้ (ยอดที่ต้องชำระ " + ThaiText.money(payable) + " บาท)");
+        }
+        if (delta.signum() > 0 && newPaid.subtract(payable).compareTo(DEPOSIT_RECEIVED_TOLERANCE) >= 0) {
+            throw new ApiException(HttpStatus.BAD_REQUEST,
+                "ยอดนี้ทำให้รับชำระเกินยอดที่ต้องชำระ (" + ThaiText.money(payable) + " บาท)");
+        }
+        tickets.updateDepositReceiptAmount(receipt.receiptId(), amount, depositConfirmNote(amount, receipt.noticeTotal()));
+        if (receipt.expectedDeltas() != null) {
+            // Exactly what this receipt did is undone, then the new amount fills the rows again: allocations from other
+            // receipts are never touched, and an amount the rows never took is not taken back off them.
+            tickets.reverseExpectedDeltas(ticketId, receipt.receiptId(), receipt.expectedDeltas());
+            tickets.applyReceiptRecordingDeltas(ticketId, "DEPOSIT", amount, null, receipt.receiptId());
+        } else if (delta.signum() > 0) {
+            // ponytail: a receipt confirmed before V254 has no stored allocation, so a raise fills the rows and a cut
+            // leaves them (which rows it funded is unknown). Only v2.18.0's few confirms are like this.
+            tickets.applyReceiptToExpectedPayments(ticketId, "DEPOSIT", delta, null, receipt.receiptId());
+        }
+        tickets.addEventWithDocument(ticketId, actor.id(), actor.name(), TicketEventKind.PAYMENT_RECORDED,
+            s.status(), s.status(),
+            "แก้ยอดรับมัดจำจาก " + ThaiText.money(receipt.amount()) + " เป็น " + ThaiText.money(amount) + " บาท",
+            RelatedDocumentType.PAYMENT_RECEIPT, receipt.receiptId());
+        // Forward only: a raise may complete the deal; a cut never moves the payment status back (Ploy 12-01).
+        reconcilePaymentStatus(ticketId, actor, true);
+        TicketSummaryDto after = requireTicket(ticketId).summary();
+        if (!wasFullyPaid && PaymentTrack.FULLY_PAID.equals(after.paymentStatus())) {
+            notifyRepOfFullyPaid(after, payable, actor);
+        }
+        return new DepositAmountEdit(receipt.receiptId(), receipt.amount(), amount);
     }
 
     /**
@@ -1423,9 +1497,8 @@ public class TicketService {
      * otherwise skip it entirely and the imported remainder could never become deliverable. For
      * exactly that one status this method writes the {@code GOODS_RECEIVED} event and a forward-only
      * advance to ขั้น 13 — no fulfilment-status write; the payment track moves DEPOSIT_PAID to AWAITING_FINAL_PAYMENT with its
-     * event, as {@code applyGoodsReceived} does — so {@code TicketRepository#hasReceivedGoods} flips true and {@code
-     * TicketService#warehouseDeliveryAvailable} lets the remainder be delivered, without disturbing a
-     * delivery that is already under way. {@code FULLY_DELIVERED} needs no write at all: the deal is
+     * event, as {@code applyGoodsReceived} does — so {@code TicketRepository#hasReceivedGoods} flips true,
+     * without disturbing a delivery that is already under way. {@code FULLY_DELIVERED} needs no write at all: the deal is
      * already fully delivered, so there is nothing left to unlock.
      *
      * <p><strong>Not a controller entry point</strong> — same contract as {@link
@@ -1625,10 +1698,8 @@ public class TicketService {
      * because the method name is on the API contract ({@link TicketController}) and mirrored in
      * {@code frontend/src/api/mockApi.js} under a contract test.
      *
-     * <p><strong>Stage floor.</strong> Because nothing corroborates the claim, and
-     * because full coverage reroutes the deal (below: {@code FROM_STOCK} plus a jump to {@code
-     * DELIVERY_SCHEDULING}, which in turn blocks {@link #issueImportRequest}), a declaration is
-     * refused below {@link DealStage#ORDER_RECEIVED} — see {@link #stockCoverageStageReached}.
+     * <p>No stage floor (spec 0024): the declaration works on any active deal. A deal not confirmed yet has its order
+     * confirmed first by the controller ({@code OrderAutoConfirm}), because the lines come from the quotation.
      *
      * <p><strong>Authorisation: CEO only.</strong> The owning rep declares through the stage-10
      * "จัดซื้อสินค้า" dialog ({@link #decideProcurementSource}) or a direct quotation's จากสต็อก tick;
@@ -1656,10 +1727,6 @@ public class TicketService {
         TicketDto ticket = requireTicketLocked(ticketId);
         TicketSummaryDto s = ticket.summary();
         requireActive(s);
-        if (!stockCoverageStageReached(s)) {
-            throw new ApiException(HttpStatus.CONFLICT,
-                "ประกาศสินค้าจากสต็อกได้หลังจากยืนยันคำสั่งซื้อของลูกค้าแล้วเท่านั้น (ตั้งแต่ขั้นตอน ORDER_RECEIVED)");
-        }
         List<StockReservationRequest.Line> lines = request == null ? List.of() : request.lines();
         if (lines == null || lines.isEmpty()) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "ต้องระบุรายการสินค้า");
@@ -1693,8 +1760,7 @@ public class TicketService {
         TicketSummaryDto s = ticket.summary();
         boolean legacy = tickets.isLegacyStockSourceDeal(ticketId);
         Instant decidedAt = tickets.findProcurementSourceDecidedAt(ticketId).orElse(null);
-        boolean editable = legacy && decidedAt == null && decisionStageOpen(s)
-            && STOCK_DECLARATION_ROLES.contains(actor.role()) && canDeclareStockCoverage(s, actor);
+        boolean editable = legacy && decidedAt == null && decisionStageOpen(s) && canDeclareStockCoverage(s, actor);
         String number = tickets.findOrderConfirmedQuotationId(ticketId)
             .flatMap(id -> tickets.quotationNumber(id)).orElse(null);
         List<ProcurementSourceDto.Line> lines = ticket.items().stream()
@@ -1719,10 +1785,6 @@ public class TicketService {
             throw new ApiException(HttpStatus.FORBIDDEN, "ไม่มีสิทธิ์เข้าถึงรายการนี้");
         }
         requireActive(s);
-        if (!stockCoverageStageReached(s)) {
-            throw new ApiException(HttpStatus.CONFLICT,
-                "เลือกที่มาสินค้าได้หลังจากยืนยันคำสั่งซื้อของลูกค้าแล้วเท่านั้น (ตั้งแต่ขั้นตอน ORDER_RECEIVED)");
-        }
         if (s.fulfillmentStatus() != null) {
             throw new ApiException(HttpStatus.CONFLICT, "เลือกที่มาสินค้าของงานนี้แล้ว แก้ไขไม่ได้");
         }
@@ -1754,7 +1816,7 @@ public class TicketService {
             Map<Long, BigDecimal> merged = new LinkedHashMap<>();
             lines.forEach(l -> merged.put(l.itemId(), l.qtyFromStock()));
             boolean leavesTheImportAxis = routeAllStockDealToDelivery(s, ticket.items(), merged, actor);
-            if (SALES_ROLES.contains(actor.role()) && wanted.containsValue(true)) {
+            if (!CEO_ROLES.contains(actor.role()) && wanted.containsValue(true)) {
                 notifySalesManagerOfRepDeclaration(s, actor, merged, ticket.items(), leavesTheImportAxis);
             }
         }
@@ -1768,15 +1830,26 @@ public class TicketService {
         return requireTicket(ticketId);
     }
 
-    /** True while a legacy deal still waits for the rep's import/stock decision. */
-    public boolean procurementSourceAwaitingRep(TicketSummaryDto s) {
-        return decisionStageOpen(s) && tickets.findProcurementSourceDecidedAt(s.id()).isEmpty()
-            && tickets.isLegacyStockSourceDeal(s.id());
+    /**
+     * The access checks {@link #reserveStock} ({@code ceoOnly}) and {@link #decideProcurementSource} start with, for the
+     * controller to run before it asks {@code OrderAutoConfirm} to confirm the order: nobody unauthorized may write first.
+     */
+    public void requireCanDeclareStock(long ticketId, UserPrincipal actor, boolean ceoOnly) {
+        if (ceoOnly) {
+            if (!CEO_ROLES.contains(actor.role())) {
+                throw new ApiException(HttpStatus.FORBIDDEN, "ระบุสินค้าจากสต็อกผ่านปุ่ม \"จัดซื้อสินค้า\" เท่านั้น");
+            }
+            return;
+        }
+        requireRole(actor, STOCK_DECLARATION_ROLES);
+        if (!canDeclareStockCoverage(requireTicket(ticketId).summary(), actor)) {
+            throw new ApiException(HttpStatus.FORBIDDEN, "ไม่มีสิทธิ์เข้าถึงรายการนี้");
+        }
     }
 
-    /** ACTIVE, at/after ORDER_RECEIVED, and not yet on the import/stock axis: the window where a decision can still be made. */
+    /** ACTIVE and not yet on the import/stock axis: the window where a decision can still be made, at any stage. */
     private static boolean decisionStageOpen(TicketSummaryDto s) {
-        return DealLifecycle.ACTIVE.equals(s.lifecycle()) && stockCoverageStageReached(s) && s.fulfillmentStatus() == null;
+        return DealLifecycle.ACTIVE.equals(s.lifecycle()) && s.fulfillmentStatus() == null;
     }
 
     /** A line the rep leaves as import keeps the CEO's partial coverage; a fully covered line goes back to 0. */
@@ -1862,7 +1935,8 @@ public class TicketService {
                                                     Map<Long, BigDecimal> mergedStock,
                                                     List<TicketItemDto> items,
                                                     boolean leavesTheImportAxis) {
-        if (!SALES_ROLES.contains(actor.role())) {
+        // every declarer but the CEO: the rep, or a grant holder on a deal she created or keyed
+        if (CEO_ROLES.contains(actor.role())) {
             return;
         }
         BigDecimal declared = items.stream()
@@ -1876,13 +1950,13 @@ public class TicketService {
         // enough — a deal already off the import axis skips that write, and autoAdvanceStage can still no-op on
         // lifecycle/stage, so the stage is not claimed.
         String coverage = leavesTheImportAxis
-            ? " (ครบทั้งดีล — ดีลนี้จะไม่ผ่านขั้นตอนนำเข้า)"
+            ? " (ครบทั้งงาน — งานนี้จะไม่ผ่านขั้นตอนนำเข้า)"
             : "";
         notifications.notifyByRole("sales_manager", s.id(), TicketEventKind.STOCK_RESERVED,
-            "ดีล " + s.code() + " (" + customer + "): " + actor.name()
-                + " ประกาศสินค้าจากสต็อกในดีลของตนเอง " + plainQty(declared) + "/" + plainQty(ordered)
+            "งาน " + s.code() + " (" + customer + "): " + actor.name()
+                + " ประกาศสินค้าจากสต็อกในงานของตนเอง " + plainQty(declared) + "/" + plainQty(ordered)
                 + " หน่วย" + coverage
-                + " — ตัวเลขนี้เป็นฐานคำนวณ STOCK_BONUS ของผู้ดูแลดีลเอง และยังไม่มีการตรวจสอบกับสต็อกจริง กรุณาตรวจทาน");
+                + " — ตัวเลขนี้เป็นฐานคำนวณ STOCK_BONUS ของผู้ดูแลงานเอง และยังไม่มีการตรวจสอบกับสต็อกจริง กรุณาตรวจทาน");
     }
 
     /** {@code 100.00 -> "100"}, so a quantity reads as a quantity in a human-facing message. */
@@ -1989,7 +2063,7 @@ public class TicketService {
     }
 
     private void requireRoundDeliveryAccess(TicketSummaryDto s, UserPrincipal actor) {
-        if (!canWriteDelivery(s, actor) && !WarehouseStaff.is(actor)) {
+        if (!canRecordGoods(actor)) {
             throw new ApiException(HttpStatus.FORBIDDEN, "ไม่มีสิทธิ์เข้าถึงรายการนี้");
         }
     }
@@ -2023,7 +2097,7 @@ public class TicketService {
         return recordDeliveryInternal(ticket, delivery, actor, true);
     }
 
-    static final String NO_INVOICE_NOTE_MESSAGE = "ยังไม่มีใบกำกับภาษีของรอบนี้ กรุณาระบุหมายเหตุหรือเลขอ้างอิง";
+    static final String NO_INVOICE_NOTE_MESSAGE = "ยังไม่มีใบกำกับภาษีของคำขอนี้ กรุณาระบุหมายเหตุหรือเลขอ้างอิง";
 
     /** The round a delivery is recorded through: {@code invoiced} is its confirmed invoice's coverage (null when there is
      * none), {@code linkId} the round the delivery row links to (null = no round). */
@@ -2039,9 +2113,13 @@ public class TicketService {
     private DeliveryTarget resolveDeliveryTarget(long ticketId, Long roundId, String noInvoiceNote) {
         if (roundId != null) {
             String status = tickets.findRoundStatus(ticketId, roundId)
-                .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "ไม่พบรอบส่งที่ขอ"));
-            if ("DRAFT".equals(status)) {
-                throw new ApiException(HttpStatus.CONFLICT, "รอบนี้ยังไม่ได้ส่งขอ บันทึกการส่งไม่ได้");
+                .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "ไม่พบคำขอส่งของที่ขอ"));
+            // a returned round is editable again: goods recorded on it could end up above its picks
+            if ("DRAFT".equals(status) || "RETURNED".equals(status)) {
+                throw new ApiException(HttpStatus.CONFLICT, "คำขอนี้ยังไม่ได้ส่งขอ บันทึกการส่งไม่ได้");
+            }
+            if (tickets.uncheckedOutsideRoundIds(ticketId).contains(roundId)) {
+                throw new ApiException(HttpStatus.CONFLICT, "ตรวจเอกสารของคำขอนี้ก่อน จึงจะบันทึกการส่งของได้");
             }
             TicketRepository.InvoicedRound invoiced = !"INVOICED".equals(status) ? null
                 : tickets.findInvoicedRounds(ticketId).stream().filter(r -> r.id() == roundId).findFirst().orElse(null);
@@ -2050,8 +2128,9 @@ public class TicketService {
         if (noInvoiceNote != null && !noInvoiceNote.isBlank()) {
             return new DeliveryTarget(null, null, null);
         }
+        java.util.Set<Long> unchecked = tickets.uncheckedOutsideRoundIds(ticketId);
         TicketRepository.InvoicedRound oldest = tickets.findInvoicedRounds(ticketId).stream()
-            .filter(TicketRepository.InvoicedRound::hasRemaining).findFirst().orElse(null);
+            .filter(r -> !unchecked.contains(r.id())).filter(TicketRepository.InvoicedRound::hasRemaining).findFirst().orElse(null);
         return new DeliveryTarget(oldest, oldest == null ? null : oldest.id(), oldest);
     }
 
@@ -2094,14 +2173,17 @@ public class TicketService {
         // Malformed input (an empty list, a day outside the window) is a 400 before the business refusal below.
         java.time.Instant deliveredAt = backDatedDeliveryInstant(request.deliveredOn(), s.id());
         DeliveryTarget target = resolveDeliveryTarget(s.id(), request.deliveryRequestId(), request.noInvoiceNote());
+        // A customer-pickup round (ลูกค้ามารับเอง) records who collected, whichever endpoint reached it.
+        boolean pickup = tickets.isCustomerPickupRound(target.linkId());
+        String collector = request.recipientName() == null ? "" : request.recipientName().trim();
+        if (pickup && collector.isEmpty()) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "ระบุชื่อผู้มารับของ");
+        }
         TicketRepository.InvoicedRound round = target.invoiced();
         String noInvoiceNote = round == null ? requireNoInvoiceNote(request.noInvoiceNote()) : null;
         String source = request.source() == null ? "" : request.source().trim().toUpperCase();
         if (!DELIVERY_SOURCES.contains(source)) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "source ต้องเป็น WAREHOUSE หรือ STOCK");
-        }
-        if ("STOCK".equals(source) && !depositSettled(s)) {
-            throw new ApiException(HttpStatus.CONFLICT, "ส่งสินค้าจากสต็อกได้หลังรับชำระมัดจำแล้ว (หรือได้รับการยกเว้นมัดจำ) เท่านั้น");
         }
         Map<Long, TicketItemDto> itemsById = itemMap(ticket.items());
         Map<Long, BigDecimal> combined = new LinkedHashMap<>();
@@ -2139,12 +2221,6 @@ public class TicketService {
                     "ส่งจากสต็อกได้ไม่เกินจำนวนที่ประกาศว่าพร้อมจากสต็อก");
             }
         }
-        if ("WAREHOUSE".equals(source) && !warehouseDeliveryAvailable(s, ticket.summary().id())) {
-            throw new ApiException(HttpStatus.CONFLICT, "ต้องรับสินค้าเข้าโกดังก่อนส่งจากคลังสินค้า");
-        }
-        if ("WAREHOUSE".equals(source)) {
-            requireWithinReceivedLots(s, itemsById, normalized);
-        }
         boolean finishesDeal = ticket.items().stream().allMatch(item -> nullToZero(item.qtyDelivered())
             .add(combined.getOrDefault(item.id(), BigDecimal.ZERO)).compareTo(item.deliverableQty()) >= 0);
         List<TicketRepository.UnlinkedGoods> unlinked = finishesDeal ? tickets.unlinkedGoods(s.id()) : List.of();
@@ -2152,7 +2228,8 @@ public class TicketService {
             throw new ApiException(HttpStatus.CONFLICT, unlinkedGoodsMessage(unlinked), Map.of("code", "UNLINKED_IR_GOODS"));
         }
         long deliveryId = tickets.insertDeliveryRecord(
-            s.id(), source, actor.id(), request.note(), request.recipientName(), normalized, deliveredAt, target.linkId(), noInvoiceNote);
+            s.id(), source, actor.id(), request.note(), request.recipientName(), normalized, deliveredAt, target.linkId(), noInvoiceNote,
+            s.fulfillmentStatus(), s.salesStage()); // what the record changes on the deal, so an undo restores it
         TicketDto updated = requireTicket(s.id());
         TicketSummaryDto updatedSummary = updated.summary();
         boolean fullyDelivered = finishesDeal && unlinked.isEmpty();
@@ -2163,11 +2240,18 @@ public class TicketService {
         tickets.addEventWithDocument(s.id(), actor.id(), actor.name(),
             TicketEventKind.DELIVERY_RECORDED, updatedSummary.status(), updatedSummary.status(), message,
             RelatedDocumentType.DELIVERY_RECORD, deliveryId);
-        if (s.createdById() != actor.id()) {
+        if (pickup) {
+            String collected = DealNoticeText.dealLabel(s.code(), s.customerName())
+                + (round == null ? "" : " · คำขอส่งของ ครั้งที่ " + round.roundNo())
+                + " · ลูกค้ามารับของแล้ว โดย " + collector + " · บันทึกโดย " + actor.name();
+            tickets.roundSalesPeople(target.linkId()).stream().filter(id -> id != actor.id()).forEach(id ->
+                notifications.notifyEmployeeAtLinkTitled(id, "DELIVERY_TRIP", "ลูกค้ามารับของแล้ว", collected,
+                    "/tickets/" + s.id() + "?tab=ship"));
+        } else if (s.createdById() != actor.id()) {
             BigDecimal total = normalized.stream().map(RecordDeliveryRequest.Line::qty).reduce(BigDecimal.ZERO, BigDecimal::add);
             notifications.notifyEmployeeAtLink(s.createdById(), TicketEventKind.DELIVERY_RECORDED,
                 "ส่งของแล้ว " + qtyText(total) + " แผ่น\n" + DealNoticeText.dealLabel(s.code(), s.customerName())
-                    + (round == null ? " · ส่งก่อนออกใบกำกับ" : " · รอบส่งที่ " + round.roundNo()) + " · บันทึกโดย " + actor.name(),
+                    + (round == null ? " · ส่งก่อนออกใบกำกับ" : " · คำขอส่งของ ครั้งที่ " + round.roundNo()) + " · บันทึกโดย " + actor.name(),
                 "/tickets/" + s.id() + "?tab=ship");
         }
         if (noInvoiceNote != null) {
@@ -2196,8 +2280,8 @@ public class TicketService {
                     + DealNoticeText.dealLabel(afterDelivery.code(), afterDelivery.customerName()) + " · "
                     + (owed ? "ยอดค้างชำระ " + ThaiText.money(outstanding) + " บาท" : "ลูกค้าชำระเงินครบแล้ว")
                     + "\nสิ่งที่ต้องทำต่อ: "
-                    + (owed ? "ติดตามรับชำระยอดที่เหลือ แล้วยืนยันพร้อมปิดดีล"
-                            : "ยืนยันพร้อมปิดดีลเพื่อส่งให้ CEO ตรวจสอบ"),
+                    + (owed ? "ติดตามรับชำระยอดที่เหลือ แล้วยืนยันพร้อมปิดงาน"
+                            : "ยืนยันพร้อมปิดงานเพื่อส่งให้ CEO ตรวจสอบ"),
                 "/finance/deals/" + s.id());
         } else {
             tickets.updateFulfillmentStatus(s.id(), FulfilmentStatus.PARTIALLY_DELIVERED);
@@ -2258,9 +2342,13 @@ public class TicketService {
 
     @Transactional
     public TicketDto confirmFinalPayment(long ticketId, UserPrincipal actor, boolean confirmPossibleDuplicate) {
-        // Account only — see PAYMENT_RECORD_ROLES's own Javadoc. ACCOUNT_ROLES would let the CEO
-        // through.
-        requireRole(actor, PAYMENT_RECORD_ROLES);
+        return confirmFinalPayment(ticketId, actor, confirmPossibleDuplicate, null);
+    }
+
+    @Transactional
+    public TicketDto confirmFinalPayment(long ticketId, UserPrincipal actor, boolean confirmPossibleDuplicate,
+                                         Instant receivedAt) {
+        requireMoneyRecorder(ticketId, actor);
         requireAccountScope(ticketId, actor);
         TicketDto ticket = requireTicket(ticketId);
         TicketSummaryDto s = ticket.summary();
@@ -2286,7 +2374,7 @@ public class TicketService {
             return requireTicket(ticketId);
         }
         RecordPaymentRequest request = new RecordPaymentRequest(
-            "BALANCE", outstanding, null, "ยืนยันชำระส่วนที่เหลือ", null, null, false);
+            "BALANCE", outstanding, receivedAt, "ยืนยันชำระส่วนที่เหลือ", null, null, false);
         return recordPaymentInternal(ticketId, request, actor, confirmPossibleDuplicate);
     }
 
@@ -2302,9 +2390,7 @@ public class TicketService {
     @Transactional
     public TicketDto recordPayment(long ticketId, RecordPaymentRequest request, UserPrincipal actor,
                                    boolean confirmPossibleDuplicate) {
-        // Account only — see PAYMENT_RECORD_ROLES's own Javadoc. ACCOUNT_ROLES would let the CEO
-        // through.
-        requireRole(actor, PAYMENT_RECORD_ROLES);
+        requireMoneyRecorder(ticketId, actor);
         requireAccountScope(ticketId, actor);
         return recordPaymentInternal(ticketId, request, actor, confirmPossibleDuplicate);
     }
@@ -2452,10 +2538,10 @@ public class TicketService {
 
     private TicketDto recordPaymentInternal(long ticketId, RecordPaymentRequest request, UserPrincipal actor,
                                             boolean confirmPossibleDuplicate) {
-        // Account only, re-checked here even though
-        // every caller (recordPayment, confirmFinalPayment, confirmDepositPaid) already checks its
-        // own role — see PAYMENT_RECORD_ROLES's own Javadoc.
-        requireRole(actor, PAYMENT_RECORD_ROLES);
+        // Re-checked here though every caller already checks (list scope stays the caller's).
+        if (!isMoneyRecorder(actor)) {
+            throw new ApiException(HttpStatus.FORBIDDEN, "ไม่มีสิทธิ์เข้าถึงรายการนี้");
+        }
         if (request == null) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "ต้องระบุข้อมูลรับชำระเงิน");
         }
@@ -2517,7 +2603,7 @@ public class TicketService {
             "kind=" + kind + ", amount=" + amount + ", paid=" + newPaid + ", payable=" + payable
                 + (note != null ? " — " + note : ""),
             RelatedDocumentType.PAYMENT_RECEIPT, receiptId);
-        tickets.applyReceiptToExpectedPayments(ticketId, kind, amount, bangkokDate(request.receivedAt()), receiptId);
+        tickets.applyReceiptRecordingDeltas(ticketId, kind, amount, bangkokDate(request.receivedAt()), receiptId);
         reconcilePaymentStatus(ticketId, actor, true);
         // Deposit settled (a notice alone is not money): an all-stock deal is ready to deliver.
         boolean settledNow = depositSettled(requireTicket(ticketId).summary());
@@ -2606,6 +2692,9 @@ public class TicketService {
                 }
                 tickets.addEvent(ticketId, actor.id(), actor.name(),
                     TicketEventKind.FULLY_PAID, s.status(), s.status(), null);
+                // One payment covering everything is also the deposit landing (feedback #93). Before CLOSED_PAID: both
+                // compare against this pre-write summary, so the other order would move a closed deal back.
+                autoAdvanceStage(s, DealStage.DEPOSIT_RECEIVED, actor);
                 maybeAdvanceClosedPaid(s, true, actor);
             }
             return;
@@ -2699,68 +2788,13 @@ public class TicketService {
         return itemsById.get(itemId);
     }
 
-    private boolean warehouseDeliveryAvailable(TicketSummaryDto s, long ticketId) {
-        // Goods reaching the warehouse is a permanent fact — the current status is enough when it's still
-        // GOODS_RECEIVED, but once a delivery flips it to PARTIALLY_DELIVERED we fall back to the GOODS_RECEIVED event
-        // so a stock-first partial delivery can't wrongly block the warehouse remainder.
-        return FulfilmentStatus.GOODS_RECEIVED.equals(s.fulfillmentStatus())
-            || tickets.hasReceivedGoods(ticketId)
-            || tickets.hasReceivedLot(ticketId) // a lot is in the warehouse even though the rest has not arrived
-            || (tickets.isPrePortal(ticketId) && !tickets.hasIssuedImportRequest(ticketId)); // goods ordered before the portal, no IR in the portal
-    }
-
-    /**
-     * Per-lot delivery cap, one rule for the record check and the button. No shipment lots on the deal: uncapped (pre-portal,
-     * stock-only and lot-less deals behave as before). A GOODS_RECEIVED event means the goods arrived, so a line with no lot on
-     * a RECEIVED round is uncapped; a line with one is capped by its received share. Without the event, a line with no receipt
-     * row has no imported part available. Stock coverage counts only once the deposit is settled (the STOCK path says the
-     * same). Capped: {@code allowed = stock + max(qty - qtyFromStock, 0) * min(1, onRounds / irQty)}, to 2 places. In the line's own
-     * unit, while wanted quantity is still to come: {@code stock + min(importQty, arrived)}; once all of it is on received rounds a
-     * short arrival does not cap, or the deal could never reach FULLY_DELIVERED.
-     */
-    private static BigDecimal warehouseAllowance(TicketSummaryDto s, TicketItemDto item, TicketRepository.LotReceipts receipts,
-                                                 boolean goodsEvent) {
-        BigDecimal qty = item.deliverableQty(); // what was marked not delivered is not deliverable
-        if (!receipts.dealHasLots()) {
-            return qty;
+    /** Per order line, the pieces that may still be delivered: deliverable quantity less delivered. A hint only. */
+    public Map<Long, BigDecimal> availableToDeliver(long ticketId) {
+        Map<Long, BigDecimal> out = new LinkedHashMap<>();
+        for (TicketItemDto item : requireTicket(ticketId).items()) {
+            out.put(item.id(), item.deliverableQty().subtract(nullToZero(item.qtyDelivered())).max(BigDecimal.ZERO));
         }
-        TicketRepository.LineReceipt r = receipts.byItem().get(item.id());
-        // the bypass is for a line with no lot on a RECEIVED round; a RECEIVED lot that got 0 caps it to its received share
-        // while IR goods sit on no deal line, a goods line with no IR link is not what arrived: stock only
-        boolean heldBack = r == null && receipts.unlinkedGoods() && isGoodsLine(item);
-        if (goodsEvent && !heldBack && (r == null || (r.receivedLots() == 0 && !r.lotReturned()))) {
-            return qty;
-        }
-        BigDecimal declared = nullToZero(item.qtyFromStock());
-        BigDecimal stock = depositSettled(s) ? declared : BigDecimal.ZERO;
-        if (r == null) {
-            return stock.min(qty).setScale(2, java.math.RoundingMode.HALF_UP);
-        }
-        // the share is of the whole line (the IR still holds the marked part); the mark only lowers the ceiling
-        BigDecimal importQty = nullToZero(item.qty()).subtract(declared).max(BigDecimal.ZERO);
-        if (r.sameUnit()) {
-            // While wanted quantity is still to come, only what really arrived can leave. Once all of it is on received
-            // rounds a short lot does not cap (owner ruling), or the deal could never reach FULLY_DELIVERED.
-            BigDecimal imported = r.onRounds().compareTo(r.wantedQty()) < 0 ? r.arrived().min(importQty) : importQty;
-            return stock.add(imported).min(qty).setScale(2, java.math.RoundingMode.HALF_UP);
-        }
-        BigDecimal ratio = r.irQty().signum() <= 0 ? BigDecimal.ONE
-            : r.onRounds().divide(r.irQty(), 10, java.math.RoundingMode.HALF_UP).min(BigDecimal.ONE);
-        return stock.add(importQty.multiply(ratio)).min(qty).setScale(2, java.math.RoundingMode.HALF_UP);
-    }
-
-    private void requireWithinReceivedLots(TicketSummaryDto s, Map<Long, TicketItemDto> itemsById,
-                                           List<RecordDeliveryRequest.Line> lines) {
-        TicketRepository.LotReceipts receipts = tickets.lotReceipts(s.id());
-        boolean goodsEvent = tickets.hasReceivedGoods(s.id());
-        for (RecordDeliveryRequest.Line line : lines) {
-            TicketItemDto item = itemsById.get(line.itemId());
-            BigDecimal allowed = warehouseAllowance(s, item, receipts, goodsEvent);
-            if (nullToZero(item.qtyDelivered()).add(line.qty()).compareTo(allowed) > 0) {
-                throw new ApiException(HttpStatus.CONFLICT, "ส่งจากคลังสินค้าได้ไม่เกินจำนวนที่ถึงโกดังแล้ว: "
-                    + deliveryLineName(item) + " (ส่งได้ไม่เกิน " + qtyText(allowed) + ")", Map.of("code", "LOT_QTY_EXCEEDED"));
-            }
-        }
+        return out;
     }
 
     // ── a line the factory never sent (V240) ─────────────────────────────────────────────────────────────────────────
@@ -2770,7 +2804,7 @@ public class TicketService {
     /**
      * Most of a line that may be marked not delivered: what has not arrived and is not on its way. The quantity less what
      * was delivered or is in the warehouse (a RECEIVED lot with received above 0), less stock coverage; a lot on a round that
-     * has not yet received refuses, and so does a lot recorded as 0 received (it goes back to รอจัดรอบ first). A line no
+     * has not yet received refuses, and so does a lot recorded as 0 received (it goes back to รอจัดรอบนำเข้า first). A line no
      * ISSUED IR line points at does not apply. Includes what is already marked (the mark replaces it).
      */
     private BigDecimal notDeliveredAllowed(TicketItemDto item) {
@@ -2779,11 +2813,11 @@ public class TicketService {
             throw new ApiException(HttpStatus.CONFLICT, "รายการนี้ไม่มีใบขอซื้อ (IR) ที่ออกเลขแล้ว จึงบันทึกว่าไม่ได้รับของไม่ได้");
         }
         if (a.inProgress().signum() > 0) {
-            throw new ApiException(HttpStatus.CONFLICT, "มีสินค้าของรายการนี้อยู่ในรอบขนส่งที่ยังดำเนินการอยู่ (" + qtyText(a.inProgress())
-                + ") บันทึกว่าไม่ได้รับของไม่ได้ จนกว่ารอบจะถึงโกดังหรือเอาออกจากรอบ");
+            throw new ApiException(HttpStatus.CONFLICT, "มีสินค้าของรายการนี้อยู่ในรอบนำเข้าที่ยังดำเนินการอยู่ (" + qtyText(a.inProgress())
+                + ") บันทึกว่าไม่ได้รับของไม่ได้ จนกว่ารอบนำเข้าจะถึงโกดังหรือเอาออกจากรอบนำเข้า");
         }
         if (a.zeroReceivedLots() > 0) {
-            throw new ApiException(HttpStatus.CONFLICT, "มีล็อตที่บันทึกว่าถึงโกดัง 0 ให้กดกลับไปรอจัดรอบก่อนจึงจะบันทึกว่าไม่ได้รับของได้");
+            throw new ApiException(HttpStatus.CONFLICT, "มีล็อตที่บันทึกว่าถึงโกดัง 0 ให้กดกลับไปรอจัดรอบนำเข้าก่อนจึงจะบันทึกว่าไม่ได้รับของได้");
         }
         BigDecimal arrived = nullToZero(item.qtyFromStock()).add(a.received()).max(nullToZero(item.qtyDelivered()));
         return nullToZero(item.qty()).subtract(arrived).max(BigDecimal.ZERO);
@@ -2924,7 +2958,7 @@ public class TicketService {
             actor.name() + " บันทึกส่งสินค้าครบทุกรายการแล้ว" + noticeNote + "\n"
                 + DealNoticeText.dealLabel(after.code(), after.customerName()) + " · "
                 + (owed ? "ยอดค้างชำระ " + ThaiText.money(outstanding) + " บาท" : "ลูกค้าชำระเงินครบแล้ว")
-                + "\nสิ่งที่ต้องทำต่อ: " + (owed ? "ติดตามรับชำระยอดที่เหลือ แล้วยืนยันพร้อมปิดดีล" : "ยืนยันพร้อมปิดดีลเพื่อส่งให้ CEO ตรวจสอบ"),
+                + "\nสิ่งที่ต้องทำต่อ: " + (owed ? "ติดตามรับชำระยอดที่เหลือ แล้วยืนยันพร้อมปิดงาน" : "ยืนยันพร้อมปิดงานเพื่อส่งให้ CEO ตรวจสอบ"),
             "/finance/deals/" + ticketId);
         return requireTicket(ticketId);
     }
@@ -2934,26 +2968,12 @@ public class TicketService {
         requireRole(actor, NOT_DELIVERED_ROLES);
     }
 
-    /** Per line, what the warehouse may still deliver now: the shared allowance less what was delivered (never below 0).
+    /** Per line, what the warehouse may still deliver now: deliverable less delivered (never below 0).
      * Read by whoever may record a delivery (the deal's sales side, any warehouse staff); the dialogs default to it. */
     public Map<Long, BigDecimal> warehouseRemaining(long ticketId, UserPrincipal actor) {
         TicketDto ticket = requireTicket(ticketId);
         requireRoundDeliveryAccess(ticket.summary(), actor);
-        TicketSummaryDto s = ticket.summary();
-        TicketRepository.LotReceipts receipts = tickets.lotReceipts(ticketId);
-        boolean goodsEvent = tickets.hasReceivedGoods(ticketId);
-        Map<Long, BigDecimal> out = new LinkedHashMap<>();
-        for (TicketItemDto item : ticket.items()) {
-            out.put(item.id(), warehouseAllowance(s, item, receipts, goodsEvent).subtract(nullToZero(item.qtyDelivered())).max(BigDecimal.ZERO));
-        }
-        return out;
-    }
-
-    /** ponytail: a typed line (transport fee) has no catalog price, area, model or size; ticket_item keeps no line type.
-     * A goods line misread as this stays recordable but still cannot complete the deal. */
-    private static boolean isGoodsLine(TicketItemDto item) {
-        return item.catalogPriceId() != null || item.qtySqm() != null
-            || (item.model() != null && !item.model().isBlank()) || (item.size() != null && !item.size().isBlank());
+        return availableToDeliver(ticketId);
     }
 
     private static String unlinkedGoodsMessage(List<TicketRepository.UnlinkedGoods> goods) {
@@ -2963,21 +2983,17 @@ public class TicketService {
             + " · สินค้านี้ถูกพักไว้ ยังส่งมอบครบไม่ได้ — ติดต่อฝ่ายนำเข้าหรือผู้ดูแลระบบ";
     }
 
-    /** Whether the warehouse can still deliver something under the cap: some line has room. */
-    private boolean warehouseHasRoom(TicketDto ticket) {
-        TicketSummaryDto s = ticket.summary();
-        TicketRepository.LotReceipts receipts = tickets.lotReceipts(s.id());
-        boolean goodsEvent = tickets.hasReceivedGoods(s.id());
-        return ticket.items().stream().anyMatch(item ->
-            warehouseAllowance(s, item, receipts, goodsEvent).compareTo(nullToZero(item.qtyDelivered())) > 0);
-    }
-
     /** Whether ส่งมอบครบ would pass the source caps, for the lines completeRound would take: the oldest invoiced round's
      * remaining lines when there is one, else every open line of the deal. */
     private boolean canCompleteWholeDelivery(TicketDto ticket) {
         TicketSummaryDto s = ticket.summary();
-        TicketRepository.InvoicedRound round = tickets.findInvoicedRounds(s.id()).stream()
-            .filter(TicketRepository.InvoicedRound::hasRemaining).findFirst().orElse(null);
+        java.util.Set<Long> unchecked = tickets.uncheckedOutsideRoundIds(s.id());
+        List<TicketRepository.InvoicedRound> open = tickets.findInvoicedRounds(s.id()).stream()
+            .filter(TicketRepository.InvoicedRound::hasRemaining).toList();
+        TicketRepository.InvoicedRound round = open.stream().filter(r -> !unchecked.contains(r.id())).findFirst().orElse(null);
+        if (round == null && !open.isEmpty()) {
+            return false; // only a flagged round the warehouse has not checked is left (spec 0028)
+        }
         Map<Long, TicketItemDto> itemsById = itemMap(ticket.items());
         // item -> the total delivered once completed
         Map<Long, BigDecimal> need = new LinkedHashMap<>();
@@ -2996,16 +3012,7 @@ public class TicketService {
         if (finishesDeal && !tickets.unlinkedGoods(s.id()).isEmpty()) {
             return false;
         }
-        if (need.entrySet().stream().allMatch(e -> e.getValue().compareTo(nullToZero(itemsById.get(e.getKey()).qtyFromStock())) <= 0)) {
-            return depositSettled(s);
-        }
-        if (!warehouseDeliveryAvailable(s, s.id())) {
-            return false;
-        }
-        TicketRepository.LotReceipts receipts = tickets.lotReceipts(s.id());
-        boolean goodsEvent = tickets.hasReceivedGoods(s.id());
-        return need.entrySet().stream().allMatch(e ->
-            warehouseAllowance(s, itemsById.get(e.getKey()), receipts, goodsEvent).compareTo(e.getValue()) >= 0);
+        return true;
     }
 
     private static boolean hasRemainingDelivery(TicketDto ticket) {
@@ -3682,7 +3689,7 @@ public class TicketService {
             TicketEventKind.MARKED_LOST, s.salesStage(), s.salesStage(),
             "เสียงาน (" + reason + ")" + noteSuffix(note));
         notifyDealLifecycle(s, actor, TicketEventKind.DEAL_LOST,
-            actor.name() + " บันทึกว่าดีลเสียงาน (" + DealLostReason.label(reason) + ")" + noteSuffix(note),
+            actor.name() + " บันทึกว่าเสียงาน (" + DealLostReason.label(reason) + ")" + noteSuffix(note),
             IMPORT_STOP, ACCOUNT_REFUND);
         // Terminal deal state: a lost deal can never receive Import's pricing, so any pricing request still open on it
         // (DRAFT/SUBMITTED/IMPORT_REVIEWING/ MORE_INFO_REQUIRED) is cancelled here too rather than stranded in a queue
@@ -3711,7 +3718,7 @@ public class TicketService {
         tickets.addEvent(ticketId, actor.id(), actor.name(),
             TicketEventKind.REOPENED, s.salesStage(), s.salesStage(), blankToNull(note));
         notifyDealLifecycle(s, actor, TicketEventKind.DEAL_REOPENED,
-            actor.name() + " เปิดดีลที่เสียงานกลับมาอีกครั้ง" + noteSuffix(note), DealNoticeText.FYI, DealNoticeText.FYI);
+            actor.name() + " เปิดงานที่บันทึกว่าเสียงานกลับมาอีกครั้ง" + noteSuffix(note), DealNoticeText.FYI, DealNoticeText.FYI);
         return requireTicket(ticketId);
     }
 
@@ -3933,7 +3940,7 @@ public class TicketService {
         tickets.addEvent(ticketId, actor.id(), actor.name(),
             TicketEventKind.ON_HOLD, s.salesStage(), s.salesStage(), blankToNull(note));
         notifyDealLifecycle(s, actor, TicketEventKind.DEAL_ON_HOLD,
-            actor.name() + " พักดีลไว้ชั่วคราว" + noteSuffix(note), IMPORT_PAUSE, ACCOUNT_WAIT);
+            actor.name() + " พักงานไว้ชั่วคราว" + noteSuffix(note), IMPORT_PAUSE, ACCOUNT_WAIT);
         // Deliberately does NOT call pricingRequests.cancelOpenForTicket, unlike markLost/cancel. Do not "fix" this
         // into symmetry with the terminal-state methods.
         return requireTicket(ticketId);
@@ -3964,7 +3971,7 @@ public class TicketService {
         tickets.addEvent(ticketId, actor.id(), actor.name(),
             TicketEventKind.DORMANT, s.salesStage(), s.salesStage(), blankToNull(note));
         notifyDealLifecycle(s, actor, TicketEventKind.DEAL_DORMANT,
-            actor.name() + " พักดีลไว้ระยะยาว (dormant)" + noteSuffix(note), IMPORT_PAUSE, ACCOUNT_WAIT);
+            actor.name() + " พักงานไว้ระยะยาว (dormant)" + noteSuffix(note), IMPORT_PAUSE, ACCOUNT_WAIT);
         // Same deliberate asymmetry as placeOnHold: DORMANT is temporary (resume() returns it to ACTIVE), so no
         // pricingRequests.cancelOpenForTicket call here either. Do not "fix" this into symmetry with markLost/cancel.
         return requireTicket(ticketId);
@@ -3985,7 +3992,7 @@ public class TicketService {
         tickets.addEvent(ticketId, actor.id(), actor.name(),
             TicketEventKind.RESUMED, s.salesStage(), s.salesStage(), blankToNull(note));
         notifyDealLifecycle(s, actor, TicketEventKind.DEAL_RESUMED,
-            actor.name() + " ให้ดีลกลับมาดำเนินการต่อ" + noteSuffix(note), DealNoticeText.FYI, DealNoticeText.FYI);
+            actor.name() + " ให้งานกลับมาดำเนินการต่อ" + noteSuffix(note), DealNoticeText.FYI, DealNoticeText.FYI);
         return requireTicket(ticketId);
     }
 
@@ -4066,6 +4073,289 @@ public class TicketService {
         return requireTicket(ticketId);
     }
 
+    // ── No deposit by approval (#105) and goods that need no order (#107): docs/specs/0008 ──
+
+    private static final Set<String> WAIVER_APPROVERS = Set.of("sales_manager", "ceo");
+
+    public DepositWaiverDto getDepositWaiver(long ticketId, UserPrincipal actor) {
+        requireViewAccess(ticketId, actor);
+        return tickets.latestDepositWaiver(ticketId).orElse(null);
+    }
+
+    /** The rep (or a sales manager) asks for no deposit; the quotation is not touched. */
+    @Transactional
+    public TicketDto requestDepositWaiver(long ticketId, String reason, UserPrincipal actor) {
+        requireDepositPolicyWriteAccess(requireTicket(ticketId).summary(), actor);
+        TicketSummaryDto s = requireTicketLocked(ticketId).summary();
+        requireDepositPolicyWriteAccess(s, actor);
+        requireActive(s);
+        String why = requireReason(reason);
+        if (!depositWaiverRequestable(s)) {
+            throw new ApiException(HttpStatus.CONFLICT,
+                "ขอไม่เก็บมัดจำไม่ได้: ต้องมีใบเสนอราคาแล้ว ยังเก็บมัดจำอยู่ และยังไม่ได้ออกใบแจ้งรับมัดจำ");
+        }
+        if (pendingDepositWaiver(ticketId).isPresent()) {
+            throw new ApiException(HttpStatus.CONFLICT, "มีคำขอที่รออนุมัติอยู่แล้ว");
+        }
+        tickets.insertDepositWaiver(ticketId, why, actor.id());
+        tickets.addEvent(ticketId, actor.id(), actor.name(), TicketEventKind.POLICY_CHANGED,
+            s.salesStage(), s.salesStage(), "ขอไม่เก็บมัดจำ (รออนุมัติ) — " + why);
+        String message = actor.name() + " ขอไม่เก็บมัดจำ รออนุมัติ\n"
+            + DealNoticeText.dealLabel(s.code(), s.customerName()) + "\nเหตุผล: " + why;
+        for (String role : List.of("sales_manager", "ceo")) {
+            notifications.notifyByRoleAtLink(role, "DEPOSIT_WAIVER_REQUESTED", message, "/tickets/" + ticketId, actor.id());
+        }
+        return requireTicket(ticketId);
+    }
+
+    /**
+     * Sales manager or CEO. Approval sets WAIVED; a confirmed order moves to รอส่ง (ขั้น DELIVERY_SCHEDULING, CEO ruling),
+     * an unconfirmed one moves there when it is confirmed ({@link #applyCustomerConfirmation}).
+     */
+    @Transactional
+    public TicketDto decideDepositWaiver(long ticketId, long requestId, boolean approve, String note, UserPrincipal actor) {
+        requireRole(actor, WAIVER_APPROVERS);
+        TicketSummaryDto s = requireTicketLocked(ticketId).summary();
+        requireActive(s);
+        DepositWaiverDto request = pendingDepositWaiver(ticketId)
+            .orElseThrow(() -> new ApiException(HttpStatus.CONFLICT, "ไม่มีคำขอที่รออนุมัติ"));
+        // The approver decides the request they read, not one asked since.
+        if (request.id() != requestId) {
+            throw new ApiException(HttpStatus.CONFLICT, "คำขอเปลี่ยนไปแล้ว กรุณาตรวจสอบคำขอล่าสุดก่อนตัดสิน");
+        }
+        if (!approve) {
+            requireReason(note);
+        } else if (s.paymentStatus() != null && !PaymentTrack.CUSTOMER_CONFIRMED.equals(s.paymentStatus())) {
+            throw new ApiException(HttpStatus.CONFLICT,
+                "อนุมัติไม่ได้: มีการออกใบแจ้งรับมัดจำแล้ว — การแก้ไขต้องออกเป็นใบลดหนี้");
+        } else if (s.paymentStatus() == null && !tickets.hasQuotationOut(ticketId)) {
+            // The quotation the request was made against may have been cancelled since.
+            throw new ApiException(HttpStatus.CONFLICT, "อนุมัติไม่ได้: งานนี้ไม่มีใบเสนอราคาที่ออกแล้ว");
+        }
+        tickets.decideDepositWaiver(request.id(), approve ? "APPROVED" : "REJECTED", actor.id(), blankToNull(note));
+        String outcome = approve ? "อนุมัติไม่เก็บมัดจำ" : "ไม่อนุมัติคำขอไม่เก็บมัดจำ";
+        if (approve) {
+            tickets.updateDepositPolicy(ticketId, DepositPolicy.WAIVED, request.reason(), actor.id());
+        }
+        tickets.addEvent(ticketId, actor.id(), actor.name(), TicketEventKind.POLICY_CHANGED,
+            s.salesStage(), s.salesStage(),
+            (approve ? "deposit_policy → WAIVED — " : "") + outcome + noteSuffix(note));
+        String label = DealNoticeText.dealLabel(s.code(), s.customerName());
+        notifications.notifyEmployeeAtLink(request.requestedBy(),
+            approve ? "DEPOSIT_WAIVER_APPROVED" : "DEPOSIT_WAIVER_REJECTED",
+            outcome + "\n" + label + noteSuffix(note), "/tickets/" + ticketId);
+        if (approve && PaymentTrack.CUSTOMER_CONFIRMED.equals(s.paymentStatus())) {
+            notifications.notifyByRoleAtLink("account", TicketEventKind.ORDER_CONFIRMED_NO_DEPOSIT,
+                "งานนี้ได้รับอนุมัติไม่เก็บมัดจำ จึงจะไม่มีใบแจ้งรับมัดจำ\n" + label
+                    + "\nแจ้งเพื่อทราบ ยอดเต็มจะเรียกเก็บด้วยใบแจ้งหนี้เมื่อสินค้าพร้อมส่ง",
+                "/finance/deals/" + ticketId);
+            routeAllStockDealToDelivery(ticketId, actor);
+            autoAdvanceStage(requireTicket(ticketId).summary(), DealStage.DELIVERY_SCHEDULING, actor);
+        }
+        return requireTicket(ticketId);
+    }
+
+    /** The goods have arrived and nothing is ordered for this deal (someone else's order brought them): to รอส่ง. */
+    @Transactional
+    public TicketDto receiveGoodsWithoutOrder(long ticketId, String reason, UserPrincipal actor) {
+        requireDealOwnership(requireTicket(ticketId).summary(), actor);
+        TicketSummaryDto s = requireTicketLocked(ticketId).summary();
+        requireDealOwnership(s, actor);
+        requireActive(s);
+        String why = requireReason(reason);
+        if (!goodsWithoutOrderAllowed(s)) {
+            throw new ApiException(HttpStatus.CONFLICT,
+                "ข้ามไปรอส่งไม่ได้: ต้องยืนยันคำสั่งซื้อแล้ว และยังไม่มีคำขอซื้อหรือสถานะนำเข้าของงานนี้");
+        }
+        tickets.addEvent(ticketId, actor.id(), actor.name(), TicketEventKind.POLICY_CHANGED,
+            s.salesStage(), s.salesStage(), "สินค้าถึงแล้ว ไม่ต้องสั่งซื้อ — " + why);
+        applyGoodsReceived(s, actor);
+        notifications.notifyByRoleAtLink("sales_manager", "NO_ORDER_NEEDED",
+            actor.name() + " แจ้งว่าสินค้าถึงแล้วโดยไม่ต้องสั่งซื้อ\n"
+                + DealNoticeText.dealLabel(s.code(), s.customerName()) + "\nเหตุผล: " + why,
+            "/tickets/" + ticketId, actor.id());
+        return requireTicket(ticketId);
+    }
+
+    // ── Bring an old deal up to its real stage or rep, by approval: docs/specs/0009 ──
+
+    /** Target stage per case; D moves the owner and keeps the stage. */
+    private static final Map<String, String> CORRECTION_STAGE = Map.of(
+        "A", DealStage.CLOSED_PAID, "E", DealStage.DELIVERED,
+        "B", DealStage.DELIVERY_SCHEDULING, "C", DealStage.DELIVERY_SCHEDULING);
+    private static final Map<String, String> CORRECTION_LABEL = Map.of(
+        "A", "ส่งสินค้าแล้ว และจ่ายคอมมิชชันแล้ว", "E", "ส่งสินค้าแล้ว ยังไม่จ่ายคอมมิชชัน",
+        "B", "รับมัดจำแล้ว ไม่ต้องออก IR (รอส่ง)", "C", "ลูกค้าได้รับยกเว้นมัดจำ (รอส่ง)",
+        "D", "ย้ายงานให้พนักงานขายตัวจริง");
+
+    public StageCorrectionDto getStageCorrection(long ticketId, UserPrincipal actor) {
+        requireViewAccess(ticketId, actor);
+        return tickets.latestStageCorrection(ticketId).orElse(null);
+    }
+
+    /** The approved request that can still be moved back, if any. */
+    public StageCorrectionDto getRevertibleStageCorrection(long ticketId, UserPrincipal actor) {
+        requireViewAccess(ticketId, actor);
+        TicketSummaryDto s = requireTicket(ticketId).summary();
+        return tickets.latestApprovedStageCorrection(ticketId).filter(c -> correctionStillHolds(c, s) && !commissionBlocksRevert(c, s)).orElse(null);
+    }
+
+    @Transactional
+    public TicketDto requestStageCorrection(long ticketId, String kase, Long newOwnerId, String reason,
+                                            UserPrincipal actor) {
+        requireDepositPolicyWriteAccess(requireTicket(ticketId).summary(), actor);
+        TicketSummaryDto s = requireTicketLocked(ticketId).summary();
+        requireDepositPolicyWriteAccess(s, actor); // same pair as the waiver: owner or sales_manager
+        requireActive(s);
+        String why = requireReason(reason);
+        if (kase == null || !CORRECTION_LABEL.containsKey(kase)) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "ไม่รองรับกรณีที่เลือก");
+        }
+        String target = CORRECTION_STAGE.getOrDefault(kase, s.salesStage());
+        Long toOwner = null;
+        if ("D".equals(kase)) {
+            if (newOwnerId == null || newOwnerId == s.createdById()
+                    || !dealQuotations.isEligibleQuotationDisplayName(newOwnerId, DivisionAccessPolicy.SALES_DIVISION_CODE)) {
+                throw new ApiException(HttpStatus.BAD_REQUEST, "กรุณาเลือกพนักงานขายตัวจริง (คนละคนกับเจ้าของงานปัจจุบัน)");
+            }
+            toOwner = newOwnerId;
+        } else if (DealStage.indexOf(target) <= DealStage.indexOf(s.salesStage())) {
+            throw new ApiException(HttpStatus.CONFLICT, "งานอยู่ในขั้นนั้นหรือเลยไปแล้ว");
+        }
+        if (tickets.latestStageCorrection(ticketId).filter(c -> "PENDING".equals(c.status())).isPresent()) {
+            throw new ApiException(HttpStatus.CONFLICT, "มีคำขอที่รออนุมัติอยู่แล้ว");
+        }
+        tickets.insertStageCorrection(ticketId, kase, s.salesStage(), target, s.createdById(), toOwner, why, actor.id());
+        tickets.addEvent(ticketId, actor.id(), actor.name(), TicketEventKind.EDITED, null, null,
+            "ขอปรับสถานะให้ตรงกับความจริง (รออนุมัติ): " + CORRECTION_LABEL.get(kase) + " — " + why);
+        String message = actor.name() + " ขอปรับสถานะงาน รออนุมัติ\n"
+            + DealNoticeText.dealLabel(s.code(), s.customerName()) + "\n" + CORRECTION_LABEL.get(kase)
+            + "\nเหตุผล: " + why;
+        for (String role : List.of("sales_manager", "ceo")) {
+            notifications.notifyByRoleAtLink(role, "STAGE_CORRECTION_REQUESTED", message, "/tickets/" + ticketId, actor.id());
+        }
+        return requireTicket(ticketId);
+    }
+
+    /** Sales manager or CEO. Approval writes the stage (or the owner) only, bypassing the stage gates. */
+    @Transactional
+    public TicketDto decideStageCorrection(long ticketId, long requestId, boolean approve, String note,
+                                           UserPrincipal actor) {
+        requireRole(actor, WAIVER_APPROVERS);
+        TicketSummaryDto s = requireTicketLocked(ticketId).summary();
+        requireActive(s);
+        StageCorrectionDto request = tickets.latestStageCorrection(ticketId)
+            .filter(c -> "PENDING".equals(c.status()) && c.id() == requestId)
+            .orElseThrow(() -> new ApiException(HttpStatus.CONFLICT, "คำขอเปลี่ยนไปแล้ว กรุณาตรวจสอบคำขอล่าสุด"));
+        if (!approve) {
+            requireReason(note);
+        } else if (!request.fromStage().equals(s.salesStage()) || request.fromOwnerId() != s.createdById()) {
+            throw new ApiException(HttpStatus.CONFLICT, "งานเปลี่ยนไปหลังส่งคำขอ กรุณาให้ส่งคำขอใหม่");
+        } else if (request.toOwnerId() != null && !dealQuotations.isEligibleQuotationDisplayName(
+                request.toOwnerId(), DivisionAccessPolicy.SALES_DIVISION_CODE)) {
+            throw new ApiException(HttpStatus.CONFLICT, "พนักงานขายที่ระบุใช้งานไม่ได้แล้ว กรุณาให้ส่งคำขอใหม่");
+        }
+        tickets.decideStageCorrection(requestId, approve ? "APPROVED" : "REJECTED", actor.id(), blankToNull(note));
+        String outcome = approve ? "อนุมัติปรับสถานะ" : "ไม่อนุมัติคำขอปรับสถานะ";
+        String detail = outcome + " (เคส " + request.kase() + ": " + CORRECTION_LABEL.get(request.kase()) + ") ผู้ขอ "
+            + request.requestedByName() + " ผู้อนุมัติ " + actor.name() + noteSuffix(note);
+        if (approve && request.toOwnerId() != null) {
+            moveOwnerByCorrection(s, request.toOwnerId(), detail, actor);
+        } else if (approve) {
+            tickets.updateSalesStage(ticketId, request.toStage());
+            tickets.addEvent(ticketId, actor.id(), actor.name(), TicketEventKind.STAGE_CHANGED,
+                s.salesStage(), request.toStage(), detail);
+        } else {
+            tickets.addEvent(ticketId, actor.id(), actor.name(), TicketEventKind.EDITED, null, null, detail);
+        }
+        notifications.notifyEmployeeAtLink(request.requestedBy(),
+            approve ? "STAGE_CORRECTION_APPROVED" : "STAGE_CORRECTION_REJECTED",
+            outcome + "\n" + DealNoticeText.dealLabel(s.code(), s.customerName()) + noteSuffix(note),
+            "/tickets/" + ticketId);
+        return requireTicket(ticketId);
+    }
+
+    /** Sales manager or CEO takes an approved correction back, while the deal is still where it left it. */
+    @Transactional
+    public TicketDto revertStageCorrection(long ticketId, long requestId, String reason, UserPrincipal actor) {
+        requireRole(actor, WAIVER_APPROVERS);
+        TicketSummaryDto s = requireTicketLocked(ticketId).summary();
+        requireActive(s);
+        String why = requireReason(reason);
+        StageCorrectionDto request = tickets.latestApprovedStageCorrection(ticketId)
+            .filter(c -> c.id() == requestId)
+            .orElseThrow(() -> new ApiException(HttpStatus.CONFLICT, "คำขอเปลี่ยนไปแล้ว กรุณาตรวจสอบคำขอล่าสุด"));
+        if (!correctionStillHolds(request, s)) {
+            throw new ApiException(HttpStatus.CONFLICT, "ย้อนกลับไม่ได้: งานเดินต่อไปแล้ว");
+        }
+        if (commissionBlocksRevert(request, s)) { // the row is locked
+            throw new ApiException(HttpStatus.CONFLICT, "ย้อนกลับไม่ได้: งานนี้มีรายการคอมมิชชันแล้ว");
+        }
+        tickets.decideStageCorrection(requestId, "REVERTED", actor.id(), why);
+        String detail = "ย้อนการปรับสถานะ (เคส " + request.kase() + ") โดย " + actor.name() + " — " + why;
+        if (request.toOwnerId() != null) {
+            moveOwnerByCorrection(s, request.fromOwnerId(), detail, actor);
+        } else {
+            tickets.updateSalesStage(ticketId, request.fromStage());
+            tickets.addEvent(ticketId, actor.id(), actor.name(), TicketEventKind.STAGE_CHANGED,
+                s.salesStage(), request.fromStage(), detail);
+        }
+        return requireTicket(ticketId);
+    }
+
+    private static boolean correctionStillHolds(StageCorrectionDto c, TicketSummaryDto s) {
+        return c.toOwnerId() != null ? c.toOwnerId() == s.createdById() : c.toStage().equals(s.salesStage());
+    }
+
+    /**
+     * A commission needs its deal at CLOSED_PAID, so the stage stays while one is live; an owner never moves once any
+     * commission record exists ({@link TicketRepository#moveOwnerToSalesRep}).
+     */
+    private boolean commissionBlocksRevert(StageCorrectionDto c, TicketSummaryDto s) {
+        return c.toOwnerId() != null ? tickets.hasAnyCommissionRecord(s.id()) : s.commissionRecorded();
+    }
+
+    /** The same writes and guards as a quotation's พนักงานขาย moving the owner. */
+    private void moveOwnerByCorrection(TicketSummaryDto s, long newOwnerId, String detail, UserPrincipal actor) {
+        if (tickets.moveOwnerToSalesRep(s.id(), newOwnerId) == 0) {
+            throw new ApiException(HttpStatus.CONFLICT, "ย้ายเจ้าของงานไม่ได้: งานจบแล้ว หรือมีรายการคอมมิชชันแล้ว");
+        }
+        dealQuotations.moveSalesRep(s.id(), newOwnerId);
+        String newOwner = dealQuotations.findEmployeeNameAndPhone(newOwnerId)
+            .map(DealQuotationRepository.RepInfo::name).orElse("#" + newOwnerId);
+        tickets.addEvent(s.id(), actor.id(), actor.name(), TicketEventKind.EDITED, null, null,
+            TicketRepository.OWNER_CHANGED_MESSAGE_PREFIX + s.createdByName() + " → " + newOwner + " — " + detail);
+        if (newOwnerId != actor.id()) {
+            notifications.notifyEmployeeAtLink(newOwnerId, TicketEventKind.DEAL_OWNER_CHANGED,
+                "คุณได้รับงาน " + s.code() + " เป็นเจ้าของงาน", "/tickets/" + s.id());
+        }
+    }
+
+    private static String requireReason(String reason) {
+        if (reason == null || reason.isBlank()) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "ต้องระบุเหตุผล");
+        }
+        return reason.trim();
+    }
+
+    private java.util.Optional<DepositWaiverDto> pendingDepositWaiver(long ticketId) {
+        return tickets.latestDepositWaiver(ticketId).filter(w -> "PENDING".equals(w.status()));
+    }
+
+    /** A quotation is out (or the order confirmed), a deposit is still asked for, and no deposit notice exists. */
+    private boolean depositWaiverRequestable(TicketSummaryDto s) {
+        return DepositPolicy.REQUIRED.equals(s.depositPolicy())
+            && (s.paymentStatus() == null || PaymentTrack.CUSTOMER_CONFIRMED.equals(s.paymentStatus()))
+            // The stage can be moved by hand, so it proves no quotation.
+            && (PaymentTrack.CUSTOMER_CONFIRMED.equals(s.paymentStatus()) || tickets.hasQuotationOut(s.id()));
+    }
+
+    private boolean goodsWithoutOrderAllowed(TicketSummaryDto s) {
+        return s.paymentStatus() != null && s.fulfillmentStatus() == null
+            // A draft import request counts too: issued later, it would order goods already marked received.
+            && !tickets.hasLiveImportRequests(s.id()) && !tickets.hasLivePurchaseOrders(s.id());
+    }
+
     private void requireStageWriteAccess(TicketSummaryDto s, String targetStage, UserPrincipal actor) {
         String role = actor.role();
         if ("ceo".equals(role)) {
@@ -4095,9 +4385,9 @@ public class TicketService {
     private static final String ACCOUNT_REFUND =
         "สิ่งที่ต้องทำต่อ: ตรวจสอบเงินมัดจำที่รับไว้ และแจ้งผู้เกี่ยวข้องหากต้องคืนเงินลูกค้า";
     private static final String IMPORT_PAUSE =
-        "สิ่งที่ต้องทำต่อ: หากสั่งซื้อกับโรงงานไปแล้ว กรุณาแจ้งโรงงานว่าดีลถูกพักไว้";
+        "สิ่งที่ต้องทำต่อ: หากสั่งซื้อกับโรงงานไปแล้ว กรุณาแจ้งโรงงานว่างานถูกพักไว้";
     private static final String ACCOUNT_WAIT =
-        "สิ่งที่ต้องทำต่อ: ตรวจสอบเงินมัดจำที่รับไว้ แล้วรอจนกว่าดีลจะกลับมาดำเนินการ";
+        "สิ่งที่ต้องทำต่อ: ตรวจสอบเงินมัดจำที่รับไว้ แล้วรอจนกว่างานจะกลับมาดำเนินการ";
 
     private static String noteSuffix(String note) {
         return note == null || note.isBlank() ? "" : " — " + note.trim();
@@ -4129,7 +4419,7 @@ public class TicketService {
         }
     }
 
-    /** The sales-owner gate: owner/keyer in a sales role, or a live {@code can_manage_all_sales_documents} holder (acts as owner of every deal). */
+    /** The sales-owner gate: owner/keyer in a sales role, or a live {@code MANAGE_ALL_SALES_DOCUMENTS} holder (acts as owner of every deal). */
     private boolean ownsDeal(TicketSummaryDto s, UserPrincipal actor) {
         return (SALES_ROLES.contains(actor.role()) && DealOwnership.isOwnerOrKeyer(s, actor.id()))
             || employeeAuth.canManageAllSalesDocuments(actor);
@@ -4216,8 +4506,8 @@ public class TicketService {
         }
         tickets.cancelDeal(ticketId, reason);
         String message = blankToNull(note) == null
-            ? "ยกเลิกดีล (" + reason + ")"
-            : "ยกเลิกดีล (" + reason + ") — " + note.trim();
+            ? "ยกเลิกงาน (" + reason + ")"
+            : "ยกเลิกงาน (" + reason + ") — " + note.trim();
         // The guard above already excluded the two terminal statuses, which are the only two TicketStatus.ALLOWED does
         // not let reach CANCELLED.
         requireStatusAdvanced(
@@ -4226,7 +4516,7 @@ public class TicketService {
             TicketEventKind.CANCELLED, currentStatus, TicketStatus.CANCELLED, message);
         tickets.updateLifecycle(ticketId, DealLifecycle.CANCELLED);
         notifyDealLifecycle(ticket.summary(), actor, TicketEventKind.DEAL_CANCELLED,
-            actor.name() + " ยกเลิกดีล (" + DealCancelReason.label(reason) + ")" + noteSuffix(note),
+            actor.name() + " ยกเลิกงาน (" + DealCancelReason.label(reason) + ")" + noteSuffix(note),
             IMPORT_STOP, ACCOUNT_REFUND);
         // Terminal deal state: same cascade as markLost above — a cancelled deal can never receive Import's pricing,
         // so any pricing request still open on it is cancelled too.
@@ -4236,6 +4526,18 @@ public class TicketService {
                 ticketId, cancelResult.abandonedCount(), cancelResult.abandonedIds());
         }
         return requireTicket(ticketId);
+    }
+
+    /** The customer ordered from direct quotation {@code quotationNumber}: every price request still open on the deal is
+     * cancelled and import told (request #129). All or nothing: a request left open could later write its own lines into
+     * the confirmed order. No authorization of its own; the one caller is DealQuotationService's order confirmation. */
+    @Transactional
+    public void cancelPricingRequestsForConfirmedOrder(long ticketId, String quotationNumber, UserPrincipal actor) {
+        CancelOpenForTicketResult result = pricingRequests.cancelOpenForTicket(ticketId,
+            "ลูกค้ายืนยันคำสั่งซื้อจากใบเสนอราคา " + quotationNumber + " แล้ว", DeadDealCause.ORDER_CONFIRMED, actor);
+        if (result.hasAbandoned()) {
+            throw new ApiException(HttpStatus.CONFLICT, "คำขอราคาของงานนี้เพิ่งถูกเปลี่ยนแปลง กรุณาโหลดข้อมูลใหม่แล้วลองอีกครั้ง");
+        }
     }
 
     @Transactional
@@ -4342,7 +4644,14 @@ public class TicketService {
         requireViewAccess(ticketId, actor, false);
         tickets.addEvent(ticketId, actor.id(), actor.name(),
             TicketEventKind.COMMENTED, null, null, request.message());
-        return projectForRole(requireTicket(ticketId), actor.role());
+        TicketDto ticket = requireTicket(ticketId);
+        if (Boolean.TRUE.equals(request.toImport()) && !IMPORT_ROLES.contains(actor.role()) && tickets.isInImportScope(ticketId)) {
+            TicketSummaryDto s = ticket.summary();
+            notifications.notifyByRoleAtLink("import", "IMPORT_MESSAGE",
+                actor.name() + " ส่งข้อความถึงฝ่ายนำเข้า\n" + DealNoticeText.dealLabel(s.code(), s.customerName()) + "\n" + request.message().trim(),
+                "/import/deals/" + ticketId, actor.id());
+        }
+        return projectForRole(ticket, actor.role());
     }
 
     /** The finance entrypoint for a deal comment: account or ceo, account row-scoped. Writes the same COMMENTED
@@ -4407,7 +4716,9 @@ public class TicketService {
     /** #financeActions minus the account row-scope re-check, for a caller that has ALREADY authorised and scoped
      * the request (FinanceDealService). Role is still enforced. */
     public TicketActionsResponse financeActionsAlreadyScoped(long ticketId, UserPrincipal actor) {
-        requireRole(actor, ACCOUNT_ROLES);
+        if (!isMoneyRecorder(actor)) {
+            requireRole(actor, ACCOUNT_ROLES);
+        }
         return buildActions(requireTicket(ticketId), actor);
     }
 
@@ -4445,6 +4756,7 @@ public class TicketService {
 
     private void addOperationalActions(List<TicketActionDto> actions, TicketDto ticket, UserPrincipal actor) {
         TicketSummaryDto s = ticket.summary();
+        boolean recorder = isMoneyRecorder(actor); // one grant read per build
         // PICKUP/PROPOSE_PRICE/APPROVE/REJECT/CALCULATE_PRICES/
         // OVERRIDE_ITEM_PRICE/GENERATE_QUOTATION are not advertised here — every one of them
         // points at a route TicketController no longer exposes (see the corresponding
@@ -4456,11 +4768,12 @@ public class TicketService {
         // surfaced these anyway.
         if (canConfirmCustomer(s, actor)) actions.add(new TicketActionDto("CONFIRM_CUSTOMER", "payment", "ลูกค้ายืนยัน"));
         if (canCreateDepositNotice(s, actor)) actions.add(new TicketActionDto("ISSUE_DEPOSIT_NOTICE", "doc", "ออกใบแจ้งมัดจำ"));
-        // Account only — see DEPOSIT_CONFIRM_ROLES's own Javadoc.
-        if (DEPOSIT_CONFIRM_ROLES.contains(actor.role()) && "DEPOSIT_NOTICE_ISSUED".equals(s.paymentStatus())) {
+        if (recorder
+                && ("DEPOSIT_NOTICE_ISSUED".equals(s.paymentStatus())
+                    || ("CUSTOMER_CONFIRMED".equals(s.paymentStatus()) && !DepositPolicy.bypassesDepositNotice(s.depositPolicy())))) {
             actions.add(new TicketActionDto("DEPOSIT_PAID", "payment", "รับมัดจำ"));
         }
-        if (canRecordPayment(s, actor)) {
+        if (canRecordPayment(s, recorder)) {
             actions.add(new TicketActionDto("RECORD_PAYMENT", "payment", "บันทึกรับชำระเงิน",
                 List.of("kind", "amount")));
         }
@@ -4496,9 +4809,7 @@ public class TicketService {
                 actions.add(new TicketActionDto("COMPLETE_DELIVERY", "fulfillment", "ส่งมอบครบ"));
             }
         }
-        // Account only — see PAYMENT_RECORD_ROLES's own Javadoc. ACCOUNT_ROLES would let the CEO
-        // through.
-        if (PAYMENT_RECORD_ROLES.contains(actor.role()) && canConfirmFinalPaymentNow(s)) {
+        if (recorder && canConfirmFinalPaymentNow(s)) {
             actions.add(new TicketActionDto("FINAL_PAYMENT", "payment", "รับเงินครบ"));
         }
         if (canConfirmClose(s, actor)) {
@@ -4514,7 +4825,7 @@ public class TicketService {
         if (canEditItems(s, actor)) actions.add(new TicketActionDto("EDIT_ITEMS", "operational", "แก้ไขรายการ"));
         // reserveStock's own gate, advertised only before the deal is on the import axis (or already FROM_STOCK).
         // Lifecycle is already ACTIVE here: buildActions only calls this method for an ACTIVE deal.
-        if (CEO_ROLES.contains(actor.role()) && stockCoverageStageReached(s) && s.fulfillmentStatus() == null) {
+        if (CEO_ROLES.contains(actor.role()) && s.fulfillmentStatus() == null) {
             actions.add(new TicketActionDto("RESERVE_STOCK", "operational", "ระบุสินค้าจากสต็อก"));
         }
     }
@@ -4571,6 +4882,35 @@ public class TicketService {
         if (canSetDepositPolicy(s, actor) && depositWaivableNow) {
             actions.add(new TicketActionDto("WAIVE_DEPOSIT", "policy", "นโยบายมัดจำ", List.of("policy", "reason")));
         }
+        boolean waiverAskable = canSetDepositPolicy(s, actor) && depositWaiverRequestable(s);
+        boolean approver = WAIVER_APPROVERS.contains(actor.role());
+        if (waiverAskable || approver) {
+            boolean pending = pendingDepositWaiver(s.id()).isPresent();
+            if (waiverAskable && !pending) {
+                actions.add(new TicketActionDto("REQUEST_DEPOSIT_WAIVER", "policy", "ขอไม่เก็บมัดจำ", List.of("reason")));
+            }
+            if (approver && pending) {
+                actions.add(new TicketActionDto("DECIDE_DEPOSIT_WAIVER", "policy", "อนุมัติไม่เก็บมัดจำ", List.of("approve")));
+            }
+        }
+        boolean correctionAskable = canSetDepositPolicy(s, actor);
+        if (correctionAskable || approver) {
+            Optional<StageCorrectionDto> latest = tickets.latestStageCorrection(s.id());
+            boolean pending = latest.filter(c -> "PENDING".equals(c.status())).isPresent();
+            if (correctionAskable && !pending) {
+                actions.add(new TicketActionDto("REQUEST_STAGE_CORRECTION", "policy", "ปรับสถานะให้ตรงกับความจริง",
+                    List.of("kase", "reason")));
+            }
+            if (approver && pending) {
+                actions.add(new TicketActionDto("DECIDE_STAGE_CORRECTION", "policy", "อนุมัติปรับสถานะ", List.of("approve")));
+            }
+            if (approver && tickets.latestApprovedStageCorrection(s.id()).filter(c -> correctionStillHolds(c, s) && !commissionBlocksRevert(c, s)).isPresent()) {
+                actions.add(new TicketActionDto("REVERT_STAGE_CORRECTION", "policy", "ย้อนการปรับสถานะ", List.of("reason")));
+            }
+        }
+        if (canDealOwnership(s, actor) && goodsWithoutOrderAllowed(s)) {
+            actions.add(new TicketActionDto("GOODS_WITHOUT_ORDER", "operational", "สินค้าถึงแล้ว ไม่ต้องสั่งซื้อ", List.of("reason")));
+        }
     }
 
     private boolean canManageQuotation(TicketSummaryDto s, UserPrincipal actor) {
@@ -4587,14 +4927,11 @@ public class TicketService {
     private boolean canCreateDepositNotice(TicketSummaryDto s, UserPrincipal actor) {
         return ownsDeal(s, actor)
             && TicketStatus.QUOTATION_ISSUED.equals(s.status())
-            && "CUSTOMER_CONFIRMED".equals(s.paymentStatus())
-            && !DepositPolicy.bypassesDepositNotice(s.depositPolicy());
+            && s.paymentStatus() != null;
     }
 
-    private boolean canRecordPayment(TicketSummaryDto s, UserPrincipal actor) {
-        // Account only — see PAYMENT_RECORD_ROLES's own Javadoc. ACCOUNT_ROLES would let the CEO
-        // through.
-        return PAYMENT_RECORD_ROLES.contains(actor.role())
+    private boolean canRecordPayment(TicketSummaryDto s, boolean recorder) {
+        return recorder
             && s.amountPayable() != null
             && s.amountPayable().signum() > 0
             && !PaymentStage.FULLY_PAID.equals(s.paymentStage());
@@ -4617,13 +4954,14 @@ public class TicketService {
      * created this deal. {@code sales_manager} is deliberately NOT included even though {@link
      * #requireDealOwnership} grants it — the rule is "Sales declares", and the declaration feeds
      * the owning rep's own STOCK_BONUS input, so letting oversight write another rep's commission
-     * input is a wider grant than intended. {@code ceo} has access through {@link #CEO_ROLES}
+     * input is a wider grant than intended. A holder of the all-documents grant (Sales Support) is
+     * the exception: she declares on every deal, as its owner would. {@code ceo} has access through {@link #CEO_ROLES}
      * as an oversight/override, not through ownership — the same shape as {@link #canWriteDelivery}.
      */
     private boolean canDeclareStockCoverage(TicketSummaryDto s, UserPrincipal actor) {
-        // the can_manage_all_sales_documents grant deliberately does NOT reach here (Ploy 2026-11-19)
-        return CEO_ROLES.contains(actor.role())
-            || (SALES_ROLES.contains(actor.role()) && DealOwnership.isOwnerOrKeyer(s, actor.id()));
+        // A MANAGE_ALL_SALES_DOCUMENTS holder (Sales Support) declares on every deal, as its owner would (Ploy 2026-12-14,
+        // replacing the 2026-11-19 limit to her own deals). The grant read admits only the sales and sales_manager roles.
+        return CEO_ROLES.contains(actor.role()) || ownsDeal(s, actor);
     }
 
     /**
@@ -4662,79 +5000,29 @@ public class TicketService {
         return canWriteDelivery(s, actor);
     }
 
+    /**
+     * Request #141 (owner ruling 2026-12-16): recording that goods left is the warehouse manager's act alone ({@link
+     * WarehouseStaff#isPlanner}); sales, the CEO and the other warehouse staff read the status and never record. The ONE
+     * predicate of every record path (the round route, the legacy ticket routes, the pickup handover, the actions and the
+     * viewer flag). {@link #canWriteDeliveryRounds} (sales creating and sending requests) is a different right and stays.
+     */
+    public boolean canRecordGoods(UserPrincipal actor) {
+        return WarehouseStaff.isPlanner(actor, employeeAuth);
+    }
+
     private void requireDeliveryAccess(TicketSummaryDto s, UserPrincipal actor) {
-        if (!canWriteDelivery(s, actor)) {
+        if (!canRecordGoods(actor)) {
             throw new ApiException(HttpStatus.FORBIDDEN, "ไม่มีสิทธิ์เข้าถึงรายการนี้");
         }
     }
 
-    /**
-     * The stage floor a stock-coverage declaration must clear: {@link #reserveStock}'s 409 reads it.
-     * ({@code RESERVE_STOCK} is advertised in {@link #actions} to the CEO from ORDER_RECEIVED while fulfilment is null.)
-     *
-     * <p><strong>Why ORDER_RECEIVED (S10), and why a floor is needed at all.</strong> The
-     * declaration is uncorroborated (see {@link #reserveStock}), yet a full-coverage one reroutes
-     * the deal: {@code fulfillment_status} becomes {@code FROM_STOCK} and {@link #autoAdvanceStage}
-     * — which checks only lifecycle and stage index — jumps it to {@code DELIVERY_SCHEDULING} from
-     * wherever it was, {@code LEAD_APPROACH} included. That also blocks {@link
-     * #issueImportRequest}, whose own guard requires {@code fulfillmentStatus == null}. So on one
-     * rep's word an untouched lead could skip the entire import journey.
-     *
-     * <p>S10 is not an invented threshold: it is where the owner's own flows put the declaration.
-     * The all-from-stock route runs {@code S8 -> S9 -> S10 PO verified -> (deposit?) -> declare
-     * stock -> S18}, and the mixed route runs {@code S10 PO verified -> stock check -> declare or
-     * IR}. Both declare only after the order is verified, which is the substantive reason as well
-     * as the procedural one — before S10 the quantities are not final, so a coverage declaration
-     * is meaningless.
-     *
-     * <p>Nothing above the floor changes: a full-coverage declaration still sets {@code FROM_STOCK}
-     * and still advances to {@code DELIVERY_SCHEDULING}, whoever declares.
-     *
-     * <p>Fails closed on an unknown or null stage ({@link DealStage#indexOf} returns -1), which
-     * {@code sales_stage NOT NULL} since V50 should already make unreachable.
-     */
-    private static boolean stockCoverageStageReached(TicketSummaryDto s) {
-        return DealStage.indexOf(s.salesStage()) >= DealStage.indexOf(DealStage.ORDER_RECEIVED);
-    }
-
     private boolean canRecordDelivery(TicketDto ticket, UserPrincipal actor) {
-        return canWriteDelivery(ticket.summary(), actor) && hasRemainingDelivery(ticket) && goodsCanLeave(ticket, false);
-    }
-
-    /**
-     * Whether goods can leave under the record path's source rules: STOCK needs the deposit settled, WAREHOUSE needs the
-     * goods received. {@code sourceFixed} (a caller who cannot pick the source, the warehouse): the source the server
-     * derives (FROM_STOCK means STOCK, else WAREHOUSE); otherwise any source will do (sales picks one on a mixed deal).
-     */
-    private boolean goodsCanLeave(TicketDto ticket, boolean sourceFixed) {
-        TicketSummaryDto s = ticket.summary();
-        boolean fromStock = FulfilmentStatus.FROM_STOCK.equals(s.fulfillmentStatus());
-        if (sourceFixed) {
-            return fromStock ? depositSettled(s) : warehouseDeliveryAvailable(s, s.id()) && warehouseHasRoom(ticket);
-        }
-        boolean stockAvailable = ticket.items().stream()
-            .anyMatch(item -> nullToZero(item.qtyFromStock()).compareTo(nullToZero(item.qtyDelivered())) > 0);
-        return ((fromStock || stockAvailable) && depositSettled(s))
-            || (warehouseDeliveryAvailable(s, s.id()) && warehouseHasRoom(ticket));
-    }
-
-    /** The Thai reason goods cannot leave yet, or null when they can (what a delivery round's record button says). */
-    public String deliveryBlockedReason(long ticketId, boolean sourceFixed) {
-        TicketDto ticket = requireTicket(ticketId);
-        if (goodsCanLeave(ticket, sourceFixed)) {
-            return null;
-        }
-        if (warehouseDeliveryAvailable(ticket.summary(), ticket.summary().id()) && !warehouseHasRoom(ticket)) {
-            return "ของที่ถึงโกดังส่งครบแล้ว รอล็อตถัดไป";
-        }
-        boolean stockOnly = sourceFixed && FulfilmentStatus.FROM_STOCK.equals(ticket.summary().fulfillmentStatus());
-        return stockOnly ? "ส่งสินค้าจากสต็อกได้หลังรับชำระมัดจำแล้ว" : "ต้องรับสินค้าเข้าโกดังก่อนจึงจะบันทึกการส่งได้";
+        return canRecordGoods(actor) && hasRemainingDelivery(ticket);
     }
 
     /**
      * The deposit is in hand: paid (or later), or a no-deposit policy that has reached CUSTOMER_CONFIRMED.
-     * A deposit NOTICE alone is not money. Stock goods leave the warehouse only after this (walk 4: stock
-     * lines are covered from order confirmation, so without it a deal could deliver before paying).
+     * A deposit NOTICE alone is not money.
      */
     private static boolean depositSettled(TicketSummaryDto s) {
         String ps = s.paymentStatus();
@@ -4899,8 +5187,19 @@ public class TicketService {
         }
     }
 
+    private boolean isMoneyRecorder(UserPrincipal actor) {
+        return MoneyRecorder.is(actor, tickets::holdsTaxInvoiceGrant);
+    }
+
+    /** Role gate for the money paths; a grant holder gets account's list scope too (account's own is requireAccountScope). */
+    private void requireMoneyRecorder(long ticketId, UserPrincipal actor) {
+        if (!isMoneyRecorder(actor) || !"account".equals(actor.role()) && !tickets.isInAccountScope(ticketId)) {
+            throw new ApiException(HttpStatus.FORBIDDEN, "ไม่มีสิทธิ์เข้าถึงรายการนี้");
+        }
+    }
+
     private void requireRole(UserPrincipal actor, Set<String> allowed) {
-        // a can_manage_all_sales_documents holder (sales / sales_manager only, see the grant read) acts as the sales owner
+        // a MANAGE_ALL_SALES_DOCUMENTS holder (sales / sales_manager only, see the grant read) acts as the sales owner
         if (!allowed.contains(actor.role()) && !(allowed.contains("sales") && employeeAuth.canManageAllSalesDocuments(actor))) {
             throw new ApiException(HttpStatus.FORBIDDEN, "ไม่มีสิทธิ์เข้าถึงรายการนี้");
         }

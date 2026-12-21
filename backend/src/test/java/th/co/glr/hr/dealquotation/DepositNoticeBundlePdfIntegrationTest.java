@@ -28,6 +28,7 @@ import th.co.glr.hr.dealquotation.DealQuotationDtos.DealQuotationDto;
 import th.co.glr.hr.deposit.DepositNoticeDraftRequest;
 import th.co.glr.hr.deposit.DepositNoticeDto;
 import th.co.glr.hr.deposit.RemainingInvoiceDocumentDto;
+import th.co.glr.hr.deposit.RemainingInvoiceDraftRequest;
 import th.co.glr.hr.deposit.RemainingInvoicePdfRenderer;
 import th.co.glr.hr.deposit.RemainingInvoiceRepository;
 import th.co.glr.hr.deposit.RemainingInvoiceService;
@@ -116,7 +117,7 @@ class DepositNoticeBundlePdfIntegrationTest extends DirectQuotationDealTestBase 
         assertForbidden(() -> quotationService.renderPdf(deal.quotation().id(), importActor)); // the premise
         // a read-all-flag holder (hr) sees the approved prices on that row, as the sales manager does
         UserPrincipal holder = actor(createEmployee("ผู้อ่านราคา 222", "price-reader-222@glr.co.th", "HR", "ฝ่ายบุคคล", null), "hr");
-        jdbc.update("UPDATE hr.employee SET can_read_all_sales = TRUE WHERE employee_id = :id", java.util.Map.of("id", holder.id()));
+        jdbc.update("INSERT INTO hr.employee_grant (employee_id, capability) SELECT employee_id, 'READ_ALL_SALES' FROM hr.employee WHERE employee_id = :id ON CONFLICT (employee_id, capability) WHERE revoked_at IS NULL DO NOTHING", java.util.Map.of("id", holder.id()));
         assertThat(quotationService.renderPdf(deal.quotation().id(), holder)).isNotEmpty();
         var bundle = new th.co.glr.hr.deposit.DocumentBundle(attachments, quotationService,
             new th.co.glr.hr.deposit.DepositNoticeRepository(jdbc));
@@ -215,7 +216,7 @@ class DepositNoticeBundlePdfIntegrationTest extends DirectQuotationDealTestBase 
         depositNoticeService.saveBundleSelection(id, salesActor,
             new th.co.glr.hr.deposit.DocumentBundle.Selection(false, List.of(draftFile)));
         UserPrincipal reader = actor(createEmployee("ผู้อ่าน 222", "reader-222@glr.co.th", "HR", "ฝ่ายบุคคล", null), "hr");
-        jdbc.update("UPDATE hr.employee SET can_read_all_sales = TRUE WHERE employee_id = :id", java.util.Map.of("id", reader.id()));
+        jdbc.update("INSERT INTO hr.employee_grant (employee_id, capability) SELECT employee_id, 'READ_ALL_SALES' FROM hr.employee WHERE employee_id = :id ON CONFLICT (employee_id, capability) WHERE revoked_at IS NULL DO NOTHING", java.util.Map.of("id", reader.id()));
 
         assertThat(firstPageContaining(pageTexts(depositNoticeService.getPdfBundle(id, reader).pdf()), "DRAFT-ROUND-SENTINEL"))
             .as("reader").isEqualTo(-1);
@@ -231,6 +232,20 @@ class DepositNoticeBundlePdfIntegrationTest extends DirectQuotationDealTestBase 
     // ── customer header follows the quotation's party ───────────────────────────────────────
 
     /** A second BUYER party (another customer) and the quotation re-addressed to it. */
+    private long customer(String name, String taxId) {
+        return jdbc.queryForObject("INSERT INTO customers.customer (name, tax_id) VALUES (:n, :t) RETURNING customer_id",
+            new org.springframework.jdbc.core.namedparam.MapSqlParameterSource("n", name).addValue("t", taxId), Long.class);
+    }
+
+    private static DepositNoticeDraftRequest noticeNames(Long addressee, Boolean addresseeReset) {
+        return new DepositNoticeDraftRequest(null, null, null, "โครงการใหม่", null, null, null, null, null, null,
+            addressee, addresseeReset);
+    }
+
+    private static RemainingInvoiceDraftRequest invoiceNames(Long addressee) {
+        return new RemainingInvoiceDraftRequest(null, null, null, null, null, null, addressee, null);
+    }
+
     private th.co.glr.hr.customer.CustomerDto addressToSecondBuyer(long ticketId, long quotationId) {
         return addressToBuyer(ticketId, quotationId, "คุณมะนาว", "0100000000444", "44 ถนนทดสอบ");
     }
@@ -283,6 +298,23 @@ class DepositNoticeBundlePdfIntegrationTest extends DirectQuotationDealTestBase 
 
         assertThat(invoice.customerName()).isEqualTo(buyer.name());
         assertThat(invoice.customerTaxId()).isEqualTo(buyer.taxId());
+
+        // เรียน (feedback #74), as the deposit notice: another customer from the list replaces the whole header, stored
+        // too (receipt import reads it); picking the quotation's own customer is no override; a revision keeps it
+        long addressee = customer("บริษัท เรียน ทดสอบ จำกัด", "0105500000075");
+        assertThat(remainingInvoiceService.updateDraft(invoice.id(), invoiceNames(buyer.id()), salesActor)
+            .addresseeCustomerId()).isNull();
+        RemainingInvoiceDocumentDto named = remainingInvoiceService.updateDraft(invoice.id(), invoiceNames(addressee), salesActor);
+        assertThat(named.customerName()).isEqualTo("บริษัท เรียน ทดสอบ จำกัด");
+        assertThat(named.customerTaxId()).isEqualTo("0105500000075");
+        // and the tax-invoice issuer sees that same customer on the deal's delivery rounds for this quotation
+        assertThat(depositNoticeService.quotationBuyer(new th.co.glr.hr.ticket.TicketRepository(jdbc)
+            .findSummaryById(ticketId).orElseThrow(), quotation.number()).name()).isEqualTo("บริษัท เรียน ทดสอบ จำกัด");
+        RemainingInvoiceDocumentDto issued = remainingInvoiceService.issue(invoice.id(), salesActor);
+        assertThat(jdbc.queryForObject("SELECT customer_name FROM sales.remaining_invoice WHERE id = :id",
+            java.util.Map.of("id", issued.id()), String.class)).isEqualTo("บริษัท เรียน ทดสอบ จำกัด");
+        RemainingInvoiceDocumentDto revision = remainingInvoiceService.revise(issued.id(), salesActor);
+        assertThat(revision.names()).isEqualTo(issued.names());
     }
 
     /** The read joins on the invoice's own customer_quotation_id; its free-text reference (which users edit) is only the
@@ -329,6 +361,26 @@ class DepositNoticeBundlePdfIntegrationTest extends DirectQuotationDealTestBase 
         assertThat(updated.projectName()).isEqualTo("โครงการใหม่");
         assertThat(updated.customerFromQuotation()).isTrue();
 
+        // เรียน (feedback #74, Ploy: "select the same customer for quotation (default) or create an entirely new
+        // customer"): a picked customer replaces the whole header (served and stored: receipt import reads it); a new
+        // version for the same quotation keeps it; an unknown id is a 400; the reset goes back to the quotation's customer
+        long addressee = customer("บริษัท เรียน ทดสอบ จำกัด", "0105500000076");
+        DepositNoticeDto addressed = depositNoticeService.update(n.id(), noticeNames(addressee, null), salesActor);
+        assertThat(addressed.customerName()).isEqualTo("บริษัท เรียน ทดสอบ จำกัด");
+        assertThat(addressed.customerTaxId()).isEqualTo("0105500000076");
+        assertThat(addressed.reference()).isEqualTo(deal.quotation().number());
+        assertThat(jdbc.queryForObject("SELECT customer_name FROM sales.deposit_notice WHERE deposit_notice_id = :id",
+            java.util.Map.of("id", n.id()), String.class)).isEqualTo("บริษัท เรียน ทดสอบ จำกัด");
+        DepositNoticeDto next = depositNoticeService.createDraft(deal.ticketId(),
+            new DepositNoticeDraftRequest(null, null, null, null, null, null, null, null), salesActor);
+        assertThat(next.names()).isEqualTo(addressed.names());
+        assertThat(next.customerName()).isEqualTo("บริษัท เรียน ทดสอบ จำกัด");
+        assertThat(catchThrowableOfType(() -> depositNoticeService.update(n.id(), noticeNames(-1L, null), salesActor),
+            ApiException.class).getStatus()).isEqualTo(HttpStatus.BAD_REQUEST);
+        DepositNoticeDto back = depositNoticeService.update(n.id(), noticeNames(null, true), salesActor);
+        assertThat(back.customerName()).isEqualTo(buyer.name());
+        assertThat(back.addresseeCustomerId()).isNull();
+
         // not a party quotation of this deal (unknown number, or one without a party): 409, notice untouched
         cloneQuotation(deal.quotation().id(), "QT-NOPARTY", 91, false);
         String noParty = "QT-NOPARTY";
@@ -342,13 +394,11 @@ class DepositNoticeBundlePdfIntegrationTest extends DirectQuotationDealTestBase 
         long otherId = cloneQuotation(deal.quotation().id(), "QT-OTHER-PARTY", 92, true);
         var otherBuyer = addressToBuyer(deal.ticketId(), otherId, "คุณส้ม", "0100000000555", "55 ถนนทดสอบ");
         var repoint = new DepositNoticeDraftRequest(null, null, null, null, "QT-OTHER-PARTY", null, null, null);
-        // refused: a status create would not bill, a 0% quotation, a quotation with no lines (each 409, notice untouched)
+        // refused: a status create would not bill, a quotation with no lines (each 409, notice untouched)
         jdbc.update("UPDATE sales.quotation SET doc_status = 'DRAFT' WHERE quotation_id = :id", java.util.Map.of("id", otherId));
         assertThat(catchThrowableOfType(() -> depositNoticeService.update(n.id(), repoint, salesActor), ApiException.class)
             .getStatus()).isEqualTo(HttpStatus.CONFLICT);
-        jdbc.update("UPDATE sales.quotation SET doc_status = 'APPROVED', deposit_percent = 0 WHERE quotation_id = :id", java.util.Map.of("id", otherId));
-        assertThat(catchThrowableOfType(() -> depositNoticeService.update(n.id(), repoint, salesActor), ApiException.class)
-            .getMessage()).contains("ไม่มีมัดจำ");
+        jdbc.update("UPDATE sales.quotation SET doc_status = 'APPROVED' WHERE quotation_id = :id", java.util.Map.of("id", otherId));
         jdbc.update("UPDATE sales.quotation SET deposit_percent = 40 WHERE quotation_id = :id", java.util.Map.of("id", otherId));
         jdbc.update("CREATE TEMP TABLE qi_keep AS SELECT * FROM sales.quotation_item WHERE quotation_id = :id", java.util.Map.of("id", otherId));
         jdbc.update("DELETE FROM sales.quotation_item WHERE quotation_id = :id", java.util.Map.of("id", otherId));
@@ -370,6 +420,19 @@ class DepositNoticeBundlePdfIntegrationTest extends DirectQuotationDealTestBase 
             .reduce(java.math.BigDecimal.ZERO, java.math.BigDecimal::add));
         assertThat(jdbc.queryForObject("SELECT customer_name FROM sales.deposit_notice WHERE deposit_notice_id = :id",
             java.util.Map.of("id", n.id()), String.class)).isEqualTo(otherBuyer.name());
+
+        // a free-text stored reference (a legacy notice, no party): a quotation number of this deal is still a full
+        // re-point (its lines, % and customer), never the new number written over the old lines; a non-billable one is 409
+        jdbc.update("UPDATE sales.deposit_notice SET reference = 'PO-FREE-1' WHERE deposit_notice_id = :id", java.util.Map.of("id", n.id()));
+        assertThat(catchThrowableOfType(() -> depositNoticeService.update(n.id(),
+            new DepositNoticeDraftRequest(null, null, null, null, noParty, null, null, null), salesActor), ApiException.class)
+            .getStatus()).isEqualTo(HttpStatus.CONFLICT);
+        assertThat(depositNoticeService.getById(n.id(), salesActor).reference()).isEqualTo("PO-FREE-1");
+        DepositNoticeDto fromFree = depositNoticeService.update(n.id(), repoint, salesActor);
+        assertThat(fromFree.reference()).isEqualTo("QT-OTHER-PARTY");
+        assertThat(fromFree.customerName()).isEqualTo(otherBuyer.name());
+        assertThat(fromFree.depositPercent()).isEqualByComparingTo("0.40");
+        assertThat(fromFree.items()).extracting(i -> i.amount()).containsExactlyElementsOf(newLines.stream().map(i -> i.amount()).toList());
 
         // ISSUED: a changed reference is refused
         jdbc.update("UPDATE sales.deposit_notice SET status = 'ISSUED' WHERE deposit_notice_id = :id", java.util.Map.of("id", n.id()));

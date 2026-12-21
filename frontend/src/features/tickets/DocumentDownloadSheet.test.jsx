@@ -12,7 +12,7 @@ vi.mock('../../api/index.js', async (importOriginal) => {
     ...actual,
     api: {
       ...actual.api,
-      attachments: { list: vi.fn(), upload: vi.fn() },
+      attachments: { list: vi.fn(), upload: vi.fn(), delete: vi.fn() },
       depositNotices: { bundleSelection: vi.fn(), saveBundleSelection: vi.fn() },
       storedRemainingInvoices: { bundleSelection: vi.fn(), saveBundleSelection: vi.fn() },
     },
@@ -88,6 +88,22 @@ describe('DocumentDownloadSheet', () => {
     fireEvent.click(confirm);
     await waitFor(() => expect(onDownload).toHaveBeenCalledTimes(1));
     expect(api.depositNotices.saveBundleSelection).not.toHaveBeenCalled();
+  });
+
+  it('removes a wrongly attached file on the second tap and drops it from the saved choice', async () => {
+    api.attachments.delete.mockResolvedValue({ ok: true });
+    const { onDownload } = renderSheet();
+    await waitFor(() => expect(screen.getByTestId('include-attachment-7').checked).toBe(true));
+
+    fireEvent.click(screen.getByRole('button', { name: 'ลบ po-2.pdf' }));
+    expect(api.attachments.delete).not.toHaveBeenCalled();
+    api.attachments.list.mockResolvedValue({ attachments: FILES.filter((f) => f.id !== 7) });
+    fireEvent.click(screen.getByRole('button', { name: 'ยืนยันลบ po-2.pdf' }));
+    await waitFor(() => expect(screen.queryByTestId('include-attachment-7')).toBeNull());
+    expect(api.attachments.delete).toHaveBeenCalledWith(7);
+    fireEvent.click(screen.getByTestId('document-download-confirm'));
+    await waitFor(() => expect(onDownload).toHaveBeenCalled());
+    expect(api.depositNotices.saveBundleSelection).toHaveBeenCalledWith(12, { quotation: true, attachmentIds: [5] });
   });
 
   it('stays open and shows the message when the download is refused (e.g. over the size cap)', async () => {

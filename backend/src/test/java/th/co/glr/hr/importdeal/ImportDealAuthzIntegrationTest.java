@@ -172,7 +172,7 @@ class ImportDealAuthzIntegrationTest extends AbstractPostgresIntegrationTest {
         ImportRequestDto ir = issueOneImportRequest();
         UserPrincipal holder = principal(insertEmployee("IMPDEAL-RDR"), "employee");
         UserPrincipal flaggedImport = importUser;
-        jdbc.update("UPDATE hr.employee SET can_read_all_sales = TRUE WHERE employee_id IN (:a, :b)",
+        jdbc.update("INSERT INTO hr.employee_grant (employee_id, capability) SELECT employee_id, 'READ_ALL_SALES' FROM hr.employee WHERE employee_id IN (:a, :b) ON CONFLICT (employee_id, capability) WHERE revoked_at IS NULL DO NOTHING",
             Map.of("a", holder.id(), "b", flaggedImport.id()));
 
         assertForbidden(() -> service.get(ticketId, hrUser)); // unflagged hr, as before

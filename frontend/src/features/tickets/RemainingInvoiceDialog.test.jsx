@@ -1,6 +1,7 @@
 import React from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { RemainingInvoiceDialog } from './RemainingInvoiceDialog.jsx';
 import { api } from '../../api/index.js';
@@ -29,6 +30,7 @@ vi.mock('../../api/index.js', async (importOriginal) => {
         saveBundleSelection: vi.fn(),
       },
       attachments: { list: vi.fn(), upload: vi.fn() },
+      customers: { search: vi.fn() },
       depositNotices: {
         noteTemplates: vi.fn(),
         preparerOptions: vi.fn(),
@@ -84,7 +86,7 @@ function renderDialog(props = {}) {
   const onClose = vi.fn();
   render(
     <QueryClientProvider client={queryClient}>
-      <RemainingInvoiceDialog ticketId={701} onClose={onClose} {...props} />
+      <MemoryRouter><RemainingInvoiceDialog ticketId={701} onClose={onClose} {...props} /></MemoryRouter>
     </QueryClientProvider>,
   );
   return { onClose };
@@ -119,6 +121,115 @@ describe('RemainingInvoiceDialog — no live stored document (create flow)', () 
       docDate: '2026-09-01',
       notes: ['หมายเหตุ 1'],
     });
+  });
+
+  it('spec 0029: เรียกเก็บบางรายการ lists the lines, a line set to 0 is left out, and save sends the picks', async () => {
+    api.tickets.remainingInvoiceOptions.mockResolvedValue({ options: baseOptions({ lines: [
+      { seq: 1, description: 'กระเบื้อง A', unit: 'ตร.ม.', qty: 10, amount: 20000, billedQty: 0, leftQty: 10 },
+      { seq: 2, description: 'กระเบื้อง B', unit: 'ตร.ม.', qty: 5, amount: 17114.18, billedQty: 0, leftQty: 5 },
+    ] }) });
+    api.storedRemainingInvoices.createDraft.mockResolvedValue({ remainingInvoice: docRow() });
+    renderDialog();
+
+    await screen.findByDisplayValue('QT-2026-0099');
+    expect(screen.queryByTestId('partial-lines')).toBeNull(); // off by default
+    expect(screen.getByTestId('remaining-invoice-summary')).toBeTruthy(); // the whole-remainder line, switch off
+    fireEvent.click(screen.getByTestId('partial-switch'));
+    expect(screen.queryByTestId('remaining-invoice-summary')).toBeNull(); // partial mode hides it
+    expect(screen.getByTestId('partial-qty-1').value).toBe('10');
+    fireEvent.click(screen.getByTestId('partial-zero-2'));
+    fireEvent.change(screen.getByTestId('partial-qty-1'), { target: { value: '4' } });
+    fireEvent.click(screen.getByTestId('remaining-invoice-create-draft'));
+
+    await waitFor(() => expect(api.storedRemainingInvoices.createDraft).toHaveBeenCalledTimes(1));
+    expect(api.storedRemainingInvoices.createDraft.mock.calls[0][1]).toMatchObject({ partial: true, lines: [{ seq: 1, qty: 4 }] });
+
+    // nothing picked: save is off and the reason shows
+    fireEvent.click(screen.getByTestId('partial-zero-1'));
+    expect(screen.getByTestId('remaining-invoice-create-draft').disabled).toBe(true);
+    expect(screen.getByTestId('partial-problem').textContent).toContain('อย่างน้อย 1 รายการ');
+  });
+
+  it('spec 0029 rule 7: a round invoice opens with the switch locked on, picks at the round quantities and the unmatched warning', async () => {
+    api.tickets.remainingInvoiceOptions.mockResolvedValue({ options: baseOptions({
+      lines: [
+        { seq: 1, description: 'กระเบื้อง A', unit: 'ตร.ม.', qty: 10, amount: 20000, billedQty: 0, leftQty: 10, roundQty: 3 },
+        { seq: 2, description: 'กระเบื้อง B', unit: 'ตร.ม.', qty: 5, amount: 17114.18, billedQty: 0, leftQty: 5, roundQty: 0 },
+      ],
+      unmatchedRoundLines: [{ description: 'กระเบื้อง C', qty: 2 }],
+    }) });
+    api.storedRemainingInvoices.createDraft.mockResolvedValue({ remainingInvoice: docRow() });
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <MemoryRouter><RemainingInvoiceDialog ticketId={701} onClose={() => {}} showToast={() => {}} deliveryRequestId={55} roundNo={2} /></MemoryRouter>
+      </QueryClientProvider>,
+    );
+    await screen.findByTestId('partial-lines');
+    expect(screen.getByTestId('partial-switch').disabled).toBe(true);
+    expect(screen.getByTestId('partial-qty-1').value).toBe('3');
+    expect(screen.getByTestId('partial-qty-2').value).toBe('0');
+    expect(screen.getByTestId('round-unmatched').textContent).toContain('กระเบื้อง C');
+    fireEvent.click(screen.getByTestId('remaining-invoice-create-draft'));
+    await waitFor(() => expect(api.storedRemainingInvoices.createDraft).toHaveBeenCalledTimes(1));
+    expect(api.storedRemainingInvoices.createDraft.mock.calls[0][1]).toMatchObject({ deliveryRequestId: 55, partial: true, lines: [{ seq: 1, qty: 3 }] });
+  });
+
+  it('spec 0029: a partial draft keeps unsaved picks across the issue refetch, a bad pick still lets it be deleted, and an opened issued notice shows over another draft', async () => {
+    const lines = [{ seq: 1, description: 'กระเบื้อง A', unit: 'ตร.ม.', qty: 10, amount: 20000, billedQty: 0, leftQty: 10 },
+      { seq: 2, description: 'กระเบื้อง B', unit: 'ตร.ม.', qty: 100, amount: 5000, billedQty: 0, leftQty: 100 }];
+    api.tickets.remainingInvoiceOptions.mockResolvedValue({ options: baseOptions({ lines }) });
+    const draft = docRow({ partial: true, items: [{ seq: 1, description: 'กระเบื้อง A', qty: 4, unit: 'ตร.ม.', amount: 8000, sourceSeq: 1 }] });
+    const issued = docRow({ id: 901, status: 'ISSUED', docNumber: 'GLRI69001', partial: true, baseNumber: 'GLRI69001', items: [] });
+    api.storedRemainingInvoices.listForTicket.mockResolvedValue({ remainingInvoices: [draft, issued] });
+    renderDialog({ openId: 901 });
+    await screen.findByTestId('remaining-invoice-issued-summary');
+    expect(screen.queryByTestId('remaining-invoice-draft-editor')).toBeNull();
+    cleanup();
+
+    api.storedRemainingInvoices.listForTicket.mockResolvedValue({ remainingInvoices: [draft, issued] });
+    renderDialog();
+    await screen.findByTestId('remaining-invoice-draft-editor');
+    expect(screen.queryByTestId('remaining-invoice-summary')).toBeNull();
+    await waitFor(() => expect(screen.getByTestId('partial-qty-1').value).toBe('4'));
+    expect(screen.getByTestId('partial-qty-2').value).toBe('0'); // no stored item = left out of the pick
+    expect(api.tickets.remainingInvoiceOptions).toHaveBeenLastCalledWith(701, null, null, 900);
+    fireEvent.change(screen.getByTestId('partial-qty-1'), { target: { value: '6' } });
+    fireEvent.click(screen.getByTestId('remaining-invoice-issue')); // refetches the preview
+    await waitFor(() => expect(api.tickets.remainingInvoiceOptions.mock.calls.length).toBeGreaterThan(1));
+    expect(screen.getByTestId('partial-qty-1').value).toBe('6');
+    // a second partial chain (no revisesId) predicts no number from the first notice
+    expect(screen.getByText('ระบบจะออกเลขที่เอกสารใหม่เมื่อยืนยัน')).toBeTruthy();
+
+    fireEvent.change(screen.getByTestId('partial-qty-1'), { target: { value: '0' } });
+    expect(screen.getByTestId('remaining-invoice-save-draft').disabled).toBe(true);
+    expect(screen.getByTestId('remaining-invoice-delete-draft').disabled).toBe(false);
+  });
+
+  it('warns before creating when the deposit taken outside the portal is not recorded, and still lets the draft be made', async () => {
+    api.tickets.remainingInvoiceOptions.mockResolvedValue({ options: baseOptions({ depositAmount: 0, outsideDepositMissing: true }) });
+    const { onClose } = renderDialog({ user: { role: 'account' } });
+
+    const warning = await screen.findByTestId('remaining-invoice-outside-deposit');
+    expect(warning.textContent).toContain('ยังไม่ได้บันทึกมัดจำที่รับนอกระบบ');
+    const link = screen.getByTestId('remaining-invoice-outside-deposit-link');
+    expect(link.textContent).toBe('บันทึกรับเงินมัดจำ');
+    expect(link.getAttribute('href')).toBe('/finance/deals/701');
+    const create = screen.getByTestId('remaining-invoice-create-draft');
+    expect(create.textContent).toBe('สร้างร่างโดยไม่หักมัดจำ');
+    expect(create.disabled).toBe(false);
+    fireEvent.click(link);
+    expect(onClose).toHaveBeenCalled();
+    cleanup();
+
+    renderDialog({ user: { role: 'sales' } });
+    expect((await screen.findByTestId('remaining-invoice-outside-deposit-link')).getAttribute('href')).toBe('/tickets/701?tab=money');
+    cleanup();
+
+    api.tickets.remainingInvoiceOptions.mockResolvedValue({ options: baseOptions({ outsideDepositMissing: false }) });
+    renderDialog({ user: { role: 'sales' } });
+    await screen.findByTestId('remaining-invoice-create-draft');
+    expect(screen.queryByTestId('remaining-invoice-outside-deposit')).toBeNull();
+    expect(screen.getByTestId('remaining-invoice-create-draft').textContent).toBe('บันทึกร่าง');
   });
 
   it('a non-null blockingReason disables the create-draft button and shows the reason', async () => {
@@ -158,10 +269,39 @@ describe('RemainingInvoiceDialog — a live DRAFT exists', () => {
 
     const input = await screen.findByDisplayValue('QT-2026-0099');
     fireEvent.change(input, { target: { value: 'PO-EDIT-1' } });
+    // เรียน (feedback #74): a customer picked from the list is saved as the addressee
+    api.customers.search.mockResolvedValue({ customers: [{ id: 77, name: 'บริษัท ผู้ซื้อ ทดสอบ จำกัด', taxId: '0100000000077', address: 'กรุงเทพ' }] });
+    fireEvent.click(screen.getByTestId('remaining-invoice-addressee-change'));
+    fireEvent.change(screen.getByLabelText('ค้นหาลูกค้า หรือเพิ่มลูกค้าใหม่'), { target: { value: 'ผู้ซื้อ' } });
+    fireEvent.click(await screen.findByRole('button', { name: /บริษัท ผู้ซื้อ ทดสอบ จำกัด/ }));
+    expect(screen.getByTestId('remaining-invoice-addressee-name').textContent).toBe('บริษัท ผู้ซื้อ ทดสอบ จำกัด');
     fireEvent.click(screen.getByTestId('remaining-invoice-save-draft'));
 
     await waitFor(() => expect(api.storedRemainingInvoices.update).toHaveBeenCalledWith(900,
-      expect.objectContaining({ reference: 'PO-EDIT-1' })));
+      expect.objectContaining({ reference: 'PO-EDIT-1', addresseeCustomerId: 77 })));
+  });
+
+  it('feedback #88: a typed ยอดชำระ previews live and is sent as typedTotal, and emptying it sends null', async () => {
+    api.storedRemainingInvoices.listForTicket.mockResolvedValue({ remainingInvoices: [docRow({ typedTotal: 45000 })] });
+    api.storedRemainingInvoices.update.mockResolvedValue({ remainingInvoice: docRow() });
+    renderDialog();
+
+    const input = await screen.findByLabelText('ยอดชำระ (รวม VAT)');
+    expect(input.value).toBe('45000');
+    // the summary shows the typed figure live, with the difference as ปรับยอด; empty goes back to the computed one
+    fireEvent.change(input, { target: { value: '19000' } });
+    expect(screen.getByTestId('remaining-invoice-summary').textContent).toMatch(/17,757\.01.*ปรับยอด ฿800\.08/);
+    fireEvent.change(input, { target: { value: '' } });
+    expect(screen.getByTestId('remaining-invoice-summary').textContent).toContain('18,557.09');
+    expect(screen.getByTestId('remaining-invoice-summary').textContent).not.toContain('ปรับยอด');
+    fireEvent.change(input, { target: { value: '45000' } });
+    fireEvent.click(screen.getByTestId('remaining-invoice-save-draft'));
+    await waitFor(() => expect(api.storedRemainingInvoices.update).toHaveBeenCalledWith(900,
+      expect.objectContaining({ typedTotal: 45000 })));
+    fireEvent.change(input, { target: { value: '' } });
+    fireEvent.click(screen.getByTestId('remaining-invoice-save-draft'));
+    await waitFor(() => expect(api.storedRemainingInvoices.update).toHaveBeenLastCalledWith(900,
+      expect.objectContaining({ typedTotal: null })));
   });
 
   it('ออกใบแจ้งหนี้ calls issue', async () => {
@@ -182,6 +322,22 @@ describe('RemainingInvoiceDialog — a live DRAFT exists', () => {
     function confirmDialog() {
       return screen.findByRole('dialog', { name: 'ยืนยันการออกเอกสาร' });
     }
+
+    it('feedback #88: a typed ยอดชำระ confirms with the same pre-VAT ปรับยอด as the PDF, and the lines add up', async () => {
+      api.storedRemainingInvoices.listForTicket.mockResolvedValue({ remainingInvoices: [docRow({ typedTotal: 160000 })] });
+      api.tickets.remainingInvoiceOptions.mockResolvedValue({ options: baseOptions({ itemsTotal: 321655.92,
+        depositAmount: 160827.96, netAmount: 160827.96, vatAmount: 11257.96, totalPayable: 172085.92 }) });
+      renderDialog();
+
+      await screen.findByTestId('remaining-invoice-draft-editor');
+      fireEvent.click(screen.getByTestId('remaining-invoice-issue'));
+      const dialog = await confirmDialog();
+      await waitFor(() => expect(dialog.textContent).toContain('฿160,000.00'));
+      // 321,655.92 − 160,827.96 − 11,295.25 + VAT 10,467.29 = 160,000.00 (the VAT-inclusive gap would be 12,085.92)
+      expect(dialog.textContent).toContain('11,295.25');
+      expect(dialog.textContent).toContain('฿10,467.29');
+      expect(dialog.textContent).not.toContain('12,085.92');
+    });
 
     // The server re-snapshots money from live data on update + issue, so the confirm shows a FRESH
     // preview (api.tickets.remainingInvoiceOptions), never the draft's last saved snapshot.

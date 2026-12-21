@@ -3,8 +3,9 @@ package th.co.glr.hr.ticket;
 import org.springframework.http.HttpStatus;
 import th.co.glr.hr.common.ApiException;
 
-/** Quotation ↔ deal linking, slice 1: the ONE refusal shared by the two deal writes that must not happen while
- * the deal has a LIVE direct quotation. That flag is provenance only since this slice; nothing reads it. */
+/** Quotation ↔ deal linking: what a LIVE direct quotation or pricing request on the deal refuses. The deal's own
+ * lines are not edited while a direct quotation is live, and no new direct quotation starts beside a live pricing
+ * request. The other way round is allowed (request #129): a pricing request may start beside a direct quotation. */
 public final class DirectQuotationLocks {
 
     /** Shown verbatim to the rep (409). Says what to do, not only what is wrong. */
@@ -29,8 +30,7 @@ public final class DirectQuotationLocks {
     public static final String LIVE_PRICING_REQUEST_MESSAGE =
         "งานนี้มีคำขอราคาที่ยังดำเนินการอยู่ — ใช้ใบเสนอราคาจากคำขอราคา หรือยกเลิกคำขอราคาก่อน";
 
-    /** One pricing route per deal, the REVERSE direction of #requireNoLiveDirectQuotation (owner ruling
-     * 2026-09-30): 409 when ticketId has a live pricing request (TicketRepository#hasLivePricingRequest — any
+    /** A live pricing request is on its way to the deal's next quotation (owner ruling 2026-09-30): 409 when ticketId has a live pricing request (TicketRepository#hasLivePricingRequest — any
      * status but CANCELLED / SUPERSEDED); a no-op otherwise. */
     public static void requireNoLivePricingRequest(TicketRepository tickets, long ticketId) {
         if (tickets.hasLivePricingRequest(ticketId)) {

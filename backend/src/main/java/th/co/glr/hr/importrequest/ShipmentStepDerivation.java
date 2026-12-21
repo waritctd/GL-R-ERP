@@ -80,10 +80,6 @@ public final class ShipmentStepDerivation {
             return new Derived(step, ir.importStepAt(), ir.importStepById(), ir.importStepByName(), ir.importStepNote());
         }
         LocalDate at = chosen.roundStepOn() != null ? chosen.roundStepOn() : ir.importStepAt();
-        // the IR's own date is never before it was first issued (the round's dates stay as they are)
-        if (at != null && ir.firstIssuedDate() != null && at.isBefore(ir.firstIssuedDate())) {
-            at = ir.firstIssuedDate();
-        }
         return new Derived(step, at, chosen.stepById(), chosen.stepByName(), chosen.stepNote());
     }
 }

@@ -91,6 +91,24 @@ class AttachmentControllerTest {
             .andExpect(status().isForbidden());
     }
 
+    /** The warehouse reads a sent round's files but never a payment proof: it sees no money (request #85). */
+    @Test
+    void warehouseReadsARoundFileButNotAPaymentProof() throws Exception {
+        AttachmentDto proof = new AttachmentDto(ATTACHMENT_ID, TICKET_ID, null, "slip.pdf", "PAYMENT_PROOF",
+            "application/pdf", 123L, UPLOADER_ID, Instant.parse("2026-07-01T00:00:00Z"), null);
+        when(attachmentRepository.roundStatus(ATTACHMENT_ID)).thenReturn(Optional.of("FORWARDED"));
+        when(attachmentRepository.findFilePathById(ATTACHMENT_ID)).thenReturn(missingFilePath());
+        when(ticketRepository.findById(TICKET_ID)).thenReturn(Optional.of(ticket()));
+
+        when(attachmentRepository.findById(ATTACHMENT_ID)).thenReturn(Optional.of(attachment()));
+        mvc.perform(get("/api/attachments/{id}/file", ATTACHMENT_ID).session(session(STRANGER_ID, "warehouse")))
+            .andExpect(status().isNotFound()); // admitted; 404 is the missing file on disk
+
+        when(attachmentRepository.findById(ATTACHMENT_ID)).thenReturn(Optional.of(proof));
+        mvc.perform(get("/api/attachments/{id}/file", ATTACHMENT_ID).session(session(STRANGER_ID, "warehouse")))
+            .andExpect(status().isForbidden());
+    }
+
     // the guard's DECISION (resolveScope-style) — every collaborator mocked, proving the branch
     // AttachmentController#delete takes for a given backsLiveCommission() answer.
 
@@ -106,6 +124,48 @@ class AttachmentControllerTest {
 
         verify(attachmentRepository, never()).delete(ATTACHMENT_ID);
         verify(auditService, never()).record(any(), any(), any(), anyLong(), any(), any());
+    }
+
+    /** The issuer takes back their own payment proof while the round is FORWARDED, not once it is INVOICED. */
+    @Test
+    void issuerDeletesOwnPaymentProofOnlyWhileForwarded() throws Exception {
+        AttachmentDto proof = new AttachmentDto(ATTACHMENT_ID, TICKET_ID, null, "slip.pdf", "PAYMENT_PROOF",
+            "application/pdf", 123L, UPLOADER_ID, Instant.parse("2026-07-01T00:00:00Z"), null);
+        when(attachmentRepository.findById(ATTACHMENT_ID)).thenReturn(Optional.of(proof));
+        when(attachmentRepository.findFilePathById(ATTACHMENT_ID)).thenReturn(missingFilePath());
+        when(ticketRepository.holdsTaxInvoiceGrant(UPLOADER_ID)).thenReturn(true);
+
+        when(attachmentRepository.roundStatus(ATTACHMENT_ID)).thenReturn(Optional.of("FORWARDED"));
+        mvc.perform(delete("/api/attachments/{id}", ATTACHMENT_ID).session(session(UPLOADER_ID, "sales")))
+            .andExpect(status().isOk());
+
+        when(attachmentRepository.roundStatus(ATTACHMENT_ID)).thenReturn(Optional.of("INVOICED"));
+        mvc.perform(delete("/api/attachments/{id}", ATTACHMENT_ID).session(session(UPLOADER_ID, "sales")))
+            .andExpect(status().isConflict());
+    }
+
+    /** The Express AI file carries prices (import never gets it), is added by account on any deal, and cannot be
+     * deleted while a notice names it. */
+    @Test
+    void aiFileIsHiddenFromImportAddedByAccountAnywhereAndKeptWhileNamed() throws Exception {
+        AttachmentDto ai = new AttachmentDto(ATTACHMENT_ID, TICKET_ID, null, "ai.pdf", "AI_DOCUMENT",
+            "application/pdf", 123L, UPLOADER_ID, Instant.parse("2026-07-01T00:00:00Z"), null);
+        when(ticketRepository.findById(TICKET_ID)).thenReturn(Optional.of(ticket()));
+        when(attachmentRepository.findById(ATTACHMENT_ID)).thenReturn(Optional.of(ai));
+        mvc.perform(get("/api/attachments/{id}/file", ATTACHMENT_ID).session(session(STRANGER_ID, "import")))
+            .andExpect(status().isNotFound());
+
+        when(fileStorageService.store(any(), anyLong(), any(), any()))
+            .thenReturn(new FileStorageService.StoredFile("ai.pdf", missingFilePath(), "application/pdf", 3L));
+        when(attachmentRepository.save(anyLong(), any(), any(), any(), any(), anyLong(), any(), anyLong())).thenReturn(ai);
+        mvc.perform(multipart("/api/tickets/{ticketId}/attachments", TICKET_ID).file(pdfFile())
+                .param("attachType", "AI_DOCUMENT").session(session(STRANGER_ID, "account")))
+            .andExpect(status().isOk());
+
+        when(attachmentRepository.backsNoticeAi(ATTACHMENT_ID)).thenReturn(true);
+        mvc.perform(delete("/api/attachments/{id}", ATTACHMENT_ID).session(session(UPLOADER_ID, "sales")))
+            .andExpect(status().isConflict());
+        verify(attachmentRepository, never()).delete(ATTACHMENT_ID);
     }
 
     // ── fixtures ─────────────────────────────────────────────────────────────

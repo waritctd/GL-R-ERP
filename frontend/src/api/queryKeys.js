@@ -9,6 +9,7 @@ export const queryKeys = {
   employeeDetail: (id) => ['employeeDetail', id],
   profileRequests: () => ['profileRequests'],
   dashboardSummary: () => ['dashboardSummary'],
+  salaryDocumentMonths: (employeeId) => ['salaryDocuments', 'months', employeeId],
   payrollCurrent: (payrollMonth) => ['payroll', 'current', payrollMonth ?? ''],
   // Garnishment shortfall ledger. employeeId is the only server-side filter the
   // ledger page uses; the rest of its narrowing is client-side over the returned rows.
@@ -30,6 +31,14 @@ export const queryKeys = {
   // screen, two different backend tables.
   taxAllowances: (year) => ['taxAllowances', year ?? ''],
   notifications: () => ['notifications'],
+  // Payment slips (spec 0006). Mirrors PaymentSlipController; ['payment-slips'] invalidates all three.
+  paymentSlips: ({ ticketId, status } = {}) => ['payment-slips', 'list', ticketId == null ? '' : Number(ticketId), status ?? ''],
+  creditNotes: (ticketId) => ['credit-notes', Number(ticketId)],
+  paymentSlipsMissing: () => ['payment-slips', 'missing'],
+  // เอกสารขาย › การเงิน (spec 0015 S8). The slips tab reuses paymentSlips().
+  salesDocumentsTaxInvoices: (filters = {}) => ['sales-documents', 'tax-invoices', filters.from ?? '', filters.to ?? '', filters.q ?? ''],
+  salesDocumentsMoney: (filters = {}) => ['sales-documents', 'money', filters.from ?? '', filters.to ?? '', filters.q ?? '', filters.docType ?? '', filters.status ?? ''],
+  paymentSlipsOpenDeals: (q) => ['payment-slips', 'open-deals', q ?? ''],
   feedbackMine: () => ['feedback', 'mine'],
   feedbackAll: () => ['feedback', 'all'],
   feedbackPeople: () => ['feedback', 'people'],
@@ -107,6 +116,10 @@ export const queryKeys = {
   ticketListByRange: (from, to, fold) => (fold ? ['tickets', 'list', 'range', from, to, fold] : ['tickets', 'list', 'range', from, to]),
   // Account role-scoped views: the CLOSED_PAID picker AccountOverview/ AccountFinancePage/CommissionPage's
   // createFromDeal flow all use — same `salesStage` query param, distinct key from the plain ticketList above.
+  // Top-bar search results (GET /api/tickets?q=); under 'tickets' so a deal change refreshes them.
+  ticketSearch: (q) => ['tickets', 'search', q],
+  // The งานการเงิน page's search: `stage` is '' for the account-scoped list, 'CLOSED_PAID' for the second list the page unions in.
+  financeSearch: (q, stage) => ['tickets', 'list', 'finance-search', q, stage ?? ''],
   ticketListBySalesStage: (salesStage) => ['tickets', 'list', 'salesStage', salesStage ?? ''],
   // Coerced to Number: TicketDetailPage reaches this id via useParams() (a STRING), while
   // ImportFulfilmentPage/DealFulfilmentPanel pass the ticket's own numeric `id`/`ticketId`.
@@ -117,7 +130,29 @@ export const queryKeys = {
   ticketDetail: (id) => queryKeysTicketDetail(id),
   // The project's orders (root + add-ons) for the order box / switcher; under 'tickets' so a stage or money change refreshes it.
   // A deal's delivery rounds; under 'tickets' so any deal refresh reloads it.
+  deliveryTripsHome: () => ['delivery-trips', 'home'],
+  goodsIssues: (params) => ['goods-issues', params],
+  goodsIssueJobs: (q) => ['goods-issues', 'jobs', q],
+  goodsIssue: (id) => ['goods-issues', 'one', id],
+  goodsIssuePrefill: (rid) => ['goods-issues', 'prefill', rid],
+  // Under the home key, so every write that refreshes the home list refreshes the trips tab too.
+  deliveryTripsList: (range, q) => ['delivery-trips', 'home', 'list', range, q],
+  // Under the home key too: one invalidate of deliveryTripsHome() refreshes ส่งของออก for every view and filter.
+  deliveryTripsOutbound: (params) => ['delivery-trips', 'home', 'outbound', params],
+  // The delivery statuses (the built-in eight and the warehouse manager's own), V286.
+  shipStatuses: () => ['delivery-statuses'],
+  deliveryDriverMatch: (name) => ['delivery-trips', 'driver-match', name],
+  roundDetail: (rid) => ['delivery-rounds', 'detail', Number(rid)],
+  shippingReport: (params) => ['delivery-rounds', 'report', params],
+  // The ใบกำกับภาษี page. With no argument each is the prefix a write invalidates: the counts go with the queue and the cancelled
+  // list with the issued one, so every write that moves an invoice refreshes all of them.
+  invoiceQueue: (params) => ['delivery-rounds', 'awaiting-invoice', ...(params ? ['list', params] : [])],
+  invoiceCounts: (params) => ['delivery-rounds', 'awaiting-invoice', 'counts', params],
+  issuedInvoices: (params) => ['delivery-rounds', 'issued-invoices', ...(params ? ['list', params] : [])],
+  cancelledInvoices: (params) => ['delivery-rounds', 'issued-invoices', 'cancelled', params],
   deliveryRequests: (id) => ['tickets', 'delivery-requests', id == null ? id : Number(id)],
+  // The รหัสลูกค้า picker's lists for one round and search text (spec 0022).
+  customerCodeOptions: (rid, q) => ['delivery-rounds', 'customer-code-options', Number(rid), q ?? ''],
   ticketOrders: (id) => ['tickets', 'orders', id == null ? id : Number(id)],
   // Immutable server enumeration — fetched once, never invalidated. See stageCatalog.js.
   dealStageCatalog: () => ['meta', 'deal-stages'],
@@ -126,6 +161,7 @@ export const queryKeys = {
   salesBoardMyWork: () => ['tickets', 'salesBoard', 'myWork'],
   salesBoardTeam: () => ['tickets', 'salesBoard', 'team'],
   salesBoardTeamBoard: () => ['tickets', 'salesBoard', 'teamBoard'],
+  salesBoardWeeklyReport: (week, ownerId) => ['tickets', 'salesBoard', 'weeklyReport', week ?? null, ownerId ?? null],
   // The Express upload's last summary + the owner switch; read by the account landing card, the page and the nav.
   receiptImportLatest: () => ['tickets', 'receiptImports', 'latest'],
   // Under 'tickets' too: a change to a deal's expected cash refreshes the boards' cash card through the same prefix.
@@ -143,17 +179,20 @@ export const queryKeys = {
   salesAnalyticsSnapshot: () => ['salesAnalytics', 'snapshot'],
   // The weekly figures computed in the portal (analytics.metric_weekly); recomputed by a job, no write in the app changes them.
   salesAnalyticsMetrics: () => ['salesAnalytics', 'metrics'],
+  // The live ERP figures (spec 0020), recomputed by the server on every request.
+  salesAnalyticsErp: () => ['salesAnalytics', 'erp'],
   // The leave + check-in analytics page, per served scope. No write in the app changes it.
   peopleInsights: (scope, year) => ['peopleInsights', scope ?? 'default', year ?? 'default'],
   // Same reasoning, for UnitBasis's four codes. See features/pricingRequests/unitBasisCatalog.js.
   unitBasisCatalog: () => ['meta', 'unit-bases'],
   // See ticketDetail's comment above for why Number() matters.
+  ticketPath: (id) => ['tickets', 'path', id == null ? id : Number(id)],
   ticketActions: (id) => ['tickets', 'actions', id == null ? id : Number(id)],
   // Finance-only read model of one deal (GET /api/finance/deals/{id}), account + ceo. Number()-coerced for the
   // same route-param-is-a-string reason as ticketDetail above.
   financeDeal: (id) => ['finance', 'deal', id == null ? id : Number(id)],
-  ticketPayments: (id) => ['tickets', 'payments', id],
-  ticketDeliveries: (id) => ['tickets', 'deliveries', id],
+  ticketPayments: (id) => ['tickets', 'payments', id == null ? id : Number(id)],
+  ticketDeliveries: (id) => ['tickets', 'deliveries', id == null ? id : Number(id)],
   // ของที่ฉันสั่ง (GET /api/my-incoming).
   myIncoming: () => ['myIncoming'],
   // ของกำลังมา on the deal's ส่งของ tab (GET /api/tickets/{id}/incoming).
@@ -172,6 +211,12 @@ export const queryKeys = {
   storedImportRequestDetail: (id) => ['importRequests', 'detail', id],
   // Import's queue (rounds + waiting IRs) and one round by id (GET /api/shipment-rounds[/{id}]).
   shipmentRounds: () => ['shipmentRounds', 'list'],
+  // GET /api/import-treasury/factories and a factory's files (spec 0016).
+  importTreasuryFactories: () => ['importTreasury', 'factories'],
+  importTreasurySummary: () => ['importTreasury', 'summary'],
+  importTreasuryFxRates: (days) => ['importTreasury', 'fxRates', days],
+  importTreasuryInvoices: (status) => ['importTreasury', 'invoices', status],
+  importTreasuryFactoryFiles: (factoryId) => ['importTreasury', 'factoryFiles', Number(factoryId)],
   shipmentRound: (id) => ['shipmentRounds', 'detail', Number(id)],
   // The import-only per-deal view (GET /api/import/deals/{id}). Number() for the same route-param string vs
   // numeric-field reason as ticketDetail above.
@@ -192,7 +237,7 @@ export const queryKeys = {
   remainingInvoiceCounts: () => ['remainingInvoices', 'counts'],
   depositNoteTemplates: () => ['depositNotices', 'templates'],
   documentPreparerOptions: (ticketId) => ['depositNotices', 'preparerOptions', ticketId],
-  remainingInvoiceOptions: (ticketId, quotationId) => ['remainingInvoice', 'options', ticketId, quotationId ?? null],
+  remainingInvoiceOptions: (ticketId, quotationId, deliveryRequestId, draftId) => ['remainingInvoice', 'options', ticketId, quotationId ?? null, deliveryRequestId ?? null, draftId ?? null],
   // The STORED remaining invoice aggregate: DRAFT/ISSUED/SUPERSEDED rows
   // for one deal. Separate from remainingInvoiceOptions above, which stays the stateless prefill
   // source a new draft snapshots from.
@@ -203,6 +248,9 @@ export const queryKeys = {
   // chain with it, with no per-site call. Number()-coerced through ticketDetail.
   documentChain: (ticketId) => [...queryKeysTicketDetail(ticketId), 'documentChain'],
   customersSearch: (q) => ['customers', 'search', q ?? ''],
+  // Every accounting customer code (รหัสลูกค้า picker). Outside the ['customers'] prefix on purpose: saving a
+  // customer field invalidates that prefix, and the code list does not change with it.
+  accountingCodes: () => ['accountingCodes'],
   // One customer MASTER row by id (quotation editor). There is no GET
   // /api/customers/{id}, so this is resolved through the name search and matched on id (see
   // QuotationEditorPage). Under the ['customers'] prefix so CustomerDetailsFields' post-save

@@ -10,6 +10,8 @@ import { FieldList } from '../../components/common/FieldList.jsx';
 import { Icon } from '../../components/common/Icon.jsx';
 import { PageStack, Panel } from '../../components/common/Layout.jsx';
 import { PageHeader } from '../../components/common/PageHeader.jsx';
+import { useIsMobile } from '../../hooks/useIsMobile.js';
+import { ConsentsPhone } from './DeductionPhone.jsx';
 import { DeductionConsentFormModal } from './DeductionConsentFormModal.jsx';
 import { EMPLOYEE_COLUMN, expandColumn } from './deductionColumns.jsx';
 import {
@@ -27,6 +29,7 @@ import {
 export function DeductionConsentsPage({ user, showToast }) {
   const queryClient = useQueryClient();
   const canManage = hasPermission(user?.role, 'canManagePayroll');
+  const isMobile = useIsMobile();
   const [searchParams, setSearchParams] = useSearchParams();
   // null = closed; { mode: 'create' } or { mode: 'edit', row } = open.
   const [editor, setEditor] = useState(null);
@@ -161,6 +164,38 @@ export function DeductionConsentsPage({ user, showToast }) {
     }),
   ];
 
+  const editorModal = editor ? (
+    <DeductionConsentFormModal
+      mode={editor.mode}
+      row={editor.row}
+      employees={activeEmployees}
+      employeesLoading={employeesQuery.isLoading}
+      busy={upsertMutation.isPending}
+      formError={formError}
+      onClose={() => openEditor(null)}
+      onSubmit={(payload) => upsertMutation.mutate(payload)}
+    />
+  ) : null;
+
+  if (isMobile) {
+    return (
+      <>
+        <ConsentsPhone
+          rows={rows}
+          loading={consentsQuery.isLoading}
+          error={consentsQuery.isError}
+          onRetry={() => consentsQuery.refetch()}
+          canManage={canManage}
+          kind={kind}
+          onKind={setKind}
+          onCreate={() => openEditor({ mode: 'create' })}
+          onEdit={(row) => openEditor({ mode: 'edit', row })}
+        />
+        {editorModal}
+      </>
+    );
+  }
+
   return (
     <PageStack>
       <PageHeader
@@ -290,18 +325,7 @@ export function DeductionConsentsPage({ user, showToast }) {
         )}
       />
 
-      {editor ? (
-        <DeductionConsentFormModal
-          mode={editor.mode}
-          row={editor.row}
-          employees={activeEmployees}
-          employeesLoading={employeesQuery.isLoading}
-          busy={upsertMutation.isPending}
-          formError={formError}
-          onClose={() => openEditor(null)}
-          onSubmit={(payload) => upsertMutation.mutate(payload)}
-        />
-      ) : null}
+      {editorModal}
     </PageStack>
   );
 }

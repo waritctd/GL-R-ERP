@@ -90,6 +90,42 @@ class LeavePreviewIntegrationTest extends AbstractPostgresIntegrationTest {
             requester, "VACATION", "2026-07-13", "2026-07-13", null, false, "DEPARTMENT_COVERAGE");
     }
 
+    @Test
+    void departmentCoverageSkipsADayNoColleagueIsScheduled() {
+        long departmentId = insertDepartment("PREV-DEPT-COVER-002");
+        long requester = insertEmployee("PREV-COVER-EMP-011", LocalDate.parse("2015-01-01"), departmentId);
+        long colleagueA = insertEmployee("PREV-COVER-EMP-012", LocalDate.parse("2015-01-01"), departmentId);
+        long colleagueB = insertEmployee("PREV-COVER-EMP-013", LocalDate.parse("2015-01-01"), departmentId);
+        assignEmployeeSchedule(requester, "OPS_6D");
+        assignEmployeeSchedule(colleagueA, "OFFICE_5D");
+        assignEmployeeSchedule(colleagueB, "OFFICE_5D");
+
+        // Request #134: Saturday 2026-07-18, only the requester is scheduled -- nothing to cover.
+        assertPreviewAgreesWithSubmit(requester, "VACATION", "2026-07-18", "2026-07-18", null, false, null);
+
+        // Still blocks when colleagues are scheduled but all on leave (Mon 2026-07-20).
+        seedActiveRequest(colleagueA, "VACATION", "2026-07-20", "2026-07-20", LeaveStatus.APPROVED);
+        seedActiveRequest(colleagueB, "VACATION", "2026-07-20", "2026-07-20", LeaveStatus.APPROVED);
+        assertPreviewAgreesWithSubmit(
+            requester, "VACATION", "2026-07-20", "2026-07-20", null, false, "DEPARTMENT_COVERAGE");
+    }
+
+    @Test
+    void emergencyCounterFollowsTheStartDatesMonth() {
+        long employeeId = insertEmployee("PREV-EMRG-001", LocalDate.parse("2015-01-01"), null);
+        // One emergency filing in June; the fixed clock's "today" is July.
+        markEmergencyFiling(seedActiveRequest(employeeId, "PERSONAL", "2026-06-10", "2026-06-10", LeaveStatus.APPROVED));
+
+        int remainingJune = leaveService.preview(new LeavePreviewRequest("PERSONAL", LocalDate.parse("2026-06-22"),
+            LocalDate.parse("2026-06-22"), employeeId, null, true, false, LeavePreviewDepth.FULL, null),
+            employee(employeeId)).counters().emergencyFilingsRemaining();
+        int remainingJuly = leaveService.preview(new LeavePreviewRequest("PERSONAL", LocalDate.parse("2026-07-20"),
+            LocalDate.parse("2026-07-20"), employeeId, null, true, false, LeavePreviewDepth.FULL, null),
+            employee(employeeId)).counters().emergencyFilingsRemaining();
+
+        assertThat(remainingJuly).as("July has no filings").isEqualTo(remainingJune + 1);
+    }
+
     // Nullable dates: only the eligibility gates can run
 
     // --- helpers ------------------------------------------------------------
@@ -195,6 +231,14 @@ class LeavePreviewIntegrationTest extends AbstractPostgresIntegrationTest {
         return jdbc.queryForObject("""
             INSERT INTO hr.department (name_th, is_active) VALUES (:name, TRUE) RETURNING department_id
             """, Map.of("name", nameTh), Long.class);
+    }
+
+    private void assignEmployeeSchedule(long employeeId, String scheduleCode) {
+        jdbc.update("""
+            INSERT INTO hr.work_schedule_assignment (scope_type, scope_id, work_schedule_id, effective_from)
+            SELECT 'EMPLOYEE', :employeeId, work_schedule_id, DATE '2024-10-01'
+              FROM hr.work_schedule WHERE code = :code
+            """, Map.of("employeeId", employeeId, "code", scheduleCode));
     }
 
     private long insertEmployee(String code, LocalDate hireDate, Long departmentId) {

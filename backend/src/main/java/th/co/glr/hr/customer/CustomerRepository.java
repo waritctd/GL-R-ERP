@@ -24,7 +24,7 @@ public class CustomerRepository {
         try {
             CustomerDto customer = jdbc.queryForObject(
                 """
-                SELECT customer_id, name, tax_id, address, branch, phone, address_line, province_code, district_code, subdistrict_code, postal_code, province_name_th, district_name_th, subdistrict_name_th, legacy_address
+                SELECT customer_id, name, tax_id, address, branch, phone, address_line, province_code, district_code, subdistrict_code, postal_code, province_name_th, district_name_th, subdistrict_name_th, legacy_address, customer_code
                   FROM customers.customer
                  WHERE customer_id = :id
                 """,
@@ -37,7 +37,7 @@ public class CustomerRepository {
                     rs.getString("branch"),
                     rs.getString("phone"), rs.getString("address_line"), rs.getString("province_code"),
                 rs.getString("district_code"), rs.getString("subdistrict_code"), rs.getString("postal_code"),
-                rs.getString("province_name_th"), rs.getString("district_name_th"), rs.getString("subdistrict_name_th"), rs.getString("legacy_address")
+                rs.getString("province_name_th"), rs.getString("district_name_th"), rs.getString("subdistrict_name_th"), rs.getString("legacy_address"), rs.getString("customer_code")
                 )
             );
             return Optional.ofNullable(customer);
@@ -48,16 +48,20 @@ public class CustomerRepository {
 
 
     public List<CustomerDto> search(String q) {
-        String pattern = q == null || q.isBlank() ? "%" : "%" + q.trim() + "%";
+        // % _ and \ typed by the user are literal. A customer code matches whole, or from its start once three
+        // characters are typed, and an exact code comes first: the customer a code names is always inside the 30 rows
+        // and a one-letter search is not flooded by every code that starts with that letter.
+        String text = q == null ? "" : q.trim().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
+        String pattern = "%" + text + "%";
         return jdbc.query(
             """
-            SELECT customer_id, name, tax_id, address, branch, phone, address_line, province_code, district_code, subdistrict_code, postal_code, province_name_th, district_name_th, subdistrict_name_th, legacy_address
+            SELECT customer_id, name, tax_id, address, branch, phone, address_line, province_code, district_code, subdistrict_code, postal_code, province_name_th, district_name_th, subdistrict_name_th, legacy_address, customer_code
               FROM customers.customer
-             WHERE name ILIKE :q OR tax_id ILIKE :q
-             ORDER BY name
+             WHERE name ILIKE :q OR tax_id ILIKE :q OR customer_code ILIKE :codePrefix
+             ORDER BY (customer_code IS NOT NULL AND upper(customer_code) = upper(:code)) DESC, name
              LIMIT 30
             """,
-            Map.of("q", pattern),
+            Map.of("q", pattern, "codePrefix", text.isEmpty() ? "%" : text.length() >= 3 ? text + "%" : text, "code", q == null ? "" : q.trim()),
             (rs, i) -> new CustomerDto(
                 rs.getLong("customer_id"),
                 rs.getString("name"),
@@ -66,7 +70,7 @@ public class CustomerRepository {
                 rs.getString("branch"),
                 rs.getString("phone"), rs.getString("address_line"), rs.getString("province_code"),
                 rs.getString("district_code"), rs.getString("subdistrict_code"), rs.getString("postal_code"),
-                rs.getString("province_name_th"), rs.getString("district_name_th"), rs.getString("subdistrict_name_th"), rs.getString("legacy_address")
+                rs.getString("province_name_th"), rs.getString("district_name_th"), rs.getString("subdistrict_name_th"), rs.getString("legacy_address"), rs.getString("customer_code")
             )
         );
     }
@@ -119,6 +123,21 @@ public class CustomerRepository {
                 .addValue("branch", branch)
                 .addValue("phone", phone));
         return updated == 0 ? Optional.empty() : findById(id);
+    }
+
+    /** Every accounting customer code, for the รหัสลูกค้า picker. */
+    public List<AccountingCodeDto> accountingCodes() {
+        return jdbc.query("SELECT code, name, tax_id FROM customers.accounting_code ORDER BY code",
+            (rs, i) -> new AccountingCodeDto(rs.getString("code"), rs.getString("name"), rs.getString("tax_id")));
+    }
+
+    /** Sets the customer's รหัสลูกค้า, or clears it when {@code code} is null. False when the code is not in the list. */
+    public boolean setCustomerCode(long id, String code) {
+        return jdbc.update("""
+            UPDATE customers.customer SET customer_code = CAST(:code AS varchar)
+             WHERE customer_id = :id
+               AND (CAST(:code AS varchar) IS NULL OR EXISTS (SELECT 1 FROM customers.accounting_code a WHERE a.code = :code))
+            """, new MapSqlParameterSource("id", id).addValue("code", code)) > 0;
     }
 
     @Transactional

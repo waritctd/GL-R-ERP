@@ -33,6 +33,7 @@ file.
 - [`role-scoped-views.md`](role-scoped-views.md) — spec for role-scoped nav + per-role Overview
   landings (updated as each role ships).
 - [`versioning.md`](versioning.md) — how a release gets its version number, and where it is set.
+- [`performance-baseline.md`](performance-baseline.md): how fast each screen is, measured before the speed work.
 - [`decisions/`](decisions/) — architecture decision records.
   - [`decisions/quotation-deposit-invoice-model.md`](decisions/quotation-deposit-invoice-model.md) —
     Sales document model: a dedicated table per document type.

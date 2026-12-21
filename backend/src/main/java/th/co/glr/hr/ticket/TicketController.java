@@ -19,6 +19,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import th.co.glr.hr.auth.SessionContext;
 import th.co.glr.hr.auth.UserPrincipal;
+import th.co.glr.hr.deliveryrequest.OrderAutoConfirm;
 import th.co.glr.hr.common.Page;
 import th.co.glr.hr.common.PageRequest;
 import org.springframework.web.bind.annotation.PutMapping;
@@ -31,16 +32,36 @@ import th.co.glr.hr.ticket.TicketResponses.TicketActionsResponse;
 public class TicketController {
     private final TicketService ticketService;
     private final SessionContext sessions;
+    private OrderAutoConfirm orderAutoConfirm;
+
+    /** Setter-injected so hand-wired tests are unaffected. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void wireOrderAutoConfirm(OrderAutoConfirm orderAutoConfirm) {
+        this.orderAutoConfirm = orderAutoConfirm;
+    }
 
     public TicketController(TicketService ticketService, SessionContext sessions) {
         this.ticketService = ticketService;
         this.sessions      = sessions;
     }
 
+    private Map<Long, Long> autoConfirmOrder(long id, UserPrincipal user) {
+        return orderAutoConfirm == null ? Map.of() : orderAutoConfirm.ensureOrderConfirmed(id, user);
+    }
+
     /**
      * Every TicketDto response goes out through here: mutation responses are built from the raw deal (not through
      * requireViewAccess), so the activity facts are redacted for roles that cannot read activities on this one path.
      */
+    /** Request #141: only the warehouse manager records goods, and these legacy routes answer with the whole (priced) deal, which
+     * the warehouse never reads. The manager records through POST /delivery-requests/{rid}/deliveries, which is price free. */
+    private static void requireNotWarehouseBody(UserPrincipal user) {
+        if (th.co.glr.hr.auth.WarehouseStaff.is(user)) {
+            throw new th.co.glr.hr.common.ApiException(org.springframework.http.HttpStatus.FORBIDDEN,
+                "ผู้จัดการคลังบันทึกการส่งสินค้าที่หน้าส่งของออก");
+        }
+    }
+
     private TicketDetailResponse detail(UserPrincipal user, TicketDto ticket) {
         return new TicketDetailResponse(ticketService.withoutUnreadableActivity(ticket, user));
     }
@@ -56,12 +77,13 @@ public class TicketController {
         @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate movementTo,
         // fold=project: one row per project (add-on orders folded in), served whole; sales / sales_manager / ceo only.
         @RequestParam(required = false) String fold,
+        @RequestParam(required = false) String q,
         @RequestParam(required = false) Integer page,
         @RequestParam(required = false) Integer size,
         HttpSession session
     ) {
         UserPrincipal user = sessions.requireUser(session);
-        Page<TicketSummaryDto> result = ticketService.listPage(status, salesStage, movementFrom, movementTo, fold, user, PageRequest.resolve(page, size));
+        Page<TicketSummaryDto> result = ticketService.listPage(status, salesStage, movementFrom, movementTo, fold, q, user, PageRequest.resolve(page, size));
         return new TicketListResponse(result.items(), result.page(), result.size(), result.total());
     }
 
@@ -115,6 +137,12 @@ public class TicketController {
         HttpSession session
     ) {
         UserPrincipal user = sessions.requireUser(session);
+        ticketService.requireCanDeclareStock(id, user, true);
+        Map<Long, Long> remap = autoConfirmOrder(id, user);
+        if (!remap.isEmpty()) {
+            request = new StockReservationRequest(request.lines().stream().map(l -> new StockReservationRequest.Line(
+                OrderAutoConfirm.remap(remap, l.itemId()), l.qtyFromStock(), l.note())).toList());
+        }
         return detail(user, ticketService.reserveStock(id, request, user));
     }
 
@@ -131,6 +159,12 @@ public class TicketController {
         HttpSession session
     ) {
         UserPrincipal user = sessions.requireUser(session);
+        ticketService.requireCanDeclareStock(id, user, false);
+        Map<Long, Long> remap = autoConfirmOrder(id, user);
+        if (!remap.isEmpty()) {
+            request = new ProcurementSourceRequest(request.lines().stream().map(l -> new ProcurementSourceRequest.Line(
+                OrderAutoConfirm.remap(remap, l.itemId()), l.fromStock())).toList());
+        }
         return detail(user, ticketService.decideProcurementSource(id, request, user));
     }
 
@@ -154,6 +188,7 @@ public class TicketController {
         HttpSession session
     ) {
         UserPrincipal user = sessions.requireUser(session);
+        requireNotWarehouseBody(user);
         return detail(user, ticketService.recordPartialDelivery(id, request, user));
     }
 
@@ -172,6 +207,7 @@ public class TicketController {
         HttpSession session
     ) {
         UserPrincipal user = sessions.requireUser(session);
+        requireNotWarehouseBody(user);
         return detail(user, ticketService.completeDelivery(id, request, user));
     }
 
@@ -301,6 +337,86 @@ public class TicketController {
         UserPrincipal user = sessions.requireUser(session);
         return detail(user, ticketService.waiveDeposit(id, request.policy(), request.reason(), user));
     }
+
+    @GetMapping("/{id}/deposit-waiver")
+    DepositWaiverResponse depositWaiver(@PathVariable long id, HttpSession session) {
+        return new DepositWaiverResponse(ticketService.getDepositWaiver(id, sessions.requireUser(session)));
+    }
+
+    @PostMapping("/{id}/deposit-waiver")
+    TicketDetailResponse requestDepositWaiver(@PathVariable long id,
+                                              @Valid @RequestBody DealReasonRequest request,
+                                              HttpSession session) {
+        UserPrincipal user = sessions.requireUser(session);
+        return detail(user, ticketService.requestDepositWaiver(id, request.reason(), user));
+    }
+
+    @PostMapping("/{id}/deposit-waiver/decision")
+    TicketDetailResponse decideDepositWaiver(@PathVariable long id,
+                                             @Valid @RequestBody DepositWaiverDecisionRequest request,
+                                             HttpSession session) {
+        UserPrincipal user = sessions.requireUser(session);
+        return detail(user, ticketService.decideDepositWaiver(id, request.requestId(), request.approve(), request.note(), user));
+    }
+
+    @GetMapping("/{id}/stage-correction")
+    StageCorrectionResponse stageCorrection(@PathVariable long id, HttpSession session) {
+        UserPrincipal user = sessions.requireUser(session);
+        return new StageCorrectionResponse(ticketService.getStageCorrection(id, user),
+            ticketService.getRevertibleStageCorrection(id, user));
+    }
+
+    @PostMapping("/{id}/stage-correction")
+    TicketDetailResponse requestStageCorrection(@PathVariable long id,
+                                                @Valid @RequestBody StageCorrectionRequest request,
+                                                HttpSession session) {
+        UserPrincipal user = sessions.requireUser(session);
+        return detail(user, ticketService.requestStageCorrection(id, request.kase(), request.newOwnerId(), request.reason(), user));
+    }
+
+    @PostMapping("/{id}/stage-correction/decision")
+    TicketDetailResponse decideStageCorrection(@PathVariable long id,
+                                               @Valid @RequestBody DepositWaiverDecisionRequest request,
+                                               HttpSession session) {
+        UserPrincipal user = sessions.requireUser(session);
+        return detail(user, ticketService.decideStageCorrection(id, request.requestId(), request.approve(), request.note(), user));
+    }
+
+    @PostMapping("/{id}/stage-correction/revert")
+    TicketDetailResponse revertStageCorrection(@PathVariable long id,
+                                               @Valid @RequestBody StageCorrectionRevertRequest request,
+                                               HttpSession session) {
+        UserPrincipal user = sessions.requireUser(session);
+        return detail(user, ticketService.revertStageCorrection(id, request.requestId(), request.reason(), user));
+    }
+
+    record StageCorrectionResponse(StageCorrectionDto request, StageCorrectionDto revertible) {}
+
+    record StageCorrectionRequest(@jakarta.validation.constraints.NotBlank String kase,
+                                  Long newOwnerId,
+                                  @jakarta.validation.constraints.NotBlank
+                                  @jakarta.validation.constraints.Size(max = 2000) String reason) {}
+
+    record StageCorrectionRevertRequest(@jakarta.validation.constraints.NotNull Long requestId,
+                                        @jakarta.validation.constraints.NotBlank
+                                        @jakarta.validation.constraints.Size(max = 2000) String reason) {}
+
+    @PostMapping("/{id}/goods-without-order")
+    TicketDetailResponse goodsWithoutOrder(@PathVariable long id,
+                                           @Valid @RequestBody DealReasonRequest request,
+                                           HttpSession session) {
+        UserPrincipal user = sessions.requireUser(session);
+        return detail(user, ticketService.receiveGoodsWithoutOrder(id, request.reason(), user));
+    }
+
+    record DepositWaiverResponse(DepositWaiverDto request) {}
+
+    record DealReasonRequest(@jakarta.validation.constraints.NotBlank
+                             @jakarta.validation.constraints.Size(max = 2000) String reason) {}
+
+    record DepositWaiverDecisionRequest(@jakarta.validation.constraints.NotNull Long requestId,
+                                        @jakarta.validation.constraints.NotNull Boolean approve,
+                                        @jakarta.validation.constraints.Size(max = 2000) String note) {}
 
     // ── Deal tracking + activity (V83, Slice B1 "kill the weekly report") ───────────────────
 

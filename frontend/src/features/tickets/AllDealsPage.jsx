@@ -19,6 +19,8 @@ import { isOversightReader } from './dealOwnership.js';
 import { rangeFromParams } from './movementRange.js';
 import { TicketCreateModal } from './TicketCreateModal.jsx';
 import { TicketListPage } from './TicketListPage.jsx';
+import { PhoneDealList } from './PhoneDealList.jsx';
+import { useIsMobile } from '../../hooks/useIsMobile.js';
 
 /** Roles whose /tickets is งานทั้งหมด with a board (spec 2026-11-15 §7.1, review a-board). */
 const BOARD_ROLES = new Set(['sales', 'sales_manager', 'ceo']);
@@ -103,6 +105,7 @@ function AllDealsBoard({ user, showToast, onShowTable }) {
   const [searchParams, setSearchParams] = useSearchParams();
   const [filterChoice, setFilterChoice] = useState(null);
   const [creating, setCreating] = useState(false);
+  const isPhone = useIsMobile();
   // A read-all flag holder with the sales role reads the team board too (the server admits her; she keeps her create button).
   const isTeam = user.role !== 'sales' || isOversightReader(user);
   const searchText = searchParams.get('q') ?? '';
@@ -170,6 +173,38 @@ function AllDealsBoard({ user, showToast, onShowTable }) {
     : allDeals
       ? `${shown.length} งานที่เปิดอยู่ · มูลค่ารวม ${totalLabel(sumValue(shown), otherCurrencyTotals(shown))} · เรียงตามวันที่เงียบ`
       : 'กำลังโหลดงาน…';
+
+  const createSheet = creating ? (
+    <TicketCreateModal
+      user={user}
+      onClose={() => setCreating(false)}
+      onSubmit={async (payload) => {
+        try {
+          await createMutation.mutateAsync(payload);
+        } catch (error) {
+          showToast('error', error?.message || 'สร้างงานไม่สำเร็จ');
+          throw error;
+        }
+      }}
+    />
+  ) : null;
+
+  if (isPhone && allDeals) {
+    return (
+      <PageStack>
+        <PhoneDealList
+          deals={searched}
+          searchText={searchText}
+          onSearch={setSearch}
+          canCreate={canCreate}
+          onCreate={() => setCreating(true)}
+          subtitleCount={searched.length}
+          closedLinks={<ClosedLinks counts={counts} />}
+        />
+        {createSheet}
+      </PageStack>
+    );
+  }
 
   return (
     <PageStack>

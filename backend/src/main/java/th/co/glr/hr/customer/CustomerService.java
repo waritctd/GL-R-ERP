@@ -75,6 +75,20 @@ public class CustomerService {
         return customers.search(q);
     }
 
+    public List<AccountingCodeDto> accountingCodes(UserPrincipal actor) {
+        requireReadAccess(actor);
+        return customers.accountingCodes();
+    }
+
+    /** รหัสลูกค้า follows the customer update's PATCH rule: blank clears, anything else must be in accounting's list. */
+    @Transactional
+    public void setCustomerCode(long customerId, String raw) {
+        if (customers.findById(customerId).isEmpty()) throw new ApiException(HttpStatus.NOT_FOUND, "ไม่พบลูกค้ารายนี้");
+        if (!customers.setCustomerCode(customerId, raw.isBlank() ? null : raw.trim())) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "ไม่พบรหัสลูกค้านี้ในรายการ");
+        }
+    }
+
     public List<ContactDto> listContacts(long customerId, UserPrincipal actor) {
         requireReadAccess(actor);
         return contacts.findByCustomer(customerId);

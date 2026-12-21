@@ -62,7 +62,7 @@ public class DocumentChainRepository {
         Map<Long, ListFacts> out = new HashMap<>();
         jdbc.query("""
             SELECT q.quotation_id,
-                   t.status, t.lifecycle, t.deposit_policy, t.payment_status, t.fulfillment_status,
+                   t.status, t.lifecycle, t.deposit_policy, t.payment_status,
                    pe.event_id IS NOT NULL AS promoted, pe.related_document_id AS confirmed_quotation_id,
                    EXISTS (SELECT 1 FROM sales.deposit_notice d
                             WHERE d.ticket_id = t.ticket_id AND d.status = 'DRAFT') AS notice_draft,
@@ -84,7 +84,7 @@ public class DocumentChainRepository {
             """ + scopeClause, params, rs -> {
             out.put(rs.getLong("quotation_id"), new ListFacts(
                 new DocumentChainRules.Facts(rs.getString("status"), rs.getString("lifecycle"),
-                    rs.getString("deposit_policy"), rs.getString("payment_status"), rs.getString("fulfillment_status"),
+                    rs.getString("deposit_policy"), rs.getString("payment_status"),
                     rs.getBoolean("notice_draft"), rs.getBoolean("notice_issued"),
                     rs.getBoolean("invoice_draft"), rs.getBoolean("invoice_issued")),
                 rs.getBoolean("promoted"), (Long) rs.getObject("confirmed_quotation_id", Long.class)));

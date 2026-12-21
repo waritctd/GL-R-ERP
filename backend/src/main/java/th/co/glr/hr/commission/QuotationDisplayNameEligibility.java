@@ -1,11 +1,13 @@
 package th.co.glr.hr.commission;
 
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
+import th.co.glr.hr.auth.Capability;
+import th.co.glr.hr.auth.EmployeeGrants;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 
 /**
  * Who may appear as a ผู้พิมพ์/พนักงานขาย print-name — the union of (a) active employees in the
- * sales division and (b) any active employee holding the {@code hr.employee.can_create_quotation}
+ * sales division and (b) any active employee holding the {@code hr.employee_grant CREATE_QUOTATION}
  * grant (e.g. a {@code qc}-role employee outside the sales division).
  *
  * <p>Extracted from {@code DealQuotationRepository} (V179, owner feedback #4, 2026-09-14) so a
@@ -34,9 +36,9 @@ public final class QuotationDisplayNameEligibility {
             EXISTS (SELECT 1 FROM hr.division d WHERE d.division_id = e.division_id
                       AND LOWER(TRIM(COALESCE(NULLIF(TRIM(d.source_code), ''), split_part(d.name_th, '-', 1))))
                           = :salesDivisionCode)
-            OR e.can_create_quotation
+            OR @CAN_CREATE_QUOTATION@
         )
-        """;
+        """.replace("@CAN_CREATE_QUOTATION@", EmployeeGrants.holds("e", Capability.CREATE_QUOTATION));
 
     private QuotationDisplayNameEligibility() {
     }

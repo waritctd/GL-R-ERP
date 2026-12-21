@@ -3,7 +3,7 @@ import { cn } from '../../utils/cn.js';
 /** Stacks page content in a bounded single-column grid so wide children cannot expand the page. */
 export function PageStack({ className, children, ...props }) {
   return (
-    <div className={cn('grid w-full grid-cols-1 gap-[18px] min-w-0 max-w-[1320px]', className)} {...props}>
+    <div className={cn('grid w-full grid-cols-1 gap-[18px] min-w-0 max-w-page', className)} {...props}>
       {children}
     </div>
   );

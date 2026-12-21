@@ -1,9 +1,8 @@
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { PRODUCT_MARK, PRODUCT_PORTAL_LABEL } from '../../app/product.js';
 import { Button } from '../../components/common/Button.jsx';
 import { Icon } from '../../components/common/Icon.jsx';
-import { SafeForm } from '../../components/common/SafeForm.jsx';
+import { AuthBody, AuthFrame, AuthTitle } from './authLayout.jsx';
 
 // WHY ONE OF THESE LOGS IN BY EMAIL AND THE REST BY ROLE ────────────────── The mock resolves `{ role }` with
 // `db.users.find(u => u.role === r && u.active)` — the FIRST match.
@@ -75,26 +74,9 @@ export function LoginPage({ onLogin, loading, error }) {
   }
 
   return (
-    <main className="min-h-[100dvh] grid place-items-center p-7 bg-bg-alt">
-      <section className="w-[min(440px,100%)] flex flex-col bg-surface border border-border-strong rounded-md overflow-hidden shadow-lg">
-        <div className="bg-surface-muted pt-7 px-[34px] pb-6 flex gap-3 items-start border-b border-border mobile:pt-6 mobile:px-6 mobile:pb-5">
-          <span className="brand-mark">
-            <i />
-            <i />
-            <i />
-            <i />
-          </span>
-          <span>
-            <strong className="block text-[length:var(--text-xl)] leading-none">{PRODUCT_MARK}</strong>
-            <small className="text-text-muted text-[length:var(--text-xs)]">{PRODUCT_PORTAL_LABEL}</small>
-          </span>
-        </div>
-
-        <SafeForm className="pt-7 px-[34px] pb-[34px] flex flex-col gap-[18px] mobile:pt-5 mobile:px-6 mobile:pb-7" onSubmit={submit}>
-          <div>
-            <h1 className="m-0 text-[length:var(--text-2xl)] leading-[1.2] [overflow-wrap:anywhere] text-balance">เข้าสู่ระบบ</h1>
-            <p className="mt-1 mr-0 mb-0 ml-0 max-w-[72ch] text-text-muted [overflow-wrap:anywhere]">เข้าสู่ระบบด้วยบัญชี GL&R</p>
-          </div>
+    <AuthFrame>
+      <AuthBody onSubmit={submit}>
+        <AuthTitle title="เข้าสู่ระบบ" subtitle="เข้าสู่ระบบด้วยบัญชี GL&R" />
 
           <label>
             อีเมล
@@ -149,7 +131,7 @@ export function LoginPage({ onLogin, loading, error }) {
             type="button"
             variant="text"
             data-testid="login-forgot-password"
-            className="self-end !font-normal text-[length:var(--text-sm)]"
+            className="self-end !font-normal text-[length:var(--text-sm)] mobile:self-center mobile:text-lg"
             onClick={() => navigate('/forgot-password')}
           >
             ลืมรหัสผ่าน?
@@ -203,8 +185,7 @@ export function LoginPage({ onLogin, loading, error }) {
               </div>
             </div>
           )}
-        </SafeForm>
-      </section>
-    </main>
+      </AuthBody>
+    </AuthFrame>
   );
 }

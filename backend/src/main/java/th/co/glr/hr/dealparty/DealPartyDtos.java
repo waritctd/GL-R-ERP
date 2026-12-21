@@ -46,6 +46,9 @@ public final class DealPartyDtos {
         String customerName,
         Long contactId,
         String contactName,
+        /** The contact's phone and position (for the job page's tap-to-call ผู้ติดต่อ list); null when none is recorded. */
+        String contactPhone,
+        String contactPosition,
         String role,
         String status,
         String notAwardedReason,
@@ -121,4 +124,10 @@ public final class DealPartyDtos {
     public record OpenDealPartyDto(long id, String customerName, String role, String status) {}
 
     public record OpenDealsResponse(List<OpenDealDto> deals) {}
+
+    public record UndoBidOutcomeRequest(@jakarta.validation.constraints.Size(max = 500) String reason, Long outcomeId) {}
+
+    public record UndoSplitWinnerRequest(@jakarta.validation.constraints.Size(max = 500) String reason) {}
+
+    public record UndoBidOutcomeResponse(th.co.glr.hr.ticket.TicketSummaryDto ticket) {}
 }

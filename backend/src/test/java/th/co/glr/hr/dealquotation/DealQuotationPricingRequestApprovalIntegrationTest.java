@@ -279,7 +279,7 @@ class DealQuotationPricingRequestApprovalIntegrationTest extends AbstractPostgre
     /** Notice wording: who decided (with their role), what they decided, the deal, FYI. */
     private String decidedMessage(UserPrincipal decider, String roleLabel, String decision) {
         var t = tickets.findById(ticketId).orElseThrow().summary();
-        return decider.name() + " (" + roleLabel + ") " + decision + "\nดีล " + t.code() + " · ลูกค้า " + t.customerName()
+        return decider.name() + " (" + roleLabel + ") " + decision + "\nงาน " + t.code() + " · ลูกค้า " + t.customerName()
             + "\nแจ้งเพื่อทราบ ไม่ต้องดำเนินการ";
     }
 
@@ -544,7 +544,7 @@ class DealQuotationPricingRequestApprovalIntegrationTest extends AbstractPostgre
         // The rep who owns the deal is told to chase the customer or re-quote; the CEO also gets an FYI.
         var t = tickets.findById(ticketId).orElseThrow().summary();
         salesMailer.assertNoticeFor(salesRepId, "CUSTOMER_QUOTATION_EXPIRED", "ใบเสนอราคาลูกค้าหมดอายุ",
-            "ใบเสนอราคา " + issued.number() + " หมดอายุแล้ว\nดีล " + t.code() + " · ลูกค้า " + t.customerName()
+            "ใบเสนอราคา " + issued.number() + " หมดอายุแล้ว\nงาน " + t.code() + " · ลูกค้า " + t.customerName()
                 + "\nสิ่งที่ต้องทำต่อ: ติดตามลูกค้า หรือออกใบเสนอราคาใหม่",
             "/tickets/" + ticketId);
         salesMailer.assertNoticeFor(ceoRole, "CUSTOMER_QUOTATION_EXPIRED", "ใบเสนอราคาลูกค้าหมดอายุ",
@@ -703,8 +703,6 @@ class DealQuotationPricingRequestApprovalIntegrationTest extends AbstractPostgre
 
     @Test
     void issue_supersedesAnApprovedDirectQuotationOnTheSameDeal() {
-        // The pricing route refuses to START while a live direct quotation exists, so the pricing
-        // quotation is created+submitted first and the direct row lands afterwards, before approval.
         DealQuotationDto submitted = submittedQuotation();
         long direct = insertRawQuotation(ticketId, "QN-B4-DIRECT", "DEAL_DIRECT", "APPROVED");
         DealQuotationDto issued = quotationService.approve(submitted.id(), new ApproveRequest(null), salesManagerActor);
@@ -935,17 +933,61 @@ class DealQuotationPricingRequestApprovalIntegrationTest extends AbstractPostgre
     }
 
     private PricingDecisionDto approvedDecision() {
-        long pricingRequestId = twoItemSubmittedCosting();
+        return approvedDecision(twoItemPricingRequest());
+    }
+
+    private PricingDecisionDto approvedDecision(PricingRequestRequests.CreatePricingRequestRequest request) {
+        return approvedDecision(request, "THB", "NET");
+    }
+
+    private PricingDecisionDto approvedDecision(PricingRequestRequests.CreatePricingRequestRequest request,
+                                                String currency, String priceMode) {
+        long pricingRequestId = twoItemSubmittedCosting(request);
         PricingDecisionDto started = decisionService.startReview(pricingRequestId,
-            new StartPricingDecisionRequest(new BigDecimal("0.20"), "THB", null, UUID.randomUUID().toString()),
+            new StartPricingDecisionRequest(new BigDecimal("0.20"), currency, null, UUID.randomUUID().toString()),
             ceoActor);
-        List<UpdatePricingDecisionItemRequest> updates = new java.util.ArrayList<>(List.of(
-            discountItem(started.items().get(0).id(), new BigDecimal("10")),
-            discountItem(started.items().get(1).id(), new BigDecimal("5"))));
+        boolean special = "SPECIAL_SQM".equals(priceMode);
+        List<UpdatePricingDecisionItemRequest> updates = new java.util.ArrayList<>();
+        for (int i = 0; i < started.items().size(); i++) {
+            long itemId = started.items().get(i).id();
+            updates.add(special
+                ? new UpdatePricingDecisionItemRequest(itemId, null, null, null, null, false,
+                    null, false, new BigDecimal("500"), false, null, false)
+                : discountItem(itemId, new BigDecimal(i == 0 ? "10" : "5")));
+        }
         PricingDecisionDto afterMode = decisionService.update(started.id(),
-            new UpdatePricingDecisionRequest(null, "NET", updates), ceoActor);
+            new UpdatePricingDecisionRequest(null, priceMode, updates), ceoActor);
         return decisionService.approve(afterMode.id(),
             new ApprovePricingDecisionRequest("อนุมัติ", UUID.randomUUID().toString()), ceoActor);
+    }
+
+    /** A USD decision's NET prices are in USD but the quotation is a THB document: each line's unitPrice is the
+     * decision's list price x fxRateUsed (2dp HALF_UP). SPECIAL_SQM is always baht already, so it is NOT converted, and
+     * the sales view labels it THB. */
+    @Test
+    void createFromPricingRequest_usdDecision_convertsNetToBaht_butNotSpecialSqm() {
+        PricingDecisionDto usdNet = approvedDecision(twoItemPricingRequest(), "USD", "NET");
+        BigDecimal fx = usdNet.fxRateUsed();
+        assertThat(fx).isGreaterThan(BigDecimal.ONE);
+        DealQuotationDto net = quotationService.createFromPricingRequest(usdNet.pricingRequestId(), salesActor);
+        for (int i = 0; i < net.items().size(); i++) {
+            var di = usdNet.items().get(i);
+            BigDecimal list = di.manualSellingPricePerRequestedUnit() != null
+                ? di.manualSellingPricePerRequestedUnit() : di.listUnitPrice();
+            assertThat(net.items().get(i).unitPrice())
+                .isEqualByComparingTo(list.multiply(fx).setScale(2, java.math.RoundingMode.HALF_UP));
+            // The CEO comparison is converted too, or every USD line reads as "changed".
+            assertThat(net.items().get(i).priceChangedFromCeo()).isFalse();
+            assertThat(net.items().get(i).ceoListUnitPrice()).isEqualByComparingTo(net.items().get(i).unitPrice());
+        }
+        assertThat(decisionService.salesView(usdNet.pricingRequestId(), salesActor).currency()).isEqualTo("USD");
+
+        PricingDecisionDto usdSpecial = approvedDecision(twoItemPricingRequest(), "USD", "SPECIAL_SQM");
+        DealQuotationDto special = quotationService.createFromPricingRequest(usdSpecial.pricingRequestId(), salesActor);
+        for (var item : special.items()) {
+            assertThat(item.specialPriceSqm()).isEqualByComparingTo("500");
+        }
+        assertThat(decisionService.salesView(usdSpecial.pricingRequestId(), salesActor).currency()).isEqualTo("THB");
     }
 
     /**
@@ -1000,6 +1042,66 @@ class DealQuotationPricingRequestApprovalIntegrationTest extends AbstractPostgre
         assertThat(fromRequest.revisionNo()).isEqualTo(2);
     }
 
+    /** Request #129 on a bidding deal, end to end: a price asked for ONE contractor becomes that contractor's
+     * quotation and replaces only theirs; ordering on it settles the deal. */
+    @Test
+    void aRequestForOneContractor_replacesOnlyThatContractorsQuotation_andItsOrderSettlesTheDeal() {
+        long partyA = bidder("บจก.ผู้รับเหมา เอ");
+        long partyB = bidder("บจก.ผู้รับเหมา บี");
+        DealQuotationDto quoteA = approvedDirectFor(partyA);
+        DealQuotationDto quoteB = approvedDirectFor(partyB);
+        List<Long> typedLines = tickets.findById(ticketId).orElseThrow().items().stream()
+            .map(th.co.glr.hr.ticket.TicketItemDto::id).toList();
+        var base = twoItemPricingRequest();
+        var request = new PricingRequestRequests.CreatePricingRequestRequest("BUYER", null, "บจก.ผู้รับเหมา บี",
+            base.requiredDate(), null, "THB", null, UUID.randomUUID().toString(), null, null, null, null, null, null,
+            null, false, base.items(), partyB);
+
+        DealQuotationDto draft = quotationService.createFromPricingRequest(
+            approvedDecision(request).pricingRequestId(), salesActor);
+        assertThat(draft.customerName()).isEqualTo("บจก.ผู้รับเหมา บี");
+        assertThat(DealQuotationRepository.baseNumber(draft.number(), draft.revisionNo()))
+            .isEqualTo(DealQuotationRepository.baseNumber(quoteB.number(), quoteB.revisionNo()));
+        quotationService.submit(quotationService.update(draft.id(), upsertWithValidityDays(draft, 30), salesActor).id(), salesActor);
+        DealQuotationDto issued = quotationService.approve(draft.id(), new ApproveRequest(null), salesManagerActor);
+        assertThat(statusOf(quoteB.id())).isEqualTo("SUPERSEDED");
+        assertThat(statusOf(quoteA.id())).isEqualTo("APPROVED");
+
+        long leftoverDraft = insertRawQuotation(ticketId, "QN-129-DRAFT", "DEAL_DIRECT", "DRAFT");
+        quotationService.recordOutcome(issued.id(), new DealQuotationRequests.RecordOutcomeRequest(
+            QuotationStatus.ACCEPTED, null, UUID.randomUUID().toString()), salesActor);
+        var orders = new th.co.glr.hr.orderconfirmation.OrderConfirmationService(pricingRequests, tickets, ticketService,
+            new th.co.glr.hr.customerquotation.CustomerQuotationRepository(jdbc), null,
+            new NotificationRepository(jdbc, salesMailer));
+        orders.wireDealQuotationRepository(quotationRepository);
+        orders.confirmOrder(issued.pricingRequestId(),
+            new th.co.glr.hr.orderconfirmation.OrderConfirmationRequests.ConfirmOrderRequest(UUID.randomUUID().toString()), salesActor);
+
+        assertThat(statusOf(leftoverDraft)).isEqualTo("CANCELLED");
+        assertThat(jdbc.queryForObject("SELECT status FROM sales.deal_party WHERE party_id = :id",
+            java.util.Map.of("id", partyB), String.class)).isEqualTo("AWARDED");
+        // Only the ordered lines are left to buy and deliver; the ones typed on the deal before are closed.
+        var lines = tickets.findById(ticketId).orElseThrow().items();
+        assertThat(lines).filteredOn(line -> typedLines.contains(line.id()))
+            .allSatisfy(line -> assertThat(line.qty()).isEqualByComparingTo("0"));
+        assertThat(lines).filteredOn(line -> !typedLines.contains(line.id())).hasSize(2)
+            .allSatisfy(line -> assertThat(line.qty()).isPositive());
+    }
+
+    private long bidder(String name) {
+        long customerId = new CustomerRepository(jdbc).create(name, null, "99 ถนนผู้รับเหมา", "สนญ.", "02-999-0000").id();
+        return jdbc.queryForObject("""
+            INSERT INTO sales.deal_party (ticket_id, customer_id, role, status) VALUES (:t, :c, 'BUYER', 'ACTIVE') RETURNING party_id
+            """, java.util.Map.of("t", ticketId, "c", customerId), Long.class);
+    }
+
+    private DealQuotationDto approvedDirectFor(long partyId) {
+        DealQuotationDto created = quotationService.create(ticketId,
+            directDraft().withRecipientType("BUYER").withPartyId(partyId), salesActor);
+        quotationService.submit(created.id(), salesActor);
+        return quotationService.approve(created.id(), new ApproveRequest(null), salesManagerActor);
+    }
+
     /** A DEAL_DIRECT draft on this class's own deal. */
     private DealQuotationRequests.UpsertDealQuotationRequest directDraft() {
         DealQuotationRequests.ItemInput item = new DealQuotationRequests.ItemInput(
@@ -1017,8 +1119,8 @@ class DealQuotationPricingRequestApprovalIntegrationTest extends AbstractPostgre
             discountPct, false, null, false, null, false);
     }
 
-    private long twoItemSubmittedCosting() {
-        long pricingRequestId = pricingRequestService.createDraft(ticketId, twoItemPricingRequest(), salesActor)
+    private long twoItemSubmittedCosting(PricingRequestRequests.CreatePricingRequestRequest request) {
+        long pricingRequestId = pricingRequestService.createDraft(ticketId, request, salesActor)
             .summary().id();
         pricingRequestService.submit(pricingRequestId, salesActor);
         pricingRequestService.pickup(pricingRequestId, importActor);

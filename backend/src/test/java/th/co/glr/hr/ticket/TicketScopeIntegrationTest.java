@@ -247,6 +247,22 @@ class TicketScopeIntegrationTest extends AbstractPostgresIntegrationTest {
         assertThat(idsSeenByRepA).doesNotContain(ticketB);
     }
 
+    @Test
+    void salesSearch_findsOwnDealByDocumentNumber_butNeverAnotherRepsDeal() {
+        long ticketA = createTicket(DealStage.LEAD_APPROACH, salesRepId, "พนักงานขาย ทดสอบ");
+        long ticketB = createTicket(DealStage.LEAD_APPROACH, salesRepBId, "พนักงานขาย บี ทดสอบ");
+        recordFullPayment(ticketA, BigDecimal.TEN);
+        recordFullPayment(ticketB, BigDecimal.TEN);
+
+        var own = ticketService.listPage(null, null, null, null, null, "scope-" + ticketA, salesRep, PageRequest.resolve(0, 100));
+        var other = ticketService.listPage(null, null, null, null, null, "scope-" + ticketB, salesRep, PageRequest.resolve(0, 100));
+
+        assertThat(idsIn(own.items())).containsExactly(ticketA);
+        assertThat(own.total()).isEqualTo(1);
+        assertThat(other.items()).isEmpty();
+        assertThat(other.total()).isZero();
+    }
+
     private long createTicket(String salesStage) {
         return createTicket(salesStage, salesRepId, "พนักงานขาย ทดสอบ");
     }

@@ -2,6 +2,8 @@ package th.co.glr.hr.deliveryrequest;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.Callable;
 import java.util.concurrent.Future;
@@ -33,8 +35,10 @@ public final class TaxInvoicePdfReader {
         new ArrayBlockingQueue<>(4), r -> { Thread t = new Thread(r, "tax-invoice-pdf"); t.setDaemon(true); return t; },
         new ThreadPoolExecutor.AbortPolicy());
 
-    private static final Pattern NUMBER = Pattern.compile("(?<![A-Z0-9])[A-Z]{2,3}\\d{4}-\\d{3,5}(?!\\d)");
-    private static final Pattern DATE = Pattern.compile("(\\d{1,2})/(\\d{1,2})/(\\d{4})");
+    private static final Pattern NUMBER = Pattern.compile("(?<![A-Z0-9])[A-Z]{2,3}\\d{4}-?\\d{3,5}(?!\\d)");
+    private static final Pattern DATE = Pattern.compile("(?<!\\d)(\\d{1,2})/(\\d{1,2})/(\\d{4}|\\d{2})(?!\\d)");
+    /** Without the tone mark, which some text layers drop or move. */
+    private static final Pattern DATE_LABEL = Pattern.compile("วันที|(?<![A-Za-z])Date(?![A-Za-z])", Pattern.CASE_INSENSITIVE);
     private static final Pattern AMOUNT = Pattern.compile("\\d{1,3}(?:,\\d{3})*\\.\\d{2}");
     /** The grand-total labels; a bare "ยอดรวม" / "จำนวนเงินรวม" is also printed above the VAT line, so it is only a weak match. */
     private static final Pattern STRONG_TOTAL = Pattern.compile("รวมทั้งสิ้น|จำนวนเงินรวมทั้งสิ้น|Grand\\s*Total", Pattern.CASE_INSENSITIVE);
@@ -44,9 +48,11 @@ public final class TaxInvoicePdfReader {
     private TaxInvoicePdfReader() {}
 
     /** Any field may be null; {@link #readOk} is true when all three were found. {@code totalWeak}: the total came from a bare
-     * "ยอดรวม" or was just the largest amount, so the issuer should check it. */
-    public record Read(String invoiceNumber, LocalDate invoiceDate, BigDecimal total, boolean totalWeak) {
-        static final Read NOTHING = new Read(null, null, null, false);
+     * "ยอดรวม" or was just the largest amount, so the issuer should check it. {@code numbers}: every document number found,
+     * {@code invoiceNumber} first. */
+    public record Read(String invoiceNumber, LocalDate invoiceDate, BigDecimal total, boolean totalWeak,
+                       List<String> numbers) {
+        static final Read NOTHING = new Read(null, null, null, false, List.of());
 
         public boolean readOk() {
             return invoiceNumber != null && invoiceDate != null && total != null;
@@ -124,23 +130,22 @@ public final class TaxInvoicePdfReader {
     static Read parse(String text) {
         String[] lines = text.split("\\R");
         BigDecimal[] total = total(lines);
-        return new Read(number(lines), date(lines), total[0], total[0] != null && total[1] == null);
+        List<String> numbers = numbers(lines);
+        return new Read(numbers.isEmpty() ? null : numbers.get(0), date(lines), total[0], total[0] != null && total[1] == null, numbers);
     }
 
-    private static String number(String[] lines) {
-        String first = null;
+    /** Every document number on the pages, the invoice's own first: an IV number beats a purchase order's, then a number
+     * on a "เลขที่" or "No." line beats one without a label. */
+    private static List<String> numbers(String[] lines) {
+        List<List<String>> byRank = List.of(new ArrayList<>(), new ArrayList<>(), new ArrayList<>(), new ArrayList<>());
         for (String line : lines) {
+            boolean labelled = line.contains("เลขที่") || NO_LABEL.matcher(line).find();
             Matcher m = NUMBER.matcher(line);
-            if (m.find()) {
-                if (line.contains("เลขที่") || NO_LABEL.matcher(line).find()) {
-                    return m.group();
-                }
-                if (first == null) {
-                    first = m.group();
-                }
+            while (m.find()) {
+                byRank.get((m.group().startsWith("IV") ? 0 : 2) + (labelled ? 0 : 1)).add(m.group());
             }
         }
-        return first;
+        return byRank.stream().flatMap(List::stream).distinct().toList();
     }
 
     private static LocalDate date(String[] lines) {
@@ -149,10 +154,12 @@ public final class TaxInvoicePdfReader {
             Matcher m = DATE.matcher(line);
             while (m.find()) {
                 LocalDate d = toDate(m);
-                if (d == null) {
+                boolean labelled = DATE_LABEL.matcher(line).find();
+                // A two digit year counts only beside the label: a house number such as 12/5/10 looks the same.
+                if (d == null || !labelled && m.group(3).length() == 2) {
                     continue;
                 }
-                if (line.contains("วันที่")) {
+                if (labelled) {
                     return d;
                 }
                 if (first == null) {
@@ -166,6 +173,9 @@ public final class TaxInvoicePdfReader {
     private static LocalDate toDate(Matcher m) {
         try {
             int year = Integer.parseInt(m.group(3));
+            if (year < 100) { // Express prints 12/12/26; a two digit Buddhist year (69) is read too
+                year += year >= 60 ? 2500 : 2000;
+            }
             return LocalDate.of(year > 2400 ? year - 543 : year, Integer.parseInt(m.group(2)), Integer.parseInt(m.group(1)));
         } catch (RuntimeException e) {
             return null;

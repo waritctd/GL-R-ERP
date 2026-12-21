@@ -218,34 +218,16 @@ describe('lead time required to submit (owner feedback #7, 2026-09-14)', () => {
   });
 });
 
-// Typing 0 as a custom deposit % must block ส่งขออนุมัติ, not just show depositZeroError: depositPercent
-// = 0 with no fullPaymentTerm is reachable two ways (the "ไม่รับมัดจำ" checkbox, OR typing "0" into the
-// custom "อื่นๆ" input while unticked) and would otherwise only surface as the server's 400 at submit.
-// Mirrors DealQuotationService#submit's gate (isZeroDeposit(depositPercent) && isBlank(fullPaymentTerm)).
-// SUBMIT only, like "lead time required to submit" above: a draft with this shape still saves.
-describe('0% deposit requires a payment term to submit (Opus review F2, 2026-09-16)', () => {
-  it('typing "0" into the custom "อื่นๆ" input (checkbox left UNticked) BLOCKS ส่งขออนุมัติ, but บันทึกร่าง stays enabled', async () => {
-    renderEditor('/quotations/5'); // draft() default: depositPercent 30, checkbox unticked
-    await screen.findByRole('button', { name: '30%' });
-
-    fireEvent.click(screen.getByRole('button', { name: 'อื่นๆ' }));
-    fireEvent.change(screen.getByLabelText('มัดจำ %'), { target: { value: '0' } });
-
-    const submitBtn = await screen.findByRole('button', { name: 'ส่งขออนุมัติ' });
-    expect(submitBtn.disabled).toBe(true);
-    expect(submitBtn.title).toBe('มัดจำ 0% ต้องเลือกเงื่อนไขการชำระเงินก่อนส่งขออนุมัติ');
-    expect(screen.getByRole('button', { name: 'บันทึกร่าง' }).disabled).toBe(false);
-  });
-
-  it('choosing a term after ticking "ไม่รับมัดจำ" clears the block', async () => {
+// ไม่รับมัดจำ needs no payment term (feedback #123): the tick alone lets the quotation go for approval.
+describe('0% deposit with no payment term', () => {
+  it('ticking "ไม่รับมัดจำ" leaves ส่งขออนุมัติ enabled', async () => {
     renderEditor('/quotations/5');
     await screen.findByRole('button', { name: '30%' });
 
     fireEvent.click(screen.getByRole('checkbox', { name: /ไม่รับมัดจำ/ }));
-    await screen.findByRole('button', { name: 'ส่งขออนุมัติ' });
-    fireEvent.change(screen.getByLabelText('เงื่อนไขการชำระเงิน'), { target: { value: 'ON_DELIVERY' } });
 
-    await waitFor(() => expect(screen.getByRole('button', { name: 'ส่งขออนุมัติ' }).disabled).toBe(false));
+    expect(screen.getByLabelText('เงื่อนไขการชำระเงิน').value).toBe('');
+    expect((await screen.findByRole('button', { name: 'ส่งขออนุมัติ' })).disabled).toBe(false);
   });
 });
 

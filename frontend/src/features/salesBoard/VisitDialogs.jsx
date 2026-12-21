@@ -2,9 +2,11 @@ import { useId, useState } from 'react';
 import { Button } from '../../components/common/Button.jsx';
 import { Modal } from '../../components/common/Modal.jsx';
 import { ThaiDateInput } from '../../components/common/ThaiDateInput.jsx';
+import { useIsMobile } from '../../hooks/useIsMobile.js';
 import { bangkokTodayIso } from '../../utils/format.js';
 import { FollowUpPicks, withFollowUp } from './FollowUpPicks.jsx';
 import { actionTicketId } from './dealPickGroups.js';
+import { Optional, Required } from './fieldMarks.jsx';
 import { timeLabel, weekRangeLabel, weekStartIso } from './visitWeek.js';
 
 // The m-visit-log dialog's three outcomes. Stored as the note's first line (sales.visit and deal_activity have no
@@ -13,7 +15,6 @@ const VISIT_OUTCOMES = ['ส่งตัวอย่าง', 'ขอใบเส
 
 const INPUT = 'w-full rounded-md border border-border-input bg-surface px-2.5 py-2 text-sm font-normal text-text';
 const LABEL = 'grid gap-1.5 text-sm font-bold text-text';
-const Optional = () => <em className="font-normal not-italic text-text-muted">(ไม่บังคับ)</em>;
 
 const joinNote = (outcome, note) => [outcome, note.trim()].filter(Boolean).join(' — ') || undefined;
 const dealLabel = (d) => d.title || d.customerName || `#${d.ticketId}`;
@@ -84,8 +85,10 @@ function FollowUpField({ value, onChange }) {
 const footerHint = (text) => <span className="mr-auto text-xs text-text-muted mobile:hidden">{text}</span>;
 
 /** Which week the chosen date lands in — the visit appears in that week of the card and the team grid. */
-function weekHint(plannedDate, todayIso) {
+function weekHint(plannedDate, todayIso, phone) {
   const monday = weekStartIso(plannedDate);
+  // M42 draws the range alone, this week or not.
+  if (phone) return `นัดนี้อยู่ในสัปดาห์ ${weekRangeLabel(monday)}`;
   return monday === weekStartIso(todayIso)
     ? `นัดนี้อยู่ในสัปดาห์นี้ · ${weekRangeLabel(monday)}`
     : `นัดนี้อยู่ในสัปดาห์ ${weekRangeLabel(monday, todayIso)}`;
@@ -93,15 +96,17 @@ function weekHint(plannedDate, todayIso) {
 
 /**
  * m-visit-plan — นัดเข้าพบ. A visit may be to a designer or owner before any deal exists, so ดีล is optional.
- * `initialDeal` (the follow-up row's deal) preselects the deal and prefills พบใคร with its designer.
+ * `initialDeal` (the follow-up row's deal) preselects the deal and prefills พบใคร with its designer. `initialVisit` is a
+ * visit being rescheduled (เลื่อนนัด): who, deal, time and note carry over and the date is picked again.
  */
-export function PlanVisitModal({ deals, initialDeal = null, todayIso, submitting, onClose, onSubmit }) {
+export function PlanVisitModal({ deals, initialDeal = null, initialVisit = null, todayIso, submitting, onClose, onSubmit }) {
   const ids = useId();
-  const [contactName, setContactName] = useState(initialDeal?.designerName ?? '');
-  const [ticketId, setTicketId] = useState(initialDeal ? String(actionTicketId(initialDeal)) : '');
+  const phone = useIsMobile();
+  const [contactName, setContactName] = useState(initialVisit?.contactName ?? initialDeal?.designerName ?? '');
+  const [ticketId, setTicketId] = useState(initialVisit?.ticketId != null ? String(initialVisit.ticketId) : initialDeal ? String(actionTicketId(initialDeal)) : '');
   const [plannedDate, setPlannedDate] = useState(todayIso);
-  const [plannedTime, setPlannedTime] = useState('');
-  const [note, setNote] = useState('');
+  const [plannedTime, setPlannedTime] = useState(timeLabel(initialVisit?.plannedTime));
+  const [note, setNote] = useState(initialVisit?.note ?? '');
   const ready = contactName.trim() && plannedDate;
   // The deal list is the rep's open deals; a prefilled deal outside it (should not happen) is still offered.
   const options = initialDeal && !deals.some((d) => d.ticketId === initialDeal.ticketId) ? [initialDeal, ...deals] : deals;
@@ -116,21 +121,21 @@ export function PlanVisitModal({ deals, initialDeal = null, todayIso, submitting
 
   return (
     <Modal
-      title="นัดเข้าพบ"
-      subtitle="ไปพบผู้ออกแบบหรือเจ้าของได้ แม้ยังไม่มีงาน"
+      title={initialVisit ? 'เลื่อนนัด' : 'นัดเข้าพบ'}
+      subtitle={initialVisit ? 'เลือกวันและเวลาใหม่ นัดเดิมจะถูกยกเลิก' : 'ไปพบผู้ออกแบบหรือเจ้าของได้ แม้ยังไม่มีงาน'}
       onClose={onClose}
       footer={(
         <>
           <Button type="button" variant="secondary" onClick={onClose}>ยกเลิก</Button>
           <Button type="button" disabled={submitting || !ready} onClick={submit}>
-            {submitting ? 'กำลังบันทึก…' : 'บันทึกนัด'}
+            {submitting ? 'กำลังบันทึก…' : initialVisit ? 'บันทึกนัดใหม่' : 'บันทึกนัด'}
           </Button>
         </>
       )}
     >
       <div className="grid gap-4">
         <label className={LABEL} htmlFor={`${ids}-contact`}>
-          <span>พบใคร <span className="text-danger" aria-hidden="true">*</span></span>
+          <span>พบใคร <Required /></span>
           <input
             id={`${ids}-contact`}
             value={contactName}
@@ -142,7 +147,7 @@ export function PlanVisitModal({ deals, initialDeal = null, todayIso, submitting
           />
         </label>
         <DealSelect id={`${ids}-deal`} deals={options} value={ticketId} onChange={setTicketId} />
-        <div className="grid grid-cols-2 gap-3 mobile-xs:grid-cols-1">
+        <div className="grid grid-cols-2 gap-3">
           <label className={LABEL}>
             <span>วันที่</span>
             <ThaiDateInput value={plannedDate} onChange={(e) => setPlannedDate(e.target.value)} className={INPUT} />
@@ -159,7 +164,7 @@ export function PlanVisitModal({ deals, initialDeal = null, todayIso, submitting
           </label>
         </div>
         {plannedDate ? (
-          <p className="m-0 -mt-2 text-xs text-text-muted" aria-live="polite">{weekHint(plannedDate, todayIso)}</p>
+          <p className="m-0 -mt-2 text-xs text-text-muted" aria-live="polite">{weekHint(plannedDate, todayIso, phone)}</p>
         ) : null}
         <label className={LABEL} htmlFor={`${ids}-note`}>
           <span>เรื่องที่จะคุย <Optional /></span>
@@ -225,6 +230,7 @@ const UNPLANNED = 'unplanned';
  */
 export function LogVisitModal({ todaysPlanned, deals, submitting, onClose, onSubmit }) {
   const ids = useId();
+  const phone = useIsMobile();
   const [choice, setChoice] = useState(todaysPlanned[0] ? String(todaysPlanned[0].id) : UNPLANNED);
   const [outcome, setOutcome] = useState(null);
   const [note, setNote] = useState('');
@@ -267,14 +273,13 @@ export function LogVisitModal({ todaysPlanned, deals, submitting, onClose, onSub
   return (
     <Modal
       title="บันทึกเข้าพบ"
-      subtitle="หลังเข้าพบลูกค้า — เลือกจากนัดวันนี้ หรือบันทึกที่ไม่ได้นัด"
-      placement="sheet-on-phone"
+      subtitle={phone ? 'หลังเข้าพบลูกค้า เลือกจากนัดวันนี้ หรือบันทึกที่ไม่ได้นัด' : 'หลังเข้าพบลูกค้า — เลือกจากนัดวันนี้ หรือบันทึกที่ไม่ได้นัด'}
       onClose={onClose}
       footer={(
         <>
           <Button type="button" variant="secondary" onClick={onClose}>ยกเลิก</Button>
           <Button type="button" disabled={submitting || !ready} onClick={submit}>
-            {submitting ? 'กำลังบันทึก…' : 'บันทึก'}
+            {submitting ? 'กำลังบันทึก…' : phone ? 'บันทึกเข้าพบ' : 'บันทึก'}
           </Button>
         </>
       )}
@@ -287,7 +292,7 @@ export function LogVisitModal({ todaysPlanned, deals, submitting, onClose, onSub
         {unplanned ? (
           <>
             <label className={LABEL} htmlFor={`${ids}-contact`}>
-              <span>พบใคร <span className="text-danger" aria-hidden="true">*</span></span>
+              <span>พบใคร <Required /></span>
               <input
                 id={`${ids}-contact`}
                 value={contactName}
@@ -303,6 +308,12 @@ export function LogVisitModal({ todaysPlanned, deals, submitting, onClose, onSub
         <OutcomeField value={outcome} onChange={setOutcome} />
         <NoteField value={note} onChange={setNote} />
         {onDeal ? <FollowUpField key={`${choice}:${ticketId}`} value={followUp} onChange={setFollowUp} /> : null}
+        {phone && !unplanned ? (
+          <div className="grid gap-1.5 rounded-md border border-border bg-surface px-4 py-3.5">
+            <p className="m-0 text-sm font-bold text-text-secondary">ถ้าเลือก “ไม่ได้นัด” จะต้องกรอกเพิ่ม</p>
+            <p className="m-0 text-md text-text-muted">พบใคร (จำเป็น) และงาน (ไม่บังคับ) · บันทึกเป็นเข้าพบวันนี้</p>
+          </div>
+        ) : null}
       </div>
     </Modal>
   );

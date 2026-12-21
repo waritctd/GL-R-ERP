@@ -86,11 +86,11 @@ class DealActivitySampleSentIntegrationTest extends AbstractDealQuotationSlice2I
         assertThat(nextFollowUp(deal)).isEqualTo(original);
     }
 
-    /** A QC employee holding hr.employee.can_create_quotation, resolved through the real session resolver: it acts
+    /** A QC employee holding CREATE_QUOTATION, resolved through the real session resolver: it acts
      * as {@code sales} — and is on no deal. */
     private UserPrincipal grantHolder() {
         long id = createEmployee("QC ผู้ได้สิทธิ์ออกใบเสนอราคา 6d", "qc-grant-6d@glr.co.th", "QC", "QC-QC&ISO", null);
-        jdbc.update("UPDATE hr.employee SET can_create_quotation = TRUE WHERE employee_id = :id", Map.of("id", id));
+        jdbc.update("INSERT INTO hr.employee_grant (employee_id, capability) SELECT employee_id, 'CREATE_QUOTATION' FROM hr.employee WHERE employee_id = :id ON CONFLICT (employee_id, capability) WHERE revoked_at IS NULL DO NOTHING", Map.of("id", id));
         UserPrincipal resolved = new SessionAccountResolver(new EmployeeAuthRepository(jdbc)).current(id).orElseThrow();
         assertThat(resolved.role()).as("the grant makes a QC employee act as sales").isEqualTo("sales");
         return resolved;

@@ -44,6 +44,7 @@ class DeliveryAuthzIntegrationTest extends AbstractPostgresIntegrationTest {
     private UserPrincipal hrUser;
     private UserPrincipal salesManagerUser;
     private UserPrincipal warehouseUser;
+    private UserPrincipal warehouseStaff;
 
     @BeforeEach
     void wireRealCollaborators() {
@@ -69,7 +70,9 @@ class DeliveryAuthzIntegrationTest extends AbstractPostgresIntegrationTest {
         hrUser = principal(createEmployee(employees, "ฝ่ายบุคคล", "deliv-hr@glr.co.th"), "hr");
         salesManagerUser = principal(
             createEmployee(employees, "ผู้จัดการฝ่ายขาย", "deliv-salesmgr@glr.co.th"), "sales_manager");
-        warehouseUser = principal(createEmployee(employees, "พนักงานคลัง", "deliv-wh@glr.co.th"), "warehouse");
+        // Request #141: only the warehouse manager records a delivery; another warehouse person is refused while she exists.
+        warehouseUser = principal(createEmployee(employees, "ผู้จัดการคลัง", "deliv-wh@glr.co.th", "WH", "คลังสินค้า", "ผู้จัดการ"), "warehouse");
+        warehouseStaff = principal(createEmployee(employees, "พนักงานคลัง", "deliv-wh2@glr.co.th", "WH", "คลังสินค้า", null), "warehouse");
     }
 
     /** The case the widened gate must NOT open. otherSalesRep holds the same sales role as the owner, so the only
@@ -103,11 +106,16 @@ class DeliveryAuthzIntegrationTest extends AbstractPostgresIntegrationTest {
     }
 
     @Test
-    void dealOwner_completesDelivery_andTheDealReachesFullyDelivered() {
+    void warehouseManager_completesDelivery_andTheDealReachesFullyDelivered_butTheDealOwnerAndTheCeoAreRefused() {
         long ticketId = deliverableDeal();
         long itemId = onlyItemId(ticketId);
 
-        ticketService.completeDelivery(ticketId, new CompleteDeliveryRequest(null, null), owner);
+        for (UserPrincipal refused : List.of(owner, ceoUser, warehouseStaff)) {
+            assertThatThrownBy(() -> ticketService.completeDelivery(ticketId, new CompleteDeliveryRequest(null, null), refused))
+                .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getStatus()).isEqualTo(HttpStatus.FORBIDDEN));
+        }
+        assertThat(qtyDelivered(itemId)).isEqualByComparingTo("0.00");
+        ticketService.completeDelivery(ticketId, new CompleteDeliveryRequest(null, null), warehouseUser);
 
         assertThat(qtyDelivered(itemId)).isEqualByComparingTo("10.00");
         assertThat(tickets.findById(ticketId).orElseThrow().summary().fulfillmentStatus())
@@ -120,12 +128,12 @@ class DeliveryAuthzIntegrationTest extends AbstractPostgresIntegrationTest {
         long itemId = onlyItemId(ticketId);
         // An invoiced round with quantity left does not stop the no-invoice path: a note and no round named records with no
         // round (goods the invoice does not cover can still go), and over-long notes are a 400.
-        assertThatThrownBy(() -> ticketService.recordPartialDelivery(ticketId, deliverNoInvoice(itemId, "2.00", "x".repeat(501)), owner))
+        assertThatThrownBy(() -> ticketService.recordPartialDelivery(ticketId, deliverNoInvoice(itemId, "2.00", "x".repeat(501)), warehouseUser))
             .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getStatus()).isEqualTo(HttpStatus.BAD_REQUEST));
         jdbc.update("INSERT INTO hr.division (source_code, name_th, is_active) VALUES ('AC', 'AC-บัญชี', TRUE)", Map.of());
         jdbc.update("UPDATE hr.employee SET division_id = (SELECT division_id FROM hr.division WHERE source_code = 'AC') WHERE employee_id = :e",
             Map.of("e", accountUser.id()));
-        ticketService.recordPartialDelivery(ticketId, deliverNoInvoice(itemId, "2.00", "PO-9"), owner);
+        ticketService.recordPartialDelivery(ticketId, deliverNoInvoice(itemId, "2.00", "PO-9"), warehouseUser);
         assertThat(jdbc.queryForObject("SELECT delivery_request_id FROM sales.delivery_record", Map.of(), Long.class)).isNull();
         assertThat(jdbc.queryForObject("SELECT no_invoice_note FROM sales.delivery_record", Map.of(), String.class)).isEqualTo("PO-9");
         // Account (the AC division) hears of it for the audit; the actor is excluded.
@@ -138,13 +146,16 @@ class DeliveryAuthzIntegrationTest extends AbstractPostgresIntegrationTest {
         jdbc.update("DELETE FROM sales.delivery_request_line", Map.of());
         jdbc.update("DELETE FROM sales.delivery_request", Map.of());
         long sentRound = DeliveryRoundFixture.addRound(jdbc, ticketId, "SENT");
-        // Sales still sees the action (the round no longer gates it).
+        // Only the manager is offered the action; the deal's owner is not.
         assertThat(ticketService.actions(ticketId, owner).availableActions().stream().map(TicketResponses.TicketActionDto::action))
-            .contains("RECORD_PARTIAL_DELIVERY", "COMPLETE_DELIVERY");
+            .doesNotContain("RECORD_PARTIAL_DELIVERY", "COMPLETE_DELIVERY");
+        // The warehouse never reads the deal page itself (it works from the round), but the one predicate says she may record.
+        assertThat(ticketService.canRecordGoods(warehouseUser)).isTrue();
+        assertThat(ticketService.canRecordGoods(warehouseStaff)).isFalse();
 
         // A blank or missing note is refused with its own code; nothing is written.
         for (String blank : new String[] {null, "   "}) {
-            assertThatThrownBy(() -> ticketService.recordPartialDelivery(ticketId, deliverNoInvoice(itemId, "3.00", blank), owner))
+            assertThatThrownBy(() -> ticketService.recordPartialDelivery(ticketId, deliverNoInvoice(itemId, "3.00", blank), warehouseUser))
                 .isInstanceOfSatisfying(ApiException.class, e -> {
                     assertThat(e.getStatus()).isEqualTo(HttpStatus.CONFLICT);
                     assertThat(e.getDetails()).containsEntry("code", "NO_INVOICE_NOTE_REQUIRED");
@@ -168,7 +179,7 @@ class DeliveryAuthzIntegrationTest extends AbstractPostgresIntegrationTest {
         jdbc.update("DELETE FROM sales.delivery_record", Map.of());
         jdbc.update("UPDATE sales.ticket_item SET qty_delivered = 0", Map.of());
 
-        ticketService.recordPartialDelivery(ticketId, deliverNoInvoice(itemId, "3.00", "  PO-77 ส่งก่อน  "), owner);
+        ticketService.recordPartialDelivery(ticketId, deliverNoInvoice(itemId, "3.00", "  PO-77 ส่งก่อน  "), warehouseUser);
 
         assertThat(qtyDelivered(itemId)).isEqualByComparingTo("3.00");
         assertThat(jdbc.queryForObject("SELECT no_invoice_note FROM sales.delivery_record", Map.of(), String.class)).isEqualTo("PO-77 ส่งก่อน");
@@ -177,9 +188,9 @@ class DeliveryAuthzIntegrationTest extends AbstractPostgresIntegrationTest {
             Map.of("t", ticketId), String.class)).filteredOn(m -> m.contains("ส่งก่อนออกใบกำกับ: PO-77 ส่งก่อน")).hasSize(1);
         assertThat(tickets.findDeliveriesByTicket(ticketId).get(0).noInvoiceNote()).isEqualTo("PO-77 ส่งก่อน");
         // ส่งมอบครบ takes the same note rule.
-        assertThatThrownBy(() -> ticketService.completeDelivery(ticketId, new CompleteDeliveryRequest(null, null), owner))
+        assertThatThrownBy(() -> ticketService.completeDelivery(ticketId, new CompleteDeliveryRequest(null, null), warehouseUser))
             .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getDetails()).containsEntry("code", "NO_INVOICE_NOTE_REQUIRED"));
-        ticketService.completeDelivery(ticketId, new CompleteDeliveryRequest(null, null, null, null, "ส่งส่วนที่เหลือ ใบส่งของ 12"), owner);
+        ticketService.completeDelivery(ticketId, new CompleteDeliveryRequest(null, null, null, null, "ส่งส่วนที่เหลือ ใบส่งของ 12"), warehouseUser);
         assertThat(qtyDelivered(itemId)).isEqualByComparingTo("10.00");
     }
 
@@ -189,7 +200,7 @@ class DeliveryAuthzIntegrationTest extends AbstractPostgresIntegrationTest {
         long itemId = onlyItemId(ticketId);
         jdbc.update("UPDATE sales.delivery_request_line SET qty = 6", Map.of());
 
-        assertThatThrownBy(() -> ticketService.recordPartialDelivery(ticketId, deliver(itemId, "7.00"), owner))
+        assertThatThrownBy(() -> ticketService.recordPartialDelivery(ticketId, deliver(itemId, "7.00"), warehouseUser))
             .isInstanceOfSatisfying(ApiException.class, e -> {
                 assertThat(e.getStatus()).isEqualTo(HttpStatus.CONFLICT);
                 assertThat(e.getDetails()).containsEntry("code", "ROUND_QTY_EXCEEDED");
@@ -197,24 +208,24 @@ class DeliveryAuthzIntegrationTest extends AbstractPostgresIntegrationTest {
             });
         assertThat(qtyDelivered(itemId)).isEqualByComparingTo("0.00");
 
-        ticketService.recordPartialDelivery(ticketId, deliver(itemId, "6.00"), owner);
+        ticketService.recordPartialDelivery(ticketId, deliver(itemId, "6.00"), warehouseUser);
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM sales.delivery_record WHERE delivery_request_id IS NOT NULL",
             Map.of(), Integer.class)).isEqualTo(1);
     }
 
     @Test
-    void anyWarehouseStaff_recordsOnTheRoundEndpoint_butNeverOnTheDealRoutes_andTheOwnerIsTold() {
+    void onlyTheWarehouseManager_recordsOnTheRoundEndpoint_andOnTheDealRoutes_everyoneElseIsRefused_andTheOwnerIsTold() {
         long ticketId = deliverableDeal();
         long itemId = onlyItemId(ticketId);
         long roundId = jdbc.queryForObject("SELECT delivery_request_id FROM sales.delivery_request", Map.of(), Long.class);
         var one = new RoundDeliveryRequest(List.of(new RecordDeliveryRequest.Line(itemId, new BigDecimal("4.00"))),
             null, null, "คุณลูกค้า", null, null);
 
-        assertThatThrownBy(() -> ticketService.recordPartialDelivery(ticketId, deliver(itemId, "1.00"), warehouseUser))
+        assertThatThrownBy(() -> ticketService.recordPartialDelivery(ticketId, deliver(itemId, "1.00"), warehouseStaff))
             .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getStatus()).isEqualTo(HttpStatus.FORBIDDEN));
-        assertThatThrownBy(() -> ticketService.completeDelivery(ticketId, new CompleteDeliveryRequest(null, null), warehouseUser))
+        assertThatThrownBy(() -> ticketService.completeDelivery(ticketId, new CompleteDeliveryRequest(null, null), warehouseStaff))
             .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getStatus()).isEqualTo(HttpStatus.FORBIDDEN));
-        for (UserPrincipal outsider : List.of(otherSalesRep, importUser, accountUser)) {
+        for (UserPrincipal outsider : List.of(owner, otherSalesRep, importUser, accountUser, ceoUser, warehouseStaff)) {
             assertThatThrownBy(() -> ticketService.recordRoundDelivery(ticketId, roundId, one, outsider))
                 .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getStatus()).isEqualTo(HttpStatus.FORBIDDEN));
         }
@@ -271,10 +282,15 @@ class DeliveryAuthzIntegrationTest extends AbstractPostgresIntegrationTest {
     }
 
     private long createEmployee(EmployeeRepository employees, String name, String email) {
+        return createEmployee(employees, name, email, "SALES", "Sales Division", null);
+    }
+
+    private long createEmployee(EmployeeRepository employees, String name, String email, String divisionCode, String divisionName,
+                                String position) {
         return employees.create(new UpsertEmployeeRequest(
             null, null, name, null, null, null, null, null, null, null,
-            email, null, "SALES", "Sales Division", "แผนกขาย",
-            null, null, null, "ACT", new BigDecimal("30000"), null, null, null, null, null, null, null));
+            email, null, divisionCode, divisionName, "SALES".equals(divisionCode) ? "แผนกขาย" : divisionName,
+            position, null, null, "ACT", new BigDecimal("30000"), null, null, null, null, null, null, null));
     }
 
     private static UserPrincipal principal(long employeeId, String role) {

@@ -24,6 +24,21 @@ public class TaxInvoicePdfReaderTest {
         assertThat(read.readOk()).isTrue();
     }
 
+    /** How Express really prints it: no dash in the number, a two digit year. */
+    @Test
+    void readsANumberWithoutADash_andATwoDigitYear() throws Exception {
+        var read = TaxInvoicePdfReader.read(pdf("No. IV6900042", "Date 19/11/26", "Grand Total 85,065.00"));
+        assertThat(read.invoiceNumber()).isEqualTo("IV6900042");
+        assertThat(read.invoiceDate()).isEqualTo(LocalDate.of(2026, 11, 19));
+        assertThat(read.readOk()).isTrue();
+        // an order number printed first is not the invoice's, and a house number is not its date
+        var busy = TaxInvoicePdfReader.read(pdf("PO No. PO6911001", "12/5/10 Example Road", "No. IV6900042", "Date 19/11/26"));
+        assertThat(busy.numbers()).containsExactly("IV6900042", "PO6911001");
+        assertThat(busy.invoiceDate()).isEqualTo(LocalDate.of(2026, 11, 19));
+        assertThat(TaxInvoicePdfReader.read(pdf("12/5/10 Example Road")).invoiceDate()).isNull();
+        assertThat(TaxInvoicePdfReader.read(pdf("Date 19/11/69")).invoiceDate()).isEqualTo(LocalDate.of(2026, 11, 19));
+    }
+
     @Test
     void theGrandTotalBeatsALineAbove_aNoteIsNotTheNumber_andAGuessedTotalIsMarkedWeak() throws Exception {
         var read = TaxInvoicePdfReader.read(pdf("Note IV2611-0099", "Tax Invoice No. IV2611-0042", "Date 19/11/2569",

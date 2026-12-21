@@ -13,6 +13,12 @@ export function useLeaveFilters(initialFilters) {
     setFilters((current) => ({ ...current, [field]: value }));
   }
 
+  // Applies one field at once (desktop status chips), leaving other typed drafts unapplied.
+  function applyFilter(field, value) {
+    updateFilter(field, value);
+    setAppliedFilters((current) => ({ ...current, [field]: value }));
+  }
+
   function clearFilters() {
     setFilters(initialFilters);
     setAppliedFilters(initialFilters);
@@ -23,7 +29,7 @@ export function useLeaveFilters(initialFilters) {
     setAppliedFilters(filters);
   }
 
-  return { filters, appliedFilters, hasCustomFilters, updateFilter, clearFilters, submitFilters };
+  return { filters, appliedFilters, hasCustomFilters, updateFilter, applyFilter, clearFilters, submitFilters };
 }
 
 /** Cancel-a-request flow: call `requestCancel(id)` and render `cancelDialog`. */

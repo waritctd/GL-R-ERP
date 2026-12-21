@@ -22,6 +22,11 @@ describe('nextFulfilmentActionCode', () => {
     expect(nextFulfilmentActionCode({ status: 'quotation_issued', fulfillmentStatus: 'IR_SENT' })).toBe('markShipping');
     expect(nextFulfilmentActionCode({ status: 'quotation_issued', fulfillmentStatus: 'SHIPPING' })).toBe('markGoodsReceived');
   });
+  it('offers delivery on a stock deal whether or not the deposit is in', () => {
+    for (const paymentStatus of ['CUSTOMER_CONFIRMED', 'DEPOSIT_PAID']) {
+      expect(nextFulfilmentActionCode({ status: 'quotation_issued', fulfillmentStatus: 'FROM_STOCK', paymentStatus })).toBe('recordDelivery');
+    }
+  });
 });
 
 describe('nextImportAction', () => {

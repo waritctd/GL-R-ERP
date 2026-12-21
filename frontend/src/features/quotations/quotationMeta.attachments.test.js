@@ -50,8 +50,9 @@ describe('canRemoveDealQuotationAttachment', () => {
     expect(canRemoveDealQuotationAttachment(user, quotation('DRAFT'), ownFile)).toBe(true);
   });
 
-  it('nothing is removed once the quotation has left DRAFT, not even while it awaits approval', () => {
-    for (const status of EVERY_STATUS.filter((s) => s !== 'DRAFT')) {
+  it('a file is still removed while it awaits approval, and never once the quotation is final', () => {
+    expect(canRemoveDealQuotationAttachment(owner, quotation('PENDING_APPROVAL'), ownFile)).toBe(true);
+    for (const status of EVERY_STATUS.filter((s) => s !== 'DRAFT' && s !== 'PENDING_APPROVAL')) {
       for (const user of [owner, manager, grantedQc]) {
         expect(canRemoveDealQuotationAttachment(user, quotation(status), ownFile), `${user.role} on ${status}`)
           .toBe(false);

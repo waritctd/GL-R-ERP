@@ -5,7 +5,9 @@ import { Button } from '../../components/common/Button.jsx';
 import { Icon } from '../../components/common/Icon.jsx';
 import { PageHeader } from '../../components/common/PageHeader.jsx';
 import { PageStack, Panel } from '../../components/common/Layout.jsx';
+import { PhoneCard, PhoneChips, PhoneRow, PhoneSection } from '../../components/common/phone.jsx';
 import { SafeForm } from '../../components/common/SafeForm.jsx';
+import { PhoneHeader } from '../../components/layout/PhoneShell.jsx';
 import { useIsMobile } from '../../hooks/useIsMobile.js';
 import { ProductFormModal } from './ProductFormModal.jsx';
 
@@ -19,6 +21,15 @@ function unitLabel(unit) {
   return unit ?? '';
 }
 
+const CURRENCY_SIGN = { THB: '฿', USD: '$', EUR: '€', GBP: '£' };
+
+/** Phone row price: "฿385.00" (the sign, no code). */
+function priceSigned(price, currency) {
+  const n = Number(price);
+  if (!n) return '-';
+  return `${CURRENCY_SIGN[currency] ?? ''}${n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+}
+
 function priceDisplay(price, currency) {
   const n = Number(price);
   if (!n) return '-';
@@ -29,42 +40,6 @@ let _debounce = null;
 function debounce(fn, ms) {
   clearTimeout(_debounce);
   _debounce = setTimeout(fn, ms);
-}
-
-// mobile card ─────────────────────────────────────────────────────────────── The desktop table has 9 columns
-// (factory/code/collection/name/color/surface/ size/price/edit); below 720px that crushes to unreadable stubs.
-function ProductCard({ product, onEdit, canManage }) {
-  return (
-    <div className="mt-2.5 flex w-full min-w-0 flex-col items-stretch gap-2 rounded-md border border-solid border-border bg-surface p-4 first:mt-0">
-      {/* Factory is the identity anchor (it leads the desktop table and is always present); productName is frequently
-       * empty in real price-list data, so leading with it collapses the card's primary line to a dash. */}
-      <div className="flex min-w-0 items-start justify-between gap-3">
-        <strong className="min-w-0 truncate text-md font-extrabold text-text">
-          {product.factoryName || product.productName || '—'}
-        </strong>
-        <code className="shrink-0 text-2xs text-text-muted">{product.productCode}</code>
-      </div>
-
-      <span className="min-w-0 truncate text-xs text-text-muted">
-        {[product.collection, product.productName, product.color, product.surface, product.sizeRaw]
-          .filter(Boolean)
-          .join(' · ')}
-      </span>
-
-      <div className="flex items-center justify-between gap-3">
-        <span className="text-md font-extrabold text-primary">
-          {priceDisplay(product.price, product.currency)}
-          <span className="ml-1 text-xs font-normal text-text-muted">/ {unitLabel(product.priceUnit)}</span>
-        </span>
-        {canManage && (
-          <Button size="sm" variant="secondary" onClick={() => onEdit(product)}>
-            <Icon name="pencil" size={14} />
-            แก้ไข
-          </Button>
-        )}
-      </div>
-    </div>
-  );
 }
 
 // ── main page ─────────────────────────────────────────────────────────────────
@@ -80,6 +55,7 @@ export function CatalogSearchPage({ user, showToast }) {
   const [searched, setSearched]   = useState(false);
 
   const [editingProduct, setEditingProduct] = useState(null);
+  const [adding, setAdding] = useState(false);
 
   const inputRef = useRef(null);
 
@@ -88,8 +64,8 @@ export function CatalogSearchPage({ user, showToast }) {
     api.factoryConfigs.names()
       .then((res) => setFactories((res.factories ?? []).map((f) => ({ factoryId: f.id, name: f.factoryName }))))
       .catch(() => {});
-    inputRef.current?.focus();
-  }, []);
+    if (!isMobile) inputRef.current?.focus(); // a phone would open its keyboard over the list
+  }, [isMobile]);
 
   const doSearch = useCallback(async (q, fid) => {
     setLoading(true);
@@ -103,6 +79,9 @@ export function CatalogSearchPage({ user, showToast }) {
       setLoading(false);
     }
   }, []);
+
+  // Phone (M70): the list opens already filled instead of waiting for a search.
+  useEffect(() => { if (isMobile) doSearch('', ''); }, [isMobile, doSearch]);
 
   function handleQueryChange(e) {
     const q = e.target.value;
@@ -125,6 +104,73 @@ export function CatalogSearchPage({ user, showToast }) {
     setEditingProduct(null);
     showToast?.('success', 'บันทึกสินค้าแล้ว');
     await doSearch(query, factoryId);
+  }
+
+  if (isMobile) {
+    const chips = [{ id: '', label: 'ทุกโรงงาน' }, ...factories.map((f) => ({ id: String(f.factoryId), label: f.name }))];
+    return (
+      <div className="grid min-w-0 gap-4 [&>*]:min-w-0" data-testid="catalog-phone">
+        <PhoneHeader
+          title="ค้นหาสินค้า"
+          action={canManage ? (
+            <Button type="button" variant="icon" className="border-0 bg-transparent" aria-label="เพิ่มสินค้า" onClick={() => setAdding(true)}>
+              <Icon name="plus" size={22} />
+            </Button>
+          ) : null}
+        />
+        <p className="m-0 text-sm text-text-muted">ราคาจากรายการราคาที่ใช้งานล่าสุด</p>
+        <SafeForm onSubmit={handleSearch} className="grid gap-1.5">
+          <label className="flex flex-wrap gap-x-1 text-md font-bold text-text-secondary" htmlFor="catalog-q">
+            ค้นหา <span className="font-normal text-text-muted">(แบรนด์ / รุ่น / สี / รหัส)</span>
+          </label>
+          <div className="relative">
+            <Icon name="search" size={18} className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-icon-muted" />
+            <input id="catalog-q" ref={inputRef} type="text" className="input min-h-12 w-full pl-10 text-lg" placeholder="เช่น Panaria, Stone, L-Trim…"
+              value={query} onChange={handleQueryChange} />
+          </div>
+        </SafeForm>
+        <div className="[&>div]:flex-nowrap [&>div]:overflow-x-auto">
+          <PhoneChips label="กรองตามโรงงาน" items={chips} value={factoryId}
+            onChange={(id) => { setFactoryId(id); doSearch(query, id); }} />
+        </div>
+        {loading && items.length === 0 ? <p className="m-0 py-6 text-center text-sm text-text-muted">กำลังค้นหารายการสินค้า…</p> : null}
+        {!loading && searched && items.length === 0 ? <p className="m-0 py-6 text-center text-sm text-text-muted">ไม่พบสินค้าที่ตรงกัน</p> : null}
+        {items.length > 0 ? (
+          <PhoneSection title="ผลการค้นหา" meta={`พบ ${items.length} รายการ`}>
+            <PhoneCard>
+              {items.map((p) => (
+                <PhoneRow
+                  key={p.priceId}
+                  onClick={canManage ? () => setEditingProduct(p) : undefined}
+                  chevron={canManage}
+                  title={[p.productName, p.sizeRaw && `${p.sizeRaw} ซม.`].filter(Boolean).join(' ') || p.factoryName || '—'}
+                  lines={[
+                    <>{p.factoryName}{p.productCode ? <> · <code className="font-mono">{p.productCode}</code></> : null}</>,
+                    [p.collection, p.color, p.surface && `ผิว${p.surface}`, p.sizeRaw].filter(Boolean).join(' · '),
+                  ]}
+                  trailing={(
+                    <span className="flex-none text-right text-phone-md font-bold tabular-nums">
+                      {priceSigned(p.price, p.currency)}
+                      <small className="block text-sm font-normal text-text-muted">/ {unitLabel(p.priceUnit)}</small>
+                    </span>
+                  )}
+                />
+              ))}
+            </PhoneCard>
+            <p className="m-0 px-1 text-md text-text-muted">แสดงสูงสุด 50 รายการ{canManage ? ' · แตะแถวเพื่อแก้ไขสินค้า' : ''}</p>
+          </PhoneSection>
+        ) : null}
+        {canManage && (editingProduct || adding) ? (
+          <ProductFormModal
+            product={editingProduct}
+            factories={factories}
+            factoryId={factoryId ? Number(factoryId) : undefined}
+            onClose={() => { setEditingProduct(null); setAdding(false); }}
+            onSaved={async () => { setAdding(false); await handleProductSaved(); }}
+          />
+        ) : null}
+      </div>
+    );
   }
 
   return (
@@ -193,13 +239,6 @@ export function CatalogSearchPage({ user, showToast }) {
           <p className="text-xs text-muted mb-2">
             พบ {items.length} รายการ{items.length >= 50 ? ' (แสดงสูงสุด 50)' : ''}
           </p>
-          {isMobile ? (
-            <div className="flex flex-col">
-              {items.map((p) => (
-                <ProductCard key={p.priceId} product={p} onEdit={setEditingProduct} canManage={canManage} />
-              ))}
-            </div>
-          ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-sm border-collapse">
                 <thead className="border-b-2 border-border">
@@ -252,7 +291,6 @@ export function CatalogSearchPage({ user, showToast }) {
                 </tbody>
               </table>
             </div>
-          )}
         </>
       )}
 

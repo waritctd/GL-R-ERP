@@ -69,3 +69,13 @@ export function describeCommissionWeight(record) {
     compactLabel: itemDerived ? `${formatted}x (รายการ)` : `${formatted}x`,
   };
 }
+
+// The งาน a line is linked to (server CommissionJob, display only). A receipt line without one is a past line still
+// waiting to be linked; manual entries never have a งาน, so they are not "unlinked".
+export const jobOf = (record) => record?.job ?? null;
+export const isUnlinkedReceipt = (record) => !isManualKind(record?.kind) && jobOf(record) == null;
+export const jobSubline = (job) => [job.code, job.projectName].filter(Boolean).join(' · ');
+export const jobSearchText = (record) => {
+  const job = jobOf(record);
+  return job ? `${job.code} ${job.customerName ?? ''} ${job.projectName ?? ''}` : '';
+};

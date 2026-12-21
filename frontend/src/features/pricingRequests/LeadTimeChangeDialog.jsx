@@ -3,12 +3,14 @@ import { Button } from '../../components/common/Button.jsx';
 import { FormField } from '../../components/common/FormField.jsx';
 import { Modal } from '../../components/common/Modal.jsx';
 import { SafeForm } from '../../components/common/SafeForm.jsx';
+import { useIsMobile } from '../../hooks/useIsMobile.js';
 import { isValidLeadTimeRange, leadTimeWithUnit } from './factoryContactMeta.js';
 
 /** CR-1 (GLA-167) R2 / R10 (option C) — import asks to change ระยะเวลานำเข้า for ONE factory. One request per
  * factory: a new min/max and a required reason at the top, then every import (non-stock) line of that factory
  * PRE-TICKED with that value. */
 export function LeadTimeChangeDialog({ factoryName, lines, existing = null, pending, onCancel, onSubmit }) {
+  const phone = useIsMobile();
   const seeded = useMemo(() => {
     const byItem = new Map((existing?.lines ?? []).map((line) => [line.pricingRequestItemId, line]));
     return Object.fromEntries(lines.map((line) => {
@@ -68,7 +70,7 @@ export function LeadTimeChangeDialog({ factoryName, lines, existing = null, pend
   return (
     <Modal
       title="ขอเปลี่ยนระยะเวลานำเข้า"
-      subtitle={factoryName}
+      subtitle={phone ? <>โรงงาน: <b className="text-text">{factoryName}</b></> : factoryName}
       onClose={onCancel}
       testId="lead-time-change-dialog"
       size="md"
@@ -82,6 +84,7 @@ export function LeadTimeChangeDialog({ factoryName, lines, existing = null, pend
       )}
     >
       <SafeForm className="grid gap-4" onSubmit={submit}>
+        {phone ? <h3 className="m-0 px-1 text-sm font-bold text-text-secondary">ระยะเวลาใหม่</h3> : null}
         <div className="grid grid-cols-[repeat(2,minmax(0,1fr))] gap-3 sm:max-w-sm">
           <FormField label="ต่ำสุด (วัน)" htmlFor="pcr-lt-bulk-min">
             <input id="pcr-lt-bulk-min" type="number" min="1" max="3650" inputMode="numeric"
@@ -98,9 +101,18 @@ export function LeadTimeChangeDialog({ factoryName, lines, existing = null, pend
         </FormField>
 
         <div className="grid gap-2" data-testid="lead-time-change-lines">
-          <p className="m-0 text-xs font-bold text-text-secondary">
-            รายการของโรงงานนี้ — ติ๊กรายการที่ต้องการเปลี่ยน หรือกรอกค่าเฉพาะรายการ
-          </p>
+          {phone ? (
+            <>
+              <h3 className="m-0 flex justify-between px-1 text-sm font-bold text-text-secondary">
+                รายการของโรงงานนี้ <span className="font-normal text-text-muted">{`เลือก ${ticked.length} จาก ${lines.length}`}</span>
+              </h3>
+              <p className="m-0 px-1 text-md text-text-muted">ติ๊กรายการที่ต้องการเปลี่ยน หรือกรอกค่าเฉพาะรายการ</p>
+            </>
+          ) : (
+            <p className="m-0 text-xs font-bold text-text-secondary">
+              รายการของโรงงานนี้ — ติ๊กรายการที่ต้องการเปลี่ยน หรือกรอกค่าเฉพาะรายการ
+            </p>
+          )}
           {lines.map(({ item, name, current }) => {
             const row = rows[item.id];
             return (
@@ -114,13 +126,13 @@ export function LeadTimeChangeDialog({ factoryName, lines, existing = null, pend
                     <span className="block text-xs text-text-muted">ปัจจุบัน {leadTimeWithUnit(current.min, current.max)}</span>
                   </span>
                 </label>
-                <div className="flex items-center gap-1.5 pl-6 sm:pl-0">
-                  <input className="w-20" type="number" min="1" max="3650" inputMode="numeric"
+                <div className="flex items-center gap-1.5 pl-6 sm:pl-0 mobile:pl-0">
+                  <input className="w-20 mobile:min-w-0 mobile:flex-1" type="number" min="1" max="3650" inputMode="numeric"
                     disabled={!row.ticked} value={row.min}
                     aria-label={`ต่ำสุด ${name}`}
                     onChange={(event) => patchRow(item.id, { min: event.target.value })} />
                   <span className="text-xs text-text-muted" aria-hidden="true">–</span>
-                  <input className="w-20" type="number" min="1" max="3650" inputMode="numeric"
+                  <input className="w-20 mobile:min-w-0 mobile:flex-1" type="number" min="1" max="3650" inputMode="numeric"
                     disabled={!row.ticked} value={row.max}
                     aria-label={`สูงสุด ${name}`}
                     onChange={(event) => patchRow(item.id, { max: event.target.value })} />

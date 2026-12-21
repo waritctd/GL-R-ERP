@@ -48,7 +48,10 @@ public record CommissionRecord(
     // V148 (per-item stock-commission weighting): the FROZEN, blended per-item weight -- see
     // sales.commission_record.effective_weight_multiplier's migration comment (V148) for the full
     // backward-compatibility rationale.
-    BigDecimal effectiveWeightMultiplier
+    BigDecimal effectiveWeightMultiplier,
+    // The งาน this line is linked to (via sourceTicketId), for display only: null when the line has no งาน.
+    // Read live from the ticket, so it is not part of the frozen commission snapshot.
+    CommissionJob job
 ) {
     /** The weight payroll/simulate/monthlySummary actually use for this record: the frozen item-derived blend when
      * one was computed, else the plain manager-set #weightMultiplier. */

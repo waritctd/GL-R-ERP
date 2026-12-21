@@ -191,6 +191,15 @@ describe('ImportDealPage', () => {
     expect(screen.queryByTestId('import-deal-items')).toBeNull();
     expect(api.attachments.list).not.toHaveBeenCalled();
   });
+
+  it('a deal opened only for a code says its files are closed to import, and offers no comment box', async () => {
+    api.attachments.list.mockRejectedValue(Object.assign(new Error('ไม่มีสิทธิ์เข้าถึงรายการนี้'), { status: 403 }));
+    renderPage();
+    expect(await screen.findByText(/ไฟล์แนบจะเปิดดูได้เมื่องานถึงขั้นนำเข้า/)).not.toBeNull();
+    expect(screen.queryByText('ยังไม่มีไฟล์แนบสำหรับงานนี้')).toBeNull();
+    expect(screen.queryByTestId('import-deal-comment-input')).toBeNull();
+  });
+
   // Legacy deal-level actions ──────────────────────────────────────────────────────────────── A LEGACY deal is
   // one that never started per-factory tracking: no live importRequests rows.
   describe('legacy deal-level actions (deal with no per-factory rows)', () => {
@@ -254,5 +263,32 @@ describe('ImportDealPage', () => {
       expect(screen.queryByTestId('import-deal-legacy-action')).toBeNull();
       expect(legacyButtons()).toHaveLength(0);
     });
+  });
+
+  // Desktop only (jsdom has no matchMedia, so every test above renders the tablet layout; the phone band is off here too).
+  it('desktop: the IR table footer issues the single draft through the card\'s own confirm', async () => {
+    window.matchMedia = (query) => ({ matches: !query.includes('max-width'), media: query, addEventListener() {}, removeEventListener() {} });
+    try {
+      api.importDeals.get.mockResolvedValue({
+        deal: dealFixture({ importRequests: [irRow({ status: 'DRAFT', docNumber: null, importStep: null })] }),
+      });
+      renderPage({ role: 'ceo' });
+      fireEvent.click(await screen.findByRole('button', { name: 'ออกเลขใบขอซื้อ' }));
+      expect(await screen.findByRole('dialog')).toBeTruthy();
+      expect(api.storedImportRequests.issue).not.toHaveBeenCalled();
+    } finally {
+      delete window.matchMedia;
+    }
+  });
+  it('phone: each factory is a row that opens its card in a sheet', async () => {
+    window.matchMedia = (query) => ({ matches: query.includes('max-width'), media: query, addEventListener() {}, removeEventListener() {} });
+    try {
+      api.importDeals.get.mockResolvedValue({ deal: dealFixture({ importRequests: [irRow({ id: 14 })] }) });
+      renderPage({ role: 'import' });
+      fireEvent.click(await screen.findByTestId('import-deal-ir-open-14'));
+      expect(await screen.findByTestId('ir-factory-card-14')).toBeTruthy();
+    } finally {
+      delete window.matchMedia;
+    }
   });
 });

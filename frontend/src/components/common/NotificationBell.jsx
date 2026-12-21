@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../../api/index.js';
 import { queryKeys } from '../../api/queryKeys.js';
+import { cn } from '../../utils/cn.js';
 import { Button } from './Button.jsx';
 import { Icon } from './Icon.jsx';
 
@@ -36,7 +37,7 @@ export const notificationsQueryOptions = {
   refetchInterval: 30_000,
 };
 
-function timeAgo(iso) {
+export function timeAgo(iso) {
   const diff = Math.floor((Date.now() - new Date(iso).getTime()) / 1000);
   if (diff < 60) return 'เมื่อกี้';
   if (diff < 3600) return `${Math.floor(diff / 60)} นาทีที่แล้ว`;
@@ -44,12 +45,21 @@ function timeAgo(iso) {
   return `${Math.floor(diff / 86400)} วันที่แล้ว`;
 }
 
+/** Marks the given notification ids read and refreshes the shared cache (the bell and the แจ้งเตือน page). */
+export function useMarkNotificationsRead() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (ids) => Promise.all(ids.map((id) => api.notifications.markRead(id))),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.notifications() }),
+  });
+}
+
 export function NotificationBell({
   onNavigate,
   open: controlledOpen,
   onOpenChange,
+  compact = false,
 }) {
-  const queryClient = useQueryClient();
   const [uncontrolledOpen, setUncontrolledOpen] = useState(false);
   const ref = useRef(null);
   const triggerRef = useRef(null);
@@ -77,18 +87,7 @@ export function NotificationBell({
   // component has no showToast prop to report through).
   const items = notificationsQuery.data ?? [];
 
-  const markReadMutation = useMutation({
-    mutationFn: (id) => api.notifications.markRead(id),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.notifications() }),
-  });
-
-  const markAllReadMutation = useMutation({
-    mutationFn: (ids) => Promise.all(ids.map((id) => api.notifications.markRead(id))),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: queryKeys.notifications() });
-      closeAndRestore();
-    },
-  });
+  const markRead = useMarkNotificationsRead();
 
   useEffect(() => {
     if (!open) return;
@@ -138,7 +137,7 @@ export function NotificationBell({
 
   function handleClick(item) {
     if (!item.read) {
-      markReadMutation.mutate(item.id);
+      markRead.mutate([item.id]);
     }
     setOpen(false);
     if (item.link) onNavigate(item.link);
@@ -147,7 +146,7 @@ export function NotificationBell({
   function markAllRead() {
     const unread = items.filter((n) => !n.read).map((n) => n.id);
     if (unread.length === 0) return;
-    markAllReadMutation.mutate(unread);
+    markRead.mutate(unread, { onSuccess: closeAndRestore });
   }
 
   const unreadCount = items.filter((n) => !n.read).length;
@@ -161,7 +160,7 @@ export function NotificationBell({
         ref={triggerRef}
         type="button"
         variant="icon"
-        className="relative"
+        className={cn('relative', compact && 'h-[38px] min-h-[38px] w-[38px] border border-border')}
         onClick={() => setOpen((v) => !v)}
         title="การแจ้งเตือน"
         aria-label={triggerLabel}
@@ -169,9 +168,12 @@ export function NotificationBell({
         aria-controls={open ? panelId : undefined}
         aria-expanded={open}
       >
-        <Icon name="bell" />
+        <Icon name="bell" size={compact ? 16 : undefined} />
         {unreadCount > 0 && (
-          <span className="absolute top-[2px] right-[2px] min-w-4 h-4 rounded-md bg-danger !text-surface !text-[10px] !font-extrabold !flex items-center justify-center px-[3px] py-0 leading-none pointer-events-none">
+          <span className={cn(
+            'absolute top-[2px] right-[2px] min-w-4 h-4 rounded-md bg-danger !text-surface !text-[10px] !font-extrabold !flex items-center justify-center px-[3px] py-0 leading-none pointer-events-none',
+            compact && '-top-[5px] -right-[5px] min-w-[18px] h-[18px] rounded-full !text-2xs !font-bold px-1',
+          )}>
             {unreadCount > 9 ? '9+' : unreadCount}
           </span>
         )}
@@ -224,7 +226,7 @@ export function NotificationBell({
                     <Icon name={icon.name} size={15} style={{ color: icon.color }} />
                   </span>
                   <span className="flex-1 min-w-0">
-                    <span className="!text-sm block leading-[1.45] !text-text whitespace-pre-line">
+                    <span className="!text-sm line-clamp-6 leading-[1.45] !text-text whitespace-pre-line">
                       {item.message}
                     </span>
                     <span className="!text-2xs !text-text-muted mt-[3px] block">

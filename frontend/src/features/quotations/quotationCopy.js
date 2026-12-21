@@ -12,7 +12,8 @@
 import { bangkokTodayIso } from '../../utils/format.js';
 import { newItemClientId, rowFromServerItem } from './QuotationItemRow.jsx';
 import {
-  DEPOSIT_PERCENT_PRESETS, LINE_TYPE_ADJUSTMENT, lineTypeOf, locationGroupsFromItems, rowPriceMode,
+  DEPOSIT_PERCENT_PRESETS, LINE_TYPE_ADJUSTMENT, lineTypeOf, locationGroupsFromItems, priceModeForLanguage,
+  rowPriceMode, rowsWithPricesCleared,
 } from './quotationMeta.js';
 
 /**
@@ -45,6 +46,7 @@ export function editorStateFromQuotation(quotation) {
       // (see WastageCalculator's own comment); a null/other percentage is never "no deposit".
       noDeposit: quotation.depositPercent === 0,
       fullPaymentTerm: quotation.fullPaymentTerm ?? '',
+      depositKind: quotation.depositKind ?? 'ORDER',
       remainderMode: quotation.remainderMode ?? '',
       creditDays: quotation.creditDays ?? '',
       validityDays: quotation.validityDays ?? '',
@@ -81,7 +83,7 @@ export function editorStateFromQuotation(quotation) {
 /** Copied as in the source. */
 const COPIED = [
   'unitCode',             // หน่วยงาน / ผู้ออกแบบ — the project's designer, not the bidder's
-  'depositPercent', 'depositPercentCustom', 'noDeposit', 'fullPaymentTerm', 'remainderMode',
+  'depositPercent', 'depositPercentCustom', 'noDeposit', 'fullPaymentTerm', 'depositKind', 'remainderMode',
   'creditDays', 'customerNotes', 'printedByDisplayId', 'salesRepDisplayId', 'hideProjectName',
 ];
 
@@ -98,6 +100,14 @@ const pick = (from, keys) => Object.fromEntries(keys.map((key) => [key, from[key
  * a picture is stored against the source's row (this editor has no way to attach one), so the
  * copy has neither — and gets a key of its own, because the source's key IS its server id. */
 const SOURCE_ROW_FIELDS = ['id', 'hasPicture', 'picturePlacement', 'pictureUrl'];
+
+// What a คำขอราคา row carries that a freshly keyed direct row does not: the CEO's discount and
+// per-row price mode, the CEO's own figures (ceo*, priceChangedFromCeo) and the add-on link to an
+// approved row's price (sourceQuotationItemId). rowsWithPricesCleared blanks the prices themselves.
+const PRICING_REQUEST_ROW_FIELDS = [
+  'ceoListUnitPrice', 'ceoDiscountPct', 'ceoSpecialPriceSqm', 'ceoDirectNetPrice', 'ceoNetUnitPrice',
+  'priceChangedFromCeo', 'sourceQuotationItemId',
+];
 
 function copiedRow(row) {
   const copy = { ...row, clientId: newItemClientId() };
@@ -123,10 +133,28 @@ function copiedRow(row) {
  * is saying which quotation this came from — the source's number is deliberately not in here.
  *
  * @returns {{ groups: object[], items: object[], adjustments: object[], docSettings: object,
- *   terms: object, suggestedProjectName: string, validityDatePassed: boolean }}
+ *   terms: object, suggestedProjectName: string, validityDatePassed: boolean,
+ *   pricesNotCopied: boolean }}
  */
 export function copyFromQuotation(quotation, newQuotationTerms) {
   const source = editorStateFromQuotation(quotation);
+  // Feedback #86: a คำขอราคา quotation copies its ITEMS and TERMS only. Its prices are the CEO's
+  // decision for that request, so every row starts as a freshly keyed direct row: no price, no
+  // discount, no per-row price mode (a catalogue pick never fills a selling price, so blank IS what
+  // a new line gets), and no ส่วนลดพิเศษ row (a discount). The price mode starts as a new
+  // quotation's, in the source's language.
+  const fromPricingRequest = quotation.origin === 'PRICING_REQUEST';
+  if (fromPricingRequest) {
+    source.items = rowsWithPricesCleared(source.items).map((row) => ({
+      ...row, discountPct: null, priceMode: null,
+      ...Object.fromEntries(PRICING_REQUEST_ROW_FIELDS.map((field) => [field, undefined])),
+    }));
+    source.adjustments = [];
+    source.docSettings = {
+      priceMode: priceModeForLanguage('NET', source.docSettings.documentLanguage).priceMode,
+      documentLanguage: source.docSettings.documentLanguage,
+    };
+  }
   const { validityMode, validityUntil } = source.terms;
   // Before today is where the server draws it too: a quotation made today may be valid until
   // today. An empty string sorts before every date, so "no date typed" is ruled out first.
@@ -153,5 +181,6 @@ export function copyFromQuotation(quotation, newQuotationTerms) {
     },
     suggestedProjectName: quotation.projectName ?? '',
     validityDatePassed,
+    pricesNotCopied: fromPricingRequest,
   };
 }

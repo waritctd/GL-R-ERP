@@ -355,6 +355,24 @@ describe('DealStagePanel route awareness', () => {
     });
   });
 
+  // The phone steps sheet said "ขั้น 13 จาก 11": the catalogue's number over this route's count.
+  it('the phone steps sheet counts the deal\'s position on its route, not the catalogue number', () => {
+    const matchMedia = window.matchMedia;
+    window.matchMedia = (query) => ({ matches: true, media: query, addEventListener() {}, removeEventListener() {} });
+    try {
+      const { ref } = renderPanelWithRef({
+        summary: baseSummary({ salesStage: 'PROCUREMENT', entryChannel: 'BUYER_DIRECT' }),
+        stageDecisions: routeDecisions(BUYER_OFF),
+      });
+      act(() => ref.current.openSteps());
+      expect(screen.getByRole('img', { name: 'ขั้น 8 จาก 11' })).not.toBeNull();
+      // The rows count the same way as the header.
+      expect(document.querySelector('li[data-state="now"] span').textContent).toBe('8');
+    } finally {
+      window.matchMedia = matchMedia;
+    }
+  });
+
   describe('ถัดไป follows the route', () => {
     const nextText = () => screen.getByTestId('deal-stage-next').textContent;
 

@@ -5,15 +5,20 @@ import { api } from '../../api/index.js';
 import { queryKeys } from '../../api/queryKeys.js';
 import { Button } from '../../components/common/Button.jsx';
 import { Icon } from '../../components/common/Icon.jsx';
+import { useIsMobile } from '../../hooks/useIsMobile.js';
+import { PhoneSegmented } from '../../components/common/phone.jsx';
+import { PhoneBell, PhoneHeader } from '../../components/layout/PhoneShell.jsx';
 import { PageHeader } from '../../components/common/PageHeader.jsx';
 import { PageStack } from '../../components/common/Layout.jsx';
 import { Skeleton } from '../../components/common/Skeleton.jsx';
 import { StatusBadge } from '../../components/common/StatusBadge.jsx';
 import { cn } from '../../utils/cn.js';
-import { formatShortDate, fulfilmentStatusLabel } from '../../utils/format.js';
+import { bangkokTodayIso, formatShortDate, fulfilmentStatusLabel } from '../../utils/format.js';
+import { seaTimeAlert } from '../fulfilment/shipmentRounds.js';
 import { IMPORT_STEPS, importStepIndex, importStepMeta } from '../importProgress/importSteps.js';
 import { formatShortThaiDay } from '../pricingRequests/factoryContactMeta.js';
 import { failed } from './dashboardParts.jsx';
+import { ImportTreasuryPanel } from './ImportTreasuryPanel.jsx';
 
 /**
  * งานนำเข้า — import's landing (spec 2026-11-15 §7.11 item 1, plan task 5.1, design a-import-work). One worklist,
@@ -61,9 +66,9 @@ function Group({ groupKey, label, hint, rows, isFailed, children }) {
       data-testid={`import-group-${groupKey}`}
       aria-busy={busy ? 'true' : undefined}
       aria-label={label}
-      className="border-b border-border last:border-b-0"
+      className="border-b border-border last:border-b-0 mobile:border-b-0"
     >
-      <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 bg-surface-subtle px-5 py-2.5 mobile:px-3.5">
+      <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 bg-surface-subtle px-5 py-2.5 mobile:justify-between mobile:bg-transparent mobile:px-1 mobile:py-2">
         <h2 className="m-0 text-sm font-extrabold text-text">{label}</h2>
         {rows !== null && !isFailed ? (
           <span data-testid="group-count" className="rounded-full bg-surface-muted px-2 text-xs font-bold tabular-nums text-text-secondary">
@@ -80,7 +85,7 @@ function Group({ groupKey, label, hint, rows, isFailed, children }) {
         </div>
       ) : rows.length === 0 ? (
         <p className="m-0 px-5 py-3 text-sm text-text-muted mobile:px-3.5">ไม่มีรายการ</p>
-      ) : children}
+      ) : <div className="mobile:overflow-hidden mobile:rounded-md mobile:border mobile:border-solid mobile:border-border mobile:bg-surface">{children}</div>}
     </section>
   );
 }
@@ -109,6 +114,7 @@ export function ImportOverview({ user, showToast }) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [scope, setScope] = useState('mine');
+  const isMobile = useIsMobile();
 
   const queueQuery = useQuery({
     queryKey: queryKeys.pricingRequestQueue({ activeOnly: true }),
@@ -118,7 +124,15 @@ export function ImportOverview({ user, showToast }) {
     queryKey: queryKeys.ticketList(''),
     queryFn: () => api.tickets.list({}).then((r) => r?.tickets ?? []),
   });
+  // The same call and cache key /fulfilment reads; a failure here only hides the sea-time alert.
+  const roundsQuery = useQuery({ queryKey: queryKeys.shipmentRounds(), queryFn: () => api.shipmentRounds.list() });
+  // Factory payments card (spec 0016 AC-10); a failure only hides the card.
+  const summaryQuery = useQuery({ queryKey: queryKeys.importTreasurySummary(), queryFn: () => api.importTreasury.summary(), retry: false });
   const queue = useMemo(() => queueQuery.data ?? [], [queueQuery.data]);
+  const overdueRounds = useMemo(() => {
+    const today = bangkokTodayIso();
+    return (roundsQuery.data?.rounds ?? []).map((round) => ({ round, alert: seaTimeAlert(round, today) })).filter((x) => x.alert);
+  }, [roundsQuery.data]);
   const tickets = useMemo(() => ticketsQuery.data ?? [], [ticketsQuery.data]);
 
   // Review M5 (accepted): this page deliberately SHARES /fulfilment's per-deal reads — the same candidate filter, the
@@ -172,13 +186,13 @@ export function ImportOverview({ user, showToast }) {
     onError: (e) => showToast?.('error', e?.message || 'รับเรื่องไม่สำเร็จ'),
   });
 
-  const settled = (queueReady || queueFailed) && (shipmentsReady || shipmentsFailed);
+  const settled = (queueReady || queueFailed) && (shipmentsReady || shipmentsFailed) && !roundsQuery.isPending;
   const total = pickup.length + pricing.length + transit.length + arrived.length;
   // Review H2: a per-deal read that failed is NOT "nothing to do" — those deals are named, and the shipment counts are
   // marked partial, exactly as /fulfilment shows its own per-deal failures.
   const erroredDeals = candidates.filter((_t, i) => rowsQueries[i]?.isError);
   const partial = erroredDeals.length > 0;
-  const nothing = settled && !queueFailed && !shipmentsFailed && !partial && total === 0;
+  const nothing = settled && !queueFailed && !shipmentsFailed && !partial && total === 0 && overdueRounds.length === 0;
   const retryErrored = () => erroredDeals.forEach((t) => queryClient.invalidateQueries({ queryKey: queryKeys.storedImportRequests(t.id) }));
 
   const scopeButton = (key, label) => (
@@ -198,11 +212,21 @@ export function ImportOverview({ user, showToast }) {
 
   return (
     <PageStack>
-      <PageHeader
-        title="งานนำเข้า"
-        subtitle={settled ? `จัดกลุ่มตามขั้นต่อไป · ${total} งาน` : 'จัดกลุ่มตามขั้นต่อไป'}
-        actions={<div className="flex gap-2" role="group" aria-label="งานของใคร">{scopeButton('mine', 'ของฉัน')}{scopeButton('team', 'ทั้งทีม')}</div>}
-      />
+      {isMobile ? (
+        <>
+          <PhoneHeader title="งานนำเข้า" action={<PhoneBell />} />
+          <PhoneSegmented label="งานของใคร" value={scope} onChange={setScope} items={[{ id: 'mine', label: 'ของฉัน' }, { id: 'team', label: 'ทั้งทีม' }]} />
+          <p className="m-0 px-1 text-md text-text-muted">{settled ? `จัดกลุ่มตามขั้นต่อไป · ${total} งาน` : 'จัดกลุ่มตามขั้นต่อไป'}</p>
+        </>
+      ) : (
+        <PageHeader
+          title="งานนำเข้า"
+          subtitle={settled ? `จัดกลุ่มตามขั้นต่อไป · ${total} งาน` : 'จัดกลุ่มตามขั้นต่อไป'}
+          actions={<div className="flex gap-2" role="group" aria-label="งานของใคร">{scopeButton('mine', 'ของฉัน')}{scopeButton('team', 'ทั้งทีม')}</div>}
+        />
+      )}
+
+      <ImportTreasuryPanel summary={summaryQuery.data} />
 
       {partial ? (
         <div className="grid gap-2 rounded-md border border-danger-border bg-danger-bg p-4" data-testid="import-rows-error">
@@ -228,7 +252,29 @@ export function ImportOverview({ user, showToast }) {
           <span className="text-sm font-bold">ไม่มีงานนำเข้าที่ต้องทำตอนนี้</span>
         </div>
       ) : (
-        <div className="overflow-hidden rounded-md border border-border bg-surface">
+        <div className="overflow-hidden rounded-md border border-border bg-surface mobile:grid mobile:gap-2 mobile:overflow-visible mobile:border-0 mobile:bg-transparent">
+          {overdueRounds.length > 0 ? (
+            <Group groupKey="seaTime" label="เรือออกนานเกินกำหนด" hint="ติดตามกับโรงงานหรือตัวแทนขนส่ง" rows={overdueRounds}>
+              {overdueRounds.map(({ round, alert }) => (
+                <Row
+                  key={round.id}
+                  testId={`import-row-sea-${round.id}`}
+                  code={`รอบ #${round.id}`}
+                  title={`เรือออกมาแล้ว ${alert.days} วัน (เกินกำหนด ${alert.limit} วัน)`}
+                  sub={[round.factoryName, round.facts?.vessel].filter(Boolean).join(' · ')}
+                  detail={null}
+                  chip={null}
+                  action={(
+                    <Button type="button" variant="secondary" size="sm" className="mobile:min-h-11"
+                      onClick={() => navigate(`/fulfilment/rounds/${round.id}`)}>
+                      เปิด
+                    </Button>
+                  )}
+                />
+              ))}
+            </Group>
+          ) : null}
+
           <Group groupKey="pickup" label="รอรับเรื่อง" hint="คำขอราคาใหม่จากฝ่ายขาย"
             rows={queueReady ? pickup : null} isFailed={queueFailed}>
             {pickup.map((pr) => (
@@ -241,7 +287,7 @@ export function ImportOverview({ user, showToast }) {
                 detail={`${pr.itemCount ?? 0} รายการ`}
                 chip={pr.ticketCode ? <span className="text-xs text-text-muted">{pr.ticketCode}</span> : null}
                 action={(
-                  <Button type="button" variant="primary" size="sm" className="mobile:min-h-11"
+                  <Button type="button" variant={isMobile ? 'secondary' : 'primary'} size="sm" className="mobile:min-h-11"
                     disabled={claim.isPending} onClick={() => claim.mutate(pr)}>
                     รับเรื่อง
                   </Button>

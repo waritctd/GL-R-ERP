@@ -204,6 +204,43 @@ class PaymentTrackIntegrationTest extends AbstractPostgresIntegrationTest {
             "SELECT amount FROM sales.payment_receipt WHERE ticket_id = :id AND kind = 'DEPOSIT'",
             java.util.Map.of("id", deal.ticketId()), BigDecimal.class))
             .isEqualByComparingTo(issuedNotice.totalPayable());
+
+        // Feedback #93: ONE payment of the whole payable after the notice still moves the deal to deposit received.
+        Deal paidAtOnce = buildDealToQuotationAccepted("full-first");
+        orderConfirmation.confirmOrder(
+            paidAtOnce.pricingRequestId(), new ConfirmOrderRequest(UUID.randomUUID().toString()), salesActor);
+        depositNoticeService.issue(orderConfirmation.createDepositNoticeFromQuotation(
+            paidAtOnce.pricingRequestId(), new CreateDepositNoticeFromQuotationRequest(null), salesActor).id(), salesActor);
+        BigDecimal payable = tickets.payableAmount(paidAtOnce.ticketId());
+        ticketService.recordPayment(paidAtOnce.ticketId(), new RecordPaymentRequest(
+            "DEPOSIT", payable, null, "full", null, null, false), accountActor);
+        assertThat(paymentStatusOf(paidAtOnce.ticketId())).isEqualTo(PaymentTrack.FULLY_PAID);
+        assertThat(tickets.findById(paidAtOnce.ticketId()).orElseThrow().summary().salesStage())
+            .isEqualTo(DealStage.DEPOSIT_RECEIVED);
+    }
+
+    @Test
+    void depositConfirmedWithNoNotice_needsTheTypedAmount_endsDepositPaid_andASecondConfirmIsRefused() {
+        Deal deal = buildDealToQuotationAccepted("no-notice");
+        orderConfirmation.confirmOrder(
+            deal.pricingRequestId(), new ConfirmOrderRequest(UUID.randomUUID().toString()), salesActor);
+
+        assertThatThrownBy(() -> ticketService.confirmDepositPaid(deal.ticketId(), accountActor))
+            .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getStatus()).isEqualTo(HttpStatus.BAD_REQUEST));
+
+        ticketService.confirmDepositPaid(deal.ticketId(), accountActor, false, new BigDecimal("1234.50"));
+        assertThat(paymentStatusOf(deal.ticketId())).isEqualTo(PaymentTrack.DEPOSIT_PAID);
+        assertThat(jdbc.queryForObject("SELECT amount FROM sales.payment_receipt WHERE ticket_id = :id AND kind = 'DEPOSIT'",
+            Map.of("id", deal.ticketId()), BigDecimal.class)).isEqualByComparingTo("1234.50");
+        // No notice behind the receipt: account can still correct it.
+        ticketService.editDepositAmount(deal.ticketId(), accountActor, new BigDecimal("1000.00"));
+        assertThat(jdbc.queryForObject("SELECT amount FROM sales.payment_receipt WHERE ticket_id = :id AND kind = 'DEPOSIT'",
+            Map.of("id", deal.ticketId()), BigDecimal.class)).isEqualByComparingTo("1000.00");
+
+        assertThatThrownBy(() -> ticketService.confirmDepositPaid(deal.ticketId(), accountActor, false, new BigDecimal("10")))
+            .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getStatus()).isEqualTo(HttpStatus.CONFLICT));
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM sales.payment_receipt WHERE ticket_id = :id",
+            Map.of("id", deal.ticketId()), Long.class)).isEqualTo(1L);
     }
 
     @Test
@@ -220,6 +257,13 @@ class PaymentTrackIntegrationTest extends AbstractPostgresIntegrationTest {
         orderConfirmation.confirmOrder(
             deal.pricingRequestId(), new ConfirmOrderRequest(UUID.randomUUID().toString()), salesActor);
         assertThat(paymentStatusOf(deal.ticketId())).isEqualTo(PaymentTrack.CUSTOMER_CONFIRMED);
+
+        // A deposit notice on a waived deal is a document only: policy and payment status stay where they are.
+        DepositNoticeDto waivedNotice = depositNoticeService.issue(orderConfirmation.createDepositNoticeFromQuotation(
+            deal.pricingRequestId(), new CreateDepositNoticeFromQuotationRequest(null), salesActor).id(), salesActor);
+        assertThat(waivedNotice.status()).isEqualTo("ISSUED");
+        assertThat(paymentStatusOf(deal.ticketId())).isEqualTo(PaymentTrack.CUSTOMER_CONFIRMED);
+        assertThat(depositPolicyOf(deal.ticketId())).isEqualTo(DepositPolicy.WAIVED);
 
         // site 8 (no write, rule 5): eligible with no deposit notice at all — CUSTOMER_CONFIRMED plus a bypass policy
         // is sufficient.
@@ -304,7 +348,7 @@ class PaymentTrackIntegrationTest extends AbstractPostgresIntegrationTest {
         assertThat(depositPolicyOf(ticketId)).isEqualTo(DepositPolicy.REQUIRED);
     }
 
-    private static final String NO_DEPOSIT_TITLE = "ยืนยันคำสั่งซื้อแล้ว — ดีลนี้ไม่เก็บมัดจำ";
+    private static final String NO_DEPOSIT_TITLE = "ยืนยันคำสั่งซื้อแล้ว — งานนี้ไม่เก็บมัดจำ";
 
     @Test
     void confirmOrder_onANoDepositDeal_notifiesAccount_andAReConfirmSendsNothingMore() {
@@ -316,8 +360,8 @@ class PaymentTrackIntegrationTest extends AbstractPostgresIntegrationTest {
             deal.pricingRequestId(), new ConfirmOrderRequest(UUID.randomUUID().toString()), salesActor);
 
         TicketSummaryDto s = tickets.findById(deal.ticketId()).orElseThrow().summary();
-        String message = "ลูกค้ายืนยันคำสั่งซื้อแล้ว และดีลนี้ไม่เก็บเงินมัดจำ จึงจะไม่มีใบแจ้งรับมัดจำ\n"
-            + "ดีล " + s.code() + " · ลูกค้า " + s.customerName()
+        String message = "ลูกค้ายืนยันคำสั่งซื้อแล้ว และงานนี้ไม่เก็บเงินมัดจำ จึงจะไม่มีใบแจ้งรับมัดจำ\n"
+            + "งาน " + s.code() + " · ลูกค้า " + s.customerName()
             + "\nแจ้งเพื่อทราบ ยอดเต็มจะเรียกเก็บด้วยใบแจ้งหนี้เมื่อสินค้าพร้อมส่ง";
         mailer.assertRoleNotice("account", "ORDER_CONFIRMED_NO_DEPOSIT", NO_DEPOSIT_TITLE, message,
             "/finance/deals/" + deal.ticketId(), accountId);

@@ -1,7 +1,7 @@
 // "เอกสารต่อจากใบเสนอราคานี้" — the document chain card on an APPROVED direct quotation (owner-approved design
 // 2026-11-17): ใบเสนอราคา → ยืนยันคำสั่งซื้อ → ใบแจ้งยอดเงินรับมัดจำ → ใบแจ้งหนี้ส่วนที่เหลือ. Every state is the server's
 // (GET /tickets/{id}/document-chain, the same summary the deal page's เงิน tab reads); quotationChain.js turns it into
-// steps. Every action goes through an existing endpoint behind an existing confirm: the page's ยืนยันคำสั่งซื้อ dialog (and its undo, ยกเลิกการยืนยันคำสั่งซื้อ, while nothing downstream exists),
+// steps. Every action goes through an existing endpoint behind an existing confirm: the page's ยืนยันคำสั่งซื้อ dialog (and its undo, ยกเลิกการยืนยันคำสั่งซื้อ, ยกเลิกผลประมูล or ยกเลิกผลของรายนี้, while nothing downstream exists),
 // the deposit notice's issue dialog below (the deal page's own DepositIssueSummary body), RemainingInvoiceDialog.
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -11,6 +11,7 @@ import { Button, buttonVariants } from '../../components/common/Button.jsx';
 import { Icon } from '../../components/common/Icon.jsx';
 import { Modal } from '../../components/common/Modal.jsx';
 import { SkeletonText } from '../../components/common/Skeleton.jsx';
+import { useIsDesktop } from '../../hooks/useIsMobile.js';
 import { cn } from '../../utils/cn.js';
 import { downloadBlob } from '../../utils/download.js';
 import { warnIfBundleSkipped } from '../../utils/userMessages.js';
@@ -59,14 +60,73 @@ function EditControl({ edit, variant, size, className, children }) {
 }
 
 /**
- * One step. Desktop: a column (marker over title, number, meta, the action). Phone: a row — finished and skipped steps
+ * One step. Desktop rail (>=1041px): marker beside a column of title, number, meta, action. Tablet: a column under its marker. Phone: a row — finished and skipped steps
  * fold to ONE line (marker, title · number, a 44px download), the viewer's own step is its full-width button, a
  * waiting step is its title and who it waits on, a future step its title alone (the lock reason is desktop-only, to
  * keep the card near 160px above the document at 375px).
  */
-function Step({ index, step, last, railDone, onAction, actionBusy, download, edit, onUndo }) {
+function Step({ index, step, last, railDone, onAction, actionBusy, download, edit, onUndo, undoLabel, undoRefusal }) {
+  const isDesktop = useIsDesktop();
   const folded = step.state === 'done' || step.state === 'skipped';
   const muted = step.state === 'todo' || step.state === 'skipped';
+  // Desktop rail (>=1041px): a numbered marker, the title and one line under it.
+  if (isDesktop) {
+    const line = [
+      step.state === 'current' ? 'ถึงตาคุณ' : null, step.detail, step.meta, step.locked,
+      step.waitingOn ? `รอ${step.waitingOn}` : null,
+    ].filter((part, at, parts) => part && !(at === 1 && parts[2]?.includes(part))).join(' · ');
+    return (
+      <li
+        data-step={index + 1}
+        data-step-key={step.key}
+        data-state={step.state}
+        aria-current={step.state === 'current' ? 'step' : undefined}
+        className="grid grid-cols-[24px_minmax(0,1fr)] gap-2.5 py-2"
+      >
+        <span
+          aria-hidden="true"
+          className={cn(
+            'grid h-6 w-6 place-items-center rounded-full border-[1.5px] border-solid text-xs font-bold',
+            step.state === 'done' ? 'border-transparent bg-success-bg text-success-dark'
+              : step.state === 'current' ? 'border-primary bg-primary text-surface' : 'border-border-input text-text-muted',
+          )}
+        >
+          {index + 1}
+        </span>
+        <span className="flex min-w-0 flex-col items-start gap-1">
+          <span>
+            <strong className="block text-sm">{step.title}</strong>
+            <span className="block text-xs text-text-muted">{line}</span>
+          </span>
+          {step.action && onAction ? (
+            <Button
+              type="button" variant="primary" loading={actionBusy}
+              onClick={onAction} data-chain-primary="true" data-testid={`quotation-chain-${step.action}`}
+            >
+              {step.actionLabel}
+            </Button>
+          ) : null}
+          {onUndo ? (
+            <Button type="button" variant="text" onClick={onUndo} data-testid="quotation-chain-undo-confirm" className="text-xs font-bold">
+              {undoLabel}
+            </Button>
+          ) : null}
+          {undoRefusal ? <span data-testid="quotation-chain-undo-refusal" className="text-xs leading-snug text-text-muted">{undoRefusal}</span> : null}
+          {edit || download ? (
+            <span className="flex flex-wrap gap-2">
+              {edit ? <EditControl edit={edit} variant="secondary" size="sm" className="gap-1.5"><Icon name="pencil" size={14} />{edit.text}</EditControl> : null}
+              {download ? (
+                <Button type="button" variant="secondary" size="sm" onClick={download.onClick} aria-label={download.label} title={download.label} className="gap-1.5">
+                  <Icon name="download" size={14} />
+                  ดาวน์โหลด
+                </Button>
+              ) : null}
+            </span>
+          ) : null}
+        </span>
+      </li>
+    );
+  }
   return (
     <li
       data-step={index + 1}
@@ -82,7 +142,7 @@ function Step({ index, step, last, railDone, onAction, actionBusy, download, edi
         </>
       ) : null}
       <Marker state={step.state} n={index + 1} />
-      <div className={cn('flex min-w-0 flex-col items-start gap-1 mobile:flex-row mobile:flex-wrap mobile:items-baseline mobile:gap-x-1.5 mobile:gap-y-0', muted && 'opacity-80', step.state !== 'current' && 'mobile:py-0.5')}>
+      <div className={cn('flex min-w-0 flex-col items-start gap-1', !folded && 'mobile:flex-row mobile:flex-wrap mobile:items-baseline mobile:gap-x-1.5 mobile:gap-y-0', muted && 'opacity-80', step.state !== 'current' && 'mobile:py-0.5')}>
         <strong
           className={cn(
             'text-sm leading-snug',
@@ -96,7 +156,7 @@ function Step({ index, step, last, railDone, onAction, actionBusy, download, edi
             <span aria-hidden="true" className="hidden text-text-muted mobile:inline">· </span>{step.detail}
           </span>
         ) : null}
-        {step.meta ? <span className={cn('text-xs leading-snug text-text-muted', folded && step.detail ? 'mobile:hidden' : null, step.state === 'current' && 'mobile:hidden')}>{step.meta}</span> : null}
+        {step.meta ? <span className={cn('text-xs leading-snug text-text-muted', step.state === 'current' && 'mobile:hidden')}>{step.meta}</span> : null}
         {step.waitingOn ? (
           <span className="inline-flex items-center gap-1 text-xs font-bold leading-snug text-info">
             <Icon name="clock" size={12} className="shrink-0" />
@@ -122,11 +182,12 @@ function Step({ index, step, last, railDone, onAction, actionBusy, download, edi
             type="button" variant="text" onClick={onUndo} data-testid="quotation-chain-undo-confirm"
             className="mt-1 text-xs font-bold mobile:mt-0"
           >
-            ยกเลิกการยืนยันคำสั่งซื้อ
+            {undoLabel}
           </Button>
         ) : null}
+        {undoRefusal ? <span data-testid="quotation-chain-undo-refusal" className="text-xs leading-snug text-text-muted mobile:w-full">{undoRefusal}</span> : null}
         {edit || download ? (
-          <span className="mt-1 flex flex-wrap gap-2 mobile:hidden">
+          <span className="mt-1 flex w-full flex-wrap gap-2 mobile:mt-1.5 mobile:grid mobile:grid-cols-2 [&>*]:mobile:w-full">
             {edit ? <EditControl edit={edit} variant="secondary" size="sm" className="gap-1.5"><Icon name="pencil" size={14} />{edit.text}</EditControl> : null}
             {download ? (
               <Button
@@ -140,19 +201,7 @@ function Step({ index, step, last, railDone, onAction, actionBusy, download, edi
           </span>
         ) : null}
       </div>
-      {edit || download ? (
-        <span className="hidden shrink-0 gap-1 mobile:inline-flex">
-          {edit ? <EditControl edit={edit} variant="icon" className="shrink-0"><Icon name="pencil" size={16} /></EditControl> : null}
-          {download ? (
-            <Button
-              type="button" variant="icon" onClick={download.onClick}
-              aria-label={download.label} title={download.label} className="shrink-0"
-            >
-              <Icon name="download" size={16} />
-            </Button>
-          ) : null}
-        </span>
-      ) : <span className="hidden mobile:block" aria-hidden="true" />}
+      <span className="hidden mobile:block" aria-hidden="true" />
     </li>
   );
 }
@@ -180,7 +229,8 @@ export function QuotationChainNotice({ view }) {
   );
 }
 
-export function QuotationDocumentChain({ quotation, chain, onConfirmOrder, onUndoConfirm, confirmBusy = false, showToast }) {
+// No `onConfirmOrder`: the page draws ยืนยันคำสั่งซื้อ itself (the desktop status panel).
+export function QuotationDocumentChain({ quotation, chain, onConfirmOrder, onUndoConfirm, onUndoBid, onUndoWinner, confirmBusy = false, showToast }) {
   const queryClient = useQueryClient();
   const ticketId = quotation.ticketId;
   const [noticeDialogOpen, setNoticeDialogOpen] = useState(false);
@@ -192,7 +242,22 @@ export function QuotationDocumentChain({ quotation, chain, onConfirmOrder, onUnd
   const openNotice = useMutation({
     mutationFn: async () => {
       const docs = await queryClient.fetchQuery({ ...depositNoticesQueryOptions(ticketId), staleTime: 0 });
-      return pickDepositNotice(docs)?.status === 'DRAFT' ? null : createDepositNoticeDraft(ticketId);
+      const current = pickDepositNotice(docs);
+      if (current?.status !== 'DRAFT') {
+        // A pricing-request quotation keeps its own route (the helper prefers the accepted request, else names this
+        // quotation). A direct one names itself, even when the deal also holds an accepted pricing request.
+        return quotation.origin === 'PRICING_REQUEST'
+          ? createDepositNoticeDraft(ticketId, undefined, quotation.id)
+          : api.depositNotices.createDraft(ticketId, {}, { quotationId: quotation.id });
+      }
+      if (current.reference === quotation.number) return null;
+      // A draft under any other reference (another quotation of this deal, or free text): re-point it here
+      // (feedback #82). The server swaps in this quotation's lines, percent and customer, or refuses with 409 when it
+      // cannot; it never opens under this quotation with another's figures. Notes are sent back because an omitted
+      // list clears them.
+      return api.depositNotices.update(current.id, {
+        reference: quotation.number, notes: current.notes ?? [], expectedUpdatedAt: current.updatedAt,
+      });
     },
     onSuccess: async (created) => {
       if (created) await invalidateDealDocuments(queryClient, ticketId);
@@ -215,8 +280,17 @@ export function QuotationDocumentChain({ quotation, chain, onConfirmOrder, onUnd
   const deposit = chain.deposit ?? {};
   const remaining = chain.remaining ?? {};
   // Server's say-so (order.undoable: nothing downstream blocks), the viewer's right to confirm, and THIS quotation being the one confirmed.
-  const canUndo = Boolean(onUndoConfirm && chain.order?.undoable && chain.viewer?.mayConfirmOrder
-    && chain.order.confirmedFromQuotationId != null && Number(chain.order.confirmedFromQuotationId) === Number(quotation.id));
+  const confirmedHere = chain.order?.confirmedFromQuotationId != null && Number(chain.order.confirmedFromQuotationId) === Number(quotation.id);
+  const mayUndoConfirm = Boolean(onUndoConfirm && chain.viewer?.mayConfirmOrder && confirmedHere);
+  const canUndo = mayUndoConfirm && Boolean(chain.order?.undoable);
+  // An order confirmed by a bid result is taken back as a whole result. bidOutcomeId is only sent to who may
+  // (DealPartyService#bidUndoState, its own audience), so no viewer flag is read here.
+  const bid = onUndoBid && confirmedHere && chain.order.bidOutcomeId != null ? chain.order : null;
+
+  // A split winner's own deal can take back just itself; both fields are only sent to who may. A result recorded on
+  // this child itself is undone first, so `bid` wins.
+  const winner = !bid && onUndoWinner && confirmedHere && (chain.order.winnerUndoable || chain.order.winnerUndoRefusal)
+    ? chain.order : null;
 
   // The sheet saves the file choice and then calls this; it shows any error itself.
   async function downloadFromSheet() {
@@ -257,7 +331,7 @@ export function QuotationDocumentChain({ quotation, chain, onConfirmOrder, onUnd
     <section
       data-testid="quotation-document-chain"
       aria-labelledby="quotation-chain-title"
-      className="rounded-md border border-border bg-surface p-5 mobile:px-3.5 mobile:py-2.5"
+      className="rounded-md border border-border bg-surface p-5 mobile:px-3.5 mobile:py-2.5 desktop:pt-4 desktop:pb-3.5"
     >
       <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-0.5">
         <h2 id="quotation-chain-title" className="m-0 text-lg mobile:text-sm mobile:font-extrabold">เอกสารต่อจากใบเสนอราคานี้</h2>
@@ -267,7 +341,7 @@ export function QuotationDocumentChain({ quotation, chain, onConfirmOrder, onUnd
       </div>
       <ol
         aria-label="เอกสารต่อจากใบเสนอราคานี้"
-        className="m-0 mt-3.5 grid list-none grid-cols-4 p-0 mobile:mt-2 mobile:grid-cols-1 mobile:gap-y-1"
+        className="m-0 mt-3.5 grid list-none grid-cols-4 p-0 mobile:mt-2 mobile:grid-cols-1 mobile:gap-y-1 desktop:grid-cols-1"
       >
         {steps.map((step, index) => {
           const action = step.action ? actions[step.action] : null;
@@ -282,7 +356,9 @@ export function QuotationDocumentChain({ quotation, chain, onConfirmOrder, onUnd
               actionBusy={action?.busy ?? false}
               download={step.download ? downloads[step.download] : null}
               edit={edits[step.edit] ? { ...edits[step.edit], text: step.editDraft ? 'แก้ไขร่าง' : 'แก้ไข', label: `${step.editDraft ? 'แก้ไขร่าง' : 'แก้ไข'}${step.title}` } : null}
-              onUndo={canUndo && step.key === CONFIRM_ORDER_STEP_KEY ? onUndoConfirm : null}
+              onUndo={step.key !== CONFIRM_ORDER_STEP_KEY ? null : winner ? (winner.winnerUndoable ? onUndoWinner : null) : bid ? (bid.bidUndoable ? onUndoBid : null) : canUndo ? onUndoConfirm : null}
+              undoLabel={winner ? 'ยกเลิกผลของรายนี้' : bid ? 'ยกเลิกผลประมูล' : 'ยกเลิกการยืนยันคำสั่งซื้อ'}
+              undoRefusal={step.key === CONFIRM_ORDER_STEP_KEY ? (winner ? winner.winnerUndoRefusal : bid ? bid.bidUndoRefusal : mayUndoConfirm && !chain.order.undoable && (chain.lifecycle == null || chain.lifecycle === 'ACTIVE') ? chain.order.undoRefusal : null) : null}
             />
           );
         })}
@@ -364,7 +440,6 @@ function DepositNoticeIssueDialog({ ticketId, quotationNumber, onClose, onIssued
       subtitle={`ฉบับร่างจากใบเสนอราคา ${quotationNumber}`}
       onClose={onClose}
       testId="quotation-chain-deposit-dialog"
-      placement="sheet-on-phone"
       footer={(
         <div className="flex w-full flex-wrap items-center justify-between gap-x-4 gap-y-2">
           <Link

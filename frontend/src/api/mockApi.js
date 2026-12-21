@@ -3,10 +3,11 @@ import { formatThaiAddress } from '../features/locations/thaiAddress.js';
 import { isPastProcurement } from '../features/finance/moneyMilestone.js';
 import { accountOwesStep } from '../features/tickets/accountActions.js';
 import { docBelongsToRound, MAX_UPLOAD_BYTES } from '../features/tickets/delivery/deliveryRound.js';
+import { runsImportSteps } from '../app/permissions.js';
 import { actsAsOwner, holdsAllSalesDocumentsGrant, isOwnerOrKeyer, isSalesOwner } from '../features/tickets/dealOwnership.js';
 import {
   chainDepositBlockedReason, chainDepositState, chainListStage, chainOrderConfirmed, chainRemainingBlockedReason,
-  chainRemainingState,
+  chainRemainingPrerequisiteReason, chainRemainingState,
 } from './mockDocumentChainRules.js';
 // Mock backend for VITE_USE_MOCKS=true — the default verification surface for the
 // `frontend-mock` launch config that devs, QA and coding agents drive.
@@ -91,7 +92,10 @@ import {
   buildDemoEmployeeTaxAllowances, buildDemoDeductionObligations, buildDemoPayrollInputDrafts,
   buildDemoDeductionShortfalls,
 } from '../data/demoPayroll.js';
+import { baseContribution, countsTowardBase } from '../features/commissions/commissionRecord.js';
+import { mockActivityLog, mockHolidayRows, rebaseDealDates, seedMockFill } from './mockSeedFill.js';
 import { SNAPSHOT_WITH_NOW } from '../test/fixtures/salesAnalyticsSnapshot.js';
+import { ERP_INSIGHT } from '../test/fixtures/salesAnalyticsErp.js';
 import { PEOPLE_FIXTURE } from '../features/insights/peopleInsightsFixture.js';
 
 const db = createDemoDatabase();
@@ -172,12 +176,12 @@ for (const t of db.tickets) {
 db.paymentReceipts = db.paymentReceipts || [
   { receiptId: 1, ticketId: 12, kind: 'DEPOSIT', amount: 65000, currency: 'THB', receivedAt: '2026-06-18T08:00:00Z', recordedById: 11, recordedByName: 'คุณบัญชี การเงิน', note: 'รับมัดจำจากใบแจ้งยอด', depositNoticeId: null, receiptRef: 'MOCK-12-DEP', createdAt: '2026-06-18T08:00:00Z', source: 'MANUAL', customerName: null },
   { receiptId: 2, ticketId: 13, kind: 'DEPOSIT', amount: 66250, currency: 'THB', receivedAt: '2026-06-02T08:00:00Z', recordedById: 11, recordedByName: 'คุณบัญชี การเงิน', note: 'รับมัดจำ', depositNoticeId: null, receiptRef: 'MOCK-13-DEP', createdAt: '2026-06-02T08:00:00Z' },
-  { receiptId: 3, ticketId: 14, kind: 'DEPOSIT', amount: 312000, currency: 'THB', receivedAt: '2026-05-20T08:00:00Z', recordedById: 11, recordedByName: 'คุณบัญชี การเงิน', note: 'รับมัดจำ', depositNoticeId: null, receiptRef: 'MOCK-14-DEP', createdAt: '2026-05-20T08:00:00Z' },
+  { receiptId: 3, ticketId: 14, kind: 'DEPOSIT', amount: 312000, currency: 'THB', receivedAt: '2026-05-20T08:00:00Z', recordedById: 11, recordedByName: 'คุณบัญชี การเงิน', note: 'รับมัดจำ', depositNoticeId: null, receiptRef: 'MOCK-14-DEP', createdAt: '2026-05-20T08:00:00Z', expressDoneAt: '2026-05-21T08:00:00Z', expressDoneByName: 'คุณบัญชี การเงิน' },
   { receiptId: 4, ticketId: 14, kind: 'BALANCE', amount: 312000, currency: 'THB', receivedAt: '2026-07-05T08:00:00Z', recordedById: 11, recordedByName: 'คุณบัญชี การเงิน', note: 'รับชำระส่วนที่เหลือ', depositNoticeId: null, receiptRef: 'MOCK-14-BAL', createdAt: '2026-07-05T08:00:00Z' },
   // Tickets 19-25 (ฝ่ายบัญชี money-cycle deals, demoSales.js). These rows are what put each deal in its intended
   // bucket: derivePaymentFields derives amountOutstanding as payable - sum(receipts), and both `overdue` and
   // closeReady() gate on that number, not on paymentStatus.
-  { receiptId: 5, ticketId: 21, kind: 'DEPOSIT', amount: 445000, currency: 'THB', receivedAt: '2026-06-30T08:00:00Z', recordedById: 11, recordedByName: 'คุณบัญชี การเงิน', note: 'รับมัดจำ 50% ตามใบแจ้งยอด', depositNoticeId: null, receiptRef: 'MOCK-21-DEP', createdAt: '2026-06-30T08:00:00Z' },
+  { receiptId: 5, ticketId: 21, kind: 'DEPOSIT', amount: 445000, currency: 'THB', receivedAt: '2026-06-30T08:00:00Z', recordedById: 11, recordedByName: 'คุณบัญชี การเงิน', note: 'รับมัดจำ 50% ตามใบแจ้งยอด', depositNoticeId: null, receiptRef: 'MOCK-21-DEP', createdAt: '2026-06-30T08:00:00Z', expressDoneAt: '2026-06-30T09:00:00Z', expressDoneByName: 'คุณบัญชี การเงิน' },
   { receiptId: 6, ticketId: 23, kind: 'DEPOSIT', amount: 780000, currency: 'THB', receivedAt: '2026-06-09T08:00:00Z', recordedById: 11, recordedByName: 'คุณบัญชี การเงิน', note: 'รับมัดจำ 50%', depositNoticeId: null, receiptRef: 'MOCK-23-DEP', createdAt: '2026-06-09T08:00:00Z' },
   { receiptId: 7, ticketId: 24, kind: 'DEPOSIT', amount: 324000, currency: 'THB', receivedAt: '2026-06-01T08:00:00Z', recordedById: 11, recordedByName: 'คุณบัญชี การเงิน', note: 'รับมัดจำ 50%', depositNoticeId: null, receiptRef: 'MOCK-24-DEP', createdAt: '2026-06-01T08:00:00Z' },
   { receiptId: 8, ticketId: 24, kind: 'BALANCE', amount: 324000, currency: 'THB', receivedAt: '2026-08-08T08:00:00Z', recordedById: 11, recordedByName: 'คุณบัญชี การเงิน', note: 'รับชำระส่วนที่เหลือ โอนผ่านธนาคารกสิกรไทย', depositNoticeId: null, receiptRef: 'MOCK-24-BAL', createdAt: '2026-08-08T08:00:00Z' },
@@ -437,9 +441,36 @@ let sessionUser = null;
 const passwordResetTokens = new Map();
 
 // ── Mock in-memory document store ─────────────────────────────────────────────
+// เรียน (feedback #74), as DepositNoticeService#chooseNames: a picked customer-list row (400 when unknown; the deal's own
+// customer is no override) replaces the whole header, or a reset goes back to the deal's customer.
+function mockApplyIssueNames(row, payload, ticket) {
+  const addressee = payload.addresseeCustomerId != null
+    ? mockCustomers.find((c) => c.id === Number(payload.addresseeCustomerId)) ?? fail('ไม่พบลูกค้าที่เลือก', 400) : null;
+  if (!addressee && !payload.addresseeReset) return;
+  const own = mockCustomers.find((c) => c.id === ticket?.customerId) ?? null;
+  row.addresseeCustomerId = addressee && addressee.id !== own?.id ? addressee.id : null;
+  const header = addressee ?? own;
+  if (header) Object.assign(row, { customerName: header.name, customerTaxId: header.taxId ?? null, customerAddress: header.address ?? null });
+}
+
+// CustomerPrintRule#branch: a branch prints only with a company's tax id, never a person's (13 digits starting 1-8).
+// customers.accounting_code: every accounting customer code (made-up rows)
+const mockAccountingCodes = [
+  { code: 'D010', name: 'บริษัท เดโม เอ็นจิเนียริ่ง จำกัด', taxId: '0105560000082' },
+  { code: 'S001', name: 'บริษัท สมมติก้าวไกล คอนสตรัคชั่น จำกัด', taxId: '0105565012345' },
+  { code: 'S002-1', name: 'บริษัท สมมติ ดีเวลลอปเมนท์ จำกัด', taxId: '0105556789012' },
+  { code: 'S003', name: 'บริษัท สมมติ ดีไซน์ กรุ๊ป จำกัด', taxId: null },
+  { code: 'T0412', name: 'บริษัท สมมติก้าวไกล คอนสตรัคชั่น จำกัด', taxId: '0105565012345' },
+  { code: 'T0412-2', name: 'บริษัท สมมติก้าวไกล คอนสตรัคชั่น จำกัด (สาขาบางนา)', taxId: '0105565012345', branch: 'สาขาบางนา' },
+];
+function mockPrintsBranch(taxId) {
+  const id = String(taxId ?? '').replace(/[\s-]/g, '');
+  return id !== '' && !/^[1-8]\d{12}$/.test(id);
+}
+
 const mockCustomers = [
-  { id: 1, name: 'บริษัท สมมติก้าวไกล คอนสตรัคชั่น จำกัด',  taxId: '0105565012345', address: '123 ถนนสุขุมวิท แขวงคลองเตย กรุงเทพฯ 10110', branch: 'สำนักงานใหญ่', phone: '02-123-4567' },
-  { id: 2, name: 'บริษัท สมมติ ดีเวลลอปเมนท์ จำกัด', taxId: '0105556789012', address: '456 ถนนรัชดาภิเษก แขวงลาดยาว กรุงเทพฯ 10900',  branch: 'สำนักงานใหญ่', phone: '02-234-5678' },
+  { id: 1, name: 'บริษัท สมมติก้าวไกล คอนสตรัคชั่น จำกัด',  taxId: '0105565012345', customerCode: 'S001', address: '123 ถนนสุขุมวิท แขวงคลองเตย กรุงเทพฯ 10110', branch: 'สำนักงานใหญ่', phone: '02-123-4567' },
+  { id: 2, name: 'บริษัท สมมติ ดีเวลลอปเมนท์ จำกัด', taxId: '0105556789012', customerCode: 'S002-1', address: '456 ถนนรัชดาภิเษก แขวงลาดยาว กรุงเทพฯ 10900',  branch: 'สำนักงานใหญ่', phone: '02-234-5678' },
   { id: 3, name: 'บริษัท สมมติ ดีไซน์ กรุ๊ป จำกัด',   taxId: '0105578901234', address: '789 ถนนพระราม 4 แขวงพระโขนง กรุงเทพฯ 10260',    branch: 'สำนักงานใหญ่', phone: '02-345-6789' },
   { id: 4, name: 'บริษัท สมมติ พร็อพเพอร์ตี้ จำกัด',  taxId: '0105591234567', address: '321 ถนนนวมินทร์ แขวงคลองกุ่ม กรุงเทพฯ 10240',  branch: 'สำนักงานใหญ่', phone: '02-456-7890' },
   // The customer ticket 18 (demoSales.js, SALES1's "ศูนย์การค้า Fashion Island" deal) names.
@@ -901,6 +932,62 @@ const mockFactoryConfigs = [
   { id: 8, factoryName: 'Vives',   email: null, currency: 'EUR', unit: 'piece', country: 'ES' },
 ];
 
+// Factory files of การเงินนำเข้า (sales.factory_file, V273). A removed file stays in the array with removedAt, like the table.
+const mockFactoryFiles = [];
+let mockFactoryFileSeq = 1;
+// Supplier invoices of การเงินนำเข้า (sales.supplier_invoice, T2); dates relative to today so the demo always has overdue / due soon rows.
+const mockCreditDays = { 1: 60, 2: 30, 6: null };
+const mockIsoPlusDays = (n) => { const d = new Date(`${bangkokTodayIso()}T00:00:00Z`); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+const mockDaysBetween = (a, b) => Math.round((new Date(`${b}T00:00:00Z`) - new Date(`${a}T00:00:00Z`)) / 86400000);
+const mockSupplierInvoices = [
+  { id: 1, factoryId: 1, invoiceNo: 'INV-DEMO-001', amount: 12500, currency: 'USD', dueDate: mockIsoPlusDays(-3), status: 'OPEN' },
+  { id: 2, factoryId: 2, invoiceNo: 'INV-DEMO-002', amount: 8400, currency: 'EUR', dueDate: mockIsoPlusDays(3), status: 'OPEN' },
+  { id: 3, factoryId: 1, invoiceNo: 'INV-DEMO-003', amount: 20000, currency: 'USD', dueDate: mockIsoPlusDays(20), status: 'OPEN' },
+  { id: 4, factoryId: 6, invoiceNo: 'INV-DEMO-004', amount: 5000, currency: 'EUR', dueDate: mockIsoPlusDays(-30), status: 'PAID', paidOn: mockIsoPlusDays(-28) },
+].map((r) => ({
+  invoiceDate: mockIsoPlusDays(-40), shipmentRoundId: null, shipmentRoundLabel: null, hasFile: false, fileName: null, note: null,
+  paidOn: null, paidByName: null, paidMarkedAt: null, cancelledAt: null, cancelledByName: null, cancelReason: null,
+  createdByName: 'ทดลอง นำเข้า', createdAt: new Date().toISOString(), ...r,
+}));
+let mockSupplierInvoiceSeq = 5;
+function mockInvoiceDto(r) {
+  const f = mockFactoryConfigs.find((x) => x.id === r.factoryId);
+  const days = mockCreditDays[r.factoryId] ?? null;
+  return { ...r, factoryName: f?.factoryName ?? '', creditDays: days, daysToDue: mockDaysBetween(bangkokTodayIso(), r.dueDate) };
+}
+function mockFindInvoice(id, openOnly) {
+  const r = mockSupplierInvoices.find((x) => x.id === Number(id));
+  if (!r) fail('ไม่พบใบแจ้งหนี้นี้', 404);
+  if (openOnly && r.status !== 'OPEN') fail('ใบแจ้งหนี้นี้จ่ายแล้วหรือยกเลิกแล้ว แก้ไขไม่ได้', 409);
+  return r;
+}
+// ImportTreasuryPolicy: canRead = import, ceo, account; canWrite = import.
+function mockImportTreasuryRead() {
+  const user = requireSession();
+  if (!['import', 'ceo', 'account'].includes(user.role)) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
+  return user;
+}
+function mockImportTreasuryWrite() {
+  const user = requireSession();
+  if (user.role !== 'import') fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
+  return user;
+}
+
+// FX rates (spec 0016 T5): made-up numbers, deterministic wiggle. UOB is read automatically, KBank is typed.
+const MOCK_FX_BASE = { UOB: { USD: 34.2, EUR: 37.6 }, KBANK: { USD: 34.3, EUR: 37.7 } };
+const mockFxTyped = [];
+function mockFxSelling(bank, currency, daysAgo) {
+  const wiggle = ((daysAgo * 7 + (bank === 'UOB' ? 3 : 5)) % 11 - 5) / 50;
+  return Math.round((MOCK_FX_BASE[bank][currency] + wiggle) * 10000) / 10000;
+}
+function mockFxPoint(bank, currency, daysAgo) {
+  const typed = mockFxTyped.find((t) => t.bank === bank && t.currency === currency && daysAgo === 0);
+  if (typed) return typed;
+  const selling = mockFxSelling(bank, currency, daysAgo);
+  return { bank, currency, rateDate: mockIsoPlusDays(-daysAgo), buyingTt: Math.round((selling - 0.3) * 10000) / 10000, sellingTt: selling,
+    source: bank === 'UOB' ? 'WEB' : 'TYPED', readAt: `${mockIsoPlusDays(-daysAgo)}T02:05:00Z` };
+}
+
 const mockCatalog = [
   { id: 1,  brand: 'SCG',      collection: 'Elegance Series',   color: 'ขาวนวล',      surface: 'ด้าน',         size: '60x60 ซม.',  factory: 'SCG Ceramics',      sqmPerPiece: 0.36 },
   { id: 2,  brand: 'SCG',      collection: 'Elegance Series',   color: 'เทาอ่อน',     surface: 'ด้าน',         size: '60x60 ซม.',  factory: 'SCG Ceramics',      sqmPerPiece: 0.36 },
@@ -1084,6 +1171,11 @@ let mockDiscountApprovalSeq = 1;
   mockDealActivities.push(...salesSeed.dealActivities);
   mockDealActivitySeq = salesSeed.nextSeq.dealActivity;
   mockDepositNotices.push(...salesSeed.depositNotices);
+  // รับเงินแล้ว tab states (request #136): an issued notice still waiting for its Express number, and one holding an AI number.
+  mockDepositNotices.push(
+    { id: 9001, ticketId: 12, status: 'ISSUED', version: 1, docNumber: 'GLRD26901', aiNumber: null, aiDate: null, aiAttachmentId: null },
+    { id: 9002, ticketId: 21, status: 'ISSUED', version: 1, docNumber: 'GLRD26902', aiNumber: 'AI2699015', aiDate: '2026-06-30', aiAttachmentId: null },
+  );
   mockDocSeq = salesSeed.nextSeq.doc;
   mockDocNumberSeq = salesSeed.nextSeq.docNumber;
   mockPricingRequests.push(...salesSeed.pricingRequests);
@@ -1337,10 +1429,6 @@ function mockDepositNoticeItemsFromDealQuotation(row) {
   });
 }
 
-// Mirrors DepositNoticeService.zeroDepositRefusal: both deposit routes refuse a 0% quotation.
-const mockZeroDepositRefusal = (number) =>
-  `ใบเสนอราคา ${number} ระบุไม่มีมัดจำ (ชำระเต็มจำนวน) จึงออกใบแจ้งยอดเงินรับมัดจำไม่ได้`;
-
 // Mirrors DepositNoticeRepository#findGoverningQuotation: the quotation a ticket-level deposit
 // notice bills (lines, percent, reference), across both engines. The latest one the customer
 // answered (ACCEPTED, or a DEAL_DIRECT one APPROVED) wins, else the latest ISSUED one. "Latest"
@@ -1458,8 +1546,7 @@ function mockDepositNoticeHeaderAutofill(ticket, payload) {
     if (customer) {
       if (customerTaxId == null) customerTaxId = blankToNull(customer.taxId);
       if (customerAddress == null) {
-        // CustomerPrintRule: a branch prints only with a tax id
-        customerAddress = blankToNull([customer.address, customerTaxId ? customer.branch : null].filter(Boolean).join(' '));
+        customerAddress = blankToNull([customer.address, mockPrintsBranch(customerTaxId) ? customer.branch : null].filter(Boolean).join(' '));
       }
     }
   }
@@ -1506,7 +1593,7 @@ function reconcileTicketItemsFromPricingRequest(ticket, pr, user) {
         id: nextId, ticketId: ticket.id,
         brand: item.brand || item.model || item.productDescription || 'รายการใหม่จากคำขอราคา',
         model: item.model ?? null, color: item.color ?? null, texture: item.texture ?? null,
-        size: item.size ?? null, factory: item.factory ?? null,
+        size: item.size ?? null,
         qty: newQty, qtySqm: item.requestedQtySqm ?? null,
         proposedPrice: null, approvedPrice: null,
         currency: 'THB', sortOrder: ticket.items.length,
@@ -1650,7 +1737,7 @@ function mockCustomerQuotationViewAccess(id) {
   if (!quotation) fail('ไม่พบใบเสนอราคาลูกค้านี้', 404);
   if (user.role === 'sales') {
     const pr = findPricingRequestRaw(quotation.pricingRequestId);
-    const ticket = db.tickets.find((t) => t.id === pr.ticketId);
+    const ticket = mockPrTicket(pr);
     if (!actsAsOwner(ticket, user)) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
   }
   return quotation;
@@ -1662,7 +1749,7 @@ function mockCustomerQuotationEditAccess(id, user) {
   const quotation = mockCustomerQuotations.find((q) => q.id === Number(id));
   if (!quotation) fail('ไม่พบใบเสนอราคาลูกค้านี้', 404);
   const pr = findPricingRequestRaw(quotation.pricingRequestId);
-  const ticket = db.tickets.find((t) => t.id === pr.ticketId);
+  const ticket = mockPrTicket(pr);
   if (!actsAsOwner(ticket, user)) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
   return quotation;
 }
@@ -1714,7 +1801,7 @@ function ensureMockDiscountApprovalsRaised(quotation, user) {
   }
   if (newlyRequested.length === 0) return;
   const pr = findPricingRequestRaw(quotation.pricingRequestId);
-  const ticket = db.tickets.find((t) => t.id === pr.ticketId);
+  const ticket = mockPrTicket(pr);
   const itemList = newlyRequested.map((i) => i.id).join(', ');
   const message = `ใบเสนอราคา ${quotation.number} มีส่วนลดรอการอนุมัติจาก CEO (รายการ ${itemList})`;
   pushPricingRequestEvent(pr, user, 'DISCOUNT_APPROVAL_REQUESTED', null, null, message);
@@ -1775,8 +1862,19 @@ td{border:1px solid #e2e8f0;padding:8px 10px;font-size:13px}
 // Mirrors PricingRequestService.detail()'s join: the ticket a request belongs to is looked up fresh every time
 // (never cached on the request record), same as PricingRequestSummaryDto's
 // ticketCode/projectName/customerName/ ticketCreatedById fields.
+// A request with no job yet (V283) reads as owned by its requester, like PricingRequestRepository's SUMMARY_SELECT.
+function mockPrTicket(pr) {
+  return db.tickets.find((t) => t.id === pr.ticketId)
+    ?? (pr.ticketId == null ? { createdById: pr.requestedById, keyedById: null, lifecycle: 'ACTIVE' } : undefined);
+}
+
+// Mirrors PricingRequestSummaryDto#requireTicketId: no quotation, order or purchase before a request has a job.
+function requireMockPrLinked(pr) {
+  if (pr.ticketId == null) fail('ยังไม่ระบุงาน ผูกคำขอราคากับงานก่อน จึงสร้างใบเสนอราคาจากราคานี้ได้', 409);
+}
+
 function buildPricingRequestSummary(pr) {
-  const ticket = db.tickets.find((t) => t.id === pr.ticketId);
+  const ticket = mockPrTicket(pr);
   return {
     id: pr.id,
     requestCode: pr.requestCode,
@@ -1802,6 +1900,7 @@ function buildPricingRequestSummary(pr) {
     itemCount: pr.items.length,
     revisionNo: pr.revisionNo ?? 1,
     parentPricingRequestId: pr.parentPricingRequestId ?? null,
+    partyId: pr.partyId ?? null,
     submittedAt: pr.submittedAt ?? null,
     pickedUpAt: pr.pickedUpAt ?? null,
     cancelledAt: pr.cancelledAt ?? null,
@@ -1845,7 +1944,7 @@ function requirePricingRequestViewable(id, user) {
   const holder = holdsReadAllSalesGrant(user);
   if (!PRICING_REQUEST_VIEWER_ROLES.includes(user.role) && !holder) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
   const pr = findPricingRequestRaw(id);
-  const ticket = db.tickets.find((t) => t.id === pr.ticketId);
+  const ticket = mockPrTicket(pr);
   const draftOversight = user.role === 'ceo' || user.role === 'sales_manager' || holder;
   if (pr.status === 'DRAFT' && !draftOversight && !actsAsOwner(ticket, user)) {
     fail('ไม่พบคำขอราคานี้', 404);
@@ -2276,10 +2375,24 @@ function buildMockDoc(doc) {
   const depositPct = doc.depositPercent ?? 0.5;
   // The subtotal is the sum of the per-line 2 dp amounts (a line's stored amount, else net x qty).
   const subtotal = round2(items.reduce((s, it) => s + round2(it.amount ?? (Number(it.netUnitPrice) || 0) * (Number(it.qty) || 0)), 0));
-  const deposit  = Math.round(subtotal * depositPct * 100) / 100;
-  const vat      = Math.round(deposit * 0.07 * 100) / 100;
-  const total    = Math.round((deposit + vat) * 100) / 100;
-  return { ...doc, subtotal, depositAmount: deposit, vatAmount: vat, totalPayable: total };
+  // feedback #88 (DepositNoticeRepository#typedDepositAmounts): a typed total wins and the percent follows it.
+  const gross    = round2(subtotal + round2(subtotal * 0.07));
+  const typed    = doc.typedTotal != null ? round2(Number(doc.typedTotal)) : null;
+  // As DepositNoticeRepository#depositAmounts: the percent of the VAT-inclusive total, VAT backed out of it.
+  const total    = typed ?? round2(gross * depositPct);
+  const vat      = round2((total * 0.07) / 1.07);
+  const deposit  = round2(total - vat);
+  const percent  = typed != null && gross > 0 ? Math.round((typed / gross) * 10000) / 10000 : doc.depositPercent;
+  return { ...doc, depositPercent: percent, typedTotal: typed, subtotal, depositAmount: deposit, vatAmount: vat, totalPayable: total };
+}
+
+// DepositNoticeRepository#typedDepositAmounts' limit: 0 < typed <= the quotation's VAT-inclusive total, else 400.
+function requireMockTypedWithin(subtotal, typed) {
+  const gross = round2(subtotal + round2(subtotal * 0.07));
+  const total = round2(Number(typed));
+  if (!(total > 0) || total > gross) {
+    fail(`ยอดมัดจำต้องมากกว่า 0 และไม่เกินยอดรวมใบเสนอราคา (฿${gross.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })})`, 400);
+  }
 }
 
 function mockPreviewHtml(doc) {
@@ -2363,6 +2476,7 @@ function authResponse(user) {
     canSeeShowroomOrders: user?.canSeeShowroomOrders === true,
     canViewAs: false,
     canViewPeopleInsights: ['ceo', 'hr'].includes(user?.role),
+    canPlanDeliveries: Boolean(user) && mockIsTripPlanner(user),
     viewAs: null,
   };
 }
@@ -2410,6 +2524,23 @@ function requireRemainingInvoiceWriteGate(ticket) {
  * hasRole('account', 'ceo'): a mock more permissive than the real gate would be the dangerous
  * direction. account/ceo keep read access to depositPolicy, just not this write.
  */
+const MOCK_CORRECTION_STAGE = { A: 'CLOSED_PAID', E: 'DELIVERED', B: 'DELIVERY_SCHEDULING', C: 'DELIVERY_SCHEDULING' };
+
+function pushMockOwnerChange(ticket, user, newOwnerName, detail) {
+  pushEvent(ticket, user, 'EDITED', null, null,
+    `${MOCK_OWNER_CHANGED_MESSAGE_PREFIX}${ticket.createdByName} → ${newOwnerName} — ${detail}`);
+}
+
+function mockCommissionBlocksRevert(ticket, c) {
+  return c.toOwnerId ? db.commissions.some((item) => item.sourceTicketId === ticket.id) : hasRecordedCommission(ticket);
+}
+
+function mockRevertibleCorrection(ticket) {
+  const c = ticket.approvedCorrection;
+  if (c?.status !== 'APPROVED' || mockCommissionBlocksRevert(ticket, c)) return null;
+  return (c.toOwnerId ? c.toOwnerId === ticket.createdById : c.toStage === ticket.salesStage) ? c : null;
+}
+
 function requireDepositPolicyOwner(ticket) {
   const user = requireSession();
   const owns = isSalesOwner(ticket, user);
@@ -2426,8 +2557,7 @@ function isLegacyStockSource(ticket) {
   return ticket.legacyStockSource === true && !(ticket.items ?? []).some((i) => i.sourcedFromStock);
 }
 function procurementDecisionOpen(ticket) {
-  return (ticket.lifecycle ?? 'ACTIVE') === 'ACTIVE' && ticket.fulfillmentStatus == null
-    && dealStageIndex(ticket.salesStage) >= dealStageIndex('ORDER_RECEIVED');
+  return (ticket.lifecycle ?? 'ACTIVE') === 'ACTIVE' && ticket.fulfillmentStatus == null;
 }
 
 // v2.3.0 read-all grant (hr.employee.can_read_all_sales): the holder reads every deal and its tabs, never writes. Mirrors
@@ -2440,10 +2570,74 @@ function isMockOversightReader(user) {
   return user?.role === 'sales_manager' || holdsReadAllSalesGrant(user);
 }
 
+// Mirrors the admin capability gate (ActivityLogService.requireAdmin): `user.admin`, held by one person, never a role.
+// ---- adminGrants mock state (mirrors hr.employee_grant + the old can_* flags; see GrantAdminRepository) ----
+const MOCK_CAPABILITY_FLAGS = {
+  CREATE_QUOTATION: 'canCreateQuotation',
+  MANAGE_ALL_SALES_DOCUMENTS: 'canManageAllSalesDocuments',
+  READ_ALL_SALES: 'readAllSales',
+  ISSUE_TAX_INVOICE: 'canIssueTaxInvoice',
+  ISSUE_BILLING_NOTE: 'canIssueBillingNote',
+  SEE_SHOWROOM_ORDERS: 'canSeeShowroomOrders',
+};
+const MOCK_CAPABILITIES = Object.keys(MOCK_CAPABILITY_FLAGS);
+const MOCK_SALES_OPERATIONS = ['MANAGE_ALL_SALES_DOCUMENTS', 'READ_ALL_SALES', 'ISSUE_TAX_INVOICE', 'ISSUE_BILLING_NOTE'];
+const mockGrantRows = [];
+let mockGrantsSeeded = false;
+
+function mockSeedGrants() {
+  if (mockGrantsSeeded) return;
+  mockGrantsSeeded = true;
+  db.users.forEach((user) => MOCK_CAPABILITIES.filter((c) => user[MOCK_CAPABILITY_FLAGS[c]] === true).forEach((c) => {
+    mockGrantRows.push({ employeeId: user.employeeId, capability: c, grantedAt: '2026-12-08T00:00:00+07:00', grantedByName: null, note: 'backfill', revokedAt: null });
+  }));
+}
+
+// Held now = an active row OR the old flag, the same dual read as EmployeeGrants.
+function mockHeld(employeeId) {
+  mockSeedGrants();
+  const user = db.users.find((u) => u.employeeId === employeeId);
+  return MOCK_CAPABILITIES.filter((c) => user?.[MOCK_CAPABILITY_FLAGS[c]] === true
+    || mockGrantRows.some((row) => row.employeeId === employeeId && row.capability === c && !row.revokedAt));
+}
+
+function mockGrantDetail(employeeId) {
+  const employee = db.employees.find((e) => e.id === employeeId);
+  if (!employee) fail('ไม่พบพนักงาน', 404);
+  const held = mockHeld(employeeId);
+  const rows = mockGrantRows.filter((row) => row.employeeId === employeeId);
+  const capabilities = MOCK_CAPABILITIES.map((c) => {
+    const active = rows.find((row) => row.capability === c && !row.revokedAt);
+    return { capability: c, active: held.includes(c), grantedAt: active?.grantedAt ?? null, grantedByName: active?.grantedByName ?? null, note: active?.note ?? null };
+  });
+  const history = rows.flatMap((row) => [
+    { capability: row.capability, action: 'GRANTED', at: row.grantedAt, byName: row.grantedByName, note: row.note },
+    ...(row.revokedAt ? [{ capability: row.capability, action: 'REVOKED', at: row.revokedAt, byName: row.revokedByName ?? null, note: null }] : []),
+  ]).sort((a, b) => b.at.localeCompare(a.at));
+  return { employeeId, name: employee.nameTh, position: employee.positionTh ?? null, capabilities, history };
+}
+
+function requireAdmin() {
+  const user = requireSession();
+  if (!user.admin) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
+  return user;
+}
+
 function hasRole(...roles) {
   const user = requireSession();
   if (!roles.includes(user.role)) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
   return user;
+}
+
+// The six months before this one, newest first, as if each had been paid.
+function mockPaidMonths(employeeId, signer) {
+  const today = new Date();
+  const months = Array.from({ length: 6 }, (_, index) => {
+    const date = new Date(today.getFullYear(), today.getMonth() - 1 - index, 1);
+    const month = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`;
+    return { periodId: Number(month.replace('-', '')), month };
+  });
+  return { employeeId, months, signer };
 }
 
 // Mirrors DealEntryAccess.canEnterDeal — who may enter a deal from scratch: create a ticket, or
@@ -2481,6 +2675,7 @@ const mockImportRequests = []; // ImportRequestDto-shaped rows, each carrying it
 // as the stateless remainingInvoiceOptions mock method, so a caller never sees two different
 // "preview" numbers under mock mode.
 let mockRemainingInvoiceSeq = 1;
+const MOCK_PARTIAL_BILLED = 'งานนี้มีใบแจ้งหนี้บางส่วนหรือเรียกเก็บตามคำขอส่งของแล้ว จึงออกใบแจ้งหนี้ทั้งจำนวนไม่ได้ กรุณาเปิดใบแจ้งหนี้ส่วนที่เหลือแล้วเปิด "เรียกเก็บบางรายการ" เพื่อเรียกเก็บส่วนที่เหลือ';
 const mockRemainingInvoices = []; // RemainingInvoiceDocumentDto-shaped rows, each with its own `items`.
 // GET /api/deal-quotations rows' `documents` (DealDocumentRows.QuotationDocuments): the deal's one notice and THIS quotation's
 // invoices, null when there are none. Read live, so a notice made through the mock shows up on the list.
@@ -2624,7 +2819,8 @@ function findStoredRemainingInvoiceRaw(id) {
  * show two different numbers for the same deal. NOT evidence for the real deduction/negative-net
  * rules -- see this section's header comment.
  */
-function mockRemainingInvoiceSnapshot(ticket) {
+// typedTotal (feedback #88): the rep's VAT-inclusive total replaces the computed money, VAT backed out at the invoice's own rate.
+function mockRemainingInvoiceSnapshot(ticket, typedTotal = null) {
   const priceItems = ticket.items.filter((it) => it.approvedPrice != null);
   const items = priceItems.map((it, idx) => {
     const desc = [it.brand, it.model, it.color, it.texture, it.size].filter(Boolean).join(' ');
@@ -2643,7 +2839,98 @@ function mockRemainingInvoiceSnapshot(ticket) {
   const netAmount = Math.round((itemsTotal - depositDeduction) * 100) / 100;
   const vatAmount = Math.round(netAmount * vatRate * 100) / 100;
   const grandTotal = Math.round((netAmount + vatAmount) * 100) / 100;
-  return { items, itemsTotal, depositDeduction, netAmount, vatAmount, grandTotal };
+  if (typedTotal != null) {
+    // DepositNoticeService#requireTypedWithinRemainder: 0 < typed <= the computed remainder
+    const grandTyped = round2(Number(typedTotal));
+    if (!(grandTyped > 0) || grandTyped > grandTotal) {
+      fail(`ยอดชำระต้องมากกว่า 0 และไม่เกินยอดคงเหลือ (฿${grandTotal.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })})`, 400);
+    }
+    const vatTyped = round2((grandTyped * vatRate) / (1 + vatRate));
+    return { items, itemsTotal, depositDeduction, netAmount: round2(grandTyped - vatTyped), vatAmount: vatTyped,
+      grandTotal: grandTyped, typedTotal: grandTyped };
+  }
+  return { items, itemsTotal, depositDeduction, netAmount, vatAmount, grandTotal, typedTotal: null };
+}
+
+// Spec 0029 (shape level): the picks of a partial notice -> stored lines and money (RemainingInvoiceService#buildPartial).
+// excludeId = the row being edited (and the notice it revises), whose own quantities never count as already billed.
+function mockPartialBilled(ticketId, excludeIds = []) {
+  const billed = {};
+  for (const r of mockRemainingInvoices) {
+    if (r.ticketId !== ticketId || r.status !== 'ISSUED' || !r.partial || excludeIds.includes(r.id)) continue;
+    for (const it of r.items) if (it.sourceSeq != null) billed[it.sourceSeq] = (billed[it.sourceSeq] ?? 0) + Number(it.qty);
+  }
+  return billed;
+}
+function mockPartialLines(ticketId, snapItems, excludeIds = []) {
+  const billed = mockPartialBilled(ticketId, excludeIds);
+  return snapItems.filter((it) => it.qty > 0).map((it) => ({
+    seq: it.seq, description: it.description, unit: it.unit, qty: it.qty, amount: it.amount,
+    billedQty: billed[it.seq] ?? 0, leftQty: round2(it.qty - (billed[it.seq] ?? 0)),
+  }));
+}
+// Spec 0029 rule 7 (RemainingInvoiceService / DepositNoticeService#roundPicks): a round's quantities laid onto the goods
+// lines by trimmed text, capped at what is left; whatever matches nothing is reported back.
+function mockRoundPicks(ticket, goods, roundId) {
+  const round = mockRoundOf(roundId);
+  const qty = {};
+  const unmatched = [];
+  for (const l of round.lines ?? []) {
+    const item = (ticket.items ?? []).find((i) => i.id === l.itemId);
+    const text = item ? mockItemDescription(item).trim() : '';
+    let rest = Number(l.qty);
+    for (const g of goods) {
+      if (rest <= 0 || g.description.trim() !== text) continue;
+      const q = Math.max(0, Math.min(rest, round2(g.leftQty - (qty[g.seq] ?? 0))));
+      if (q > 0) { qty[g.seq] = round2((qty[g.seq] ?? 0) + q); rest = round2(rest - q); }
+    }
+    if (rest > 0) unmatched.push({ description: text || 'รายการในคำขอ', qty: rest });
+  }
+  return { qty, unmatched };
+}
+function mockApplyPartial(ticket, snap, lines, excludeIds, typedTotal) {
+  const goods = mockPartialLines(ticket.id, snap.items, excludeIds);
+  const pick = {};
+  for (const l of lines ?? []) {
+    const qty = Number(l.qty);
+    if (!(qty >= 0) || Math.round(qty * 100) / 100 !== qty) fail('จำนวนต้องไม่ติดลบ และมีทศนิยมไม่เกิน 2 ตำแหน่ง', 400);
+    if (!goods.some((g) => g.seq === l.seq)) fail('ไม่พบรายการที่เลือกในใบเสนอราคา', 400);
+    pick[l.seq] = qty;
+  }
+  if (!Object.values(pick).some((q) => q > 0)) fail('กรุณาเลือกรายการที่ต้องการเรียกเก็บอย่างน้อย 1 รายการ', 400);
+  const items = [];
+  let picked = 0;
+  let takesAll = true;
+  for (const g of goods) {
+    const p = pick[g.seq] ?? 0;
+    if (p > g.leftQty) fail(`รายการ "${g.description}" เรียกเก็บได้อีกไม่เกิน ${g.leftQty} ${g.unit ?? ''}`.trim(), 409);
+    if (p !== g.leftQty) takesAll = false;
+    if (p === 0) continue;
+    picked += (g.amount * p) / g.qty;
+    const src = snap.items.find((it) => it.seq === g.seq);
+    items.push({ ...src, seq: items.length + 1, qty: p, amount: round2(src.netUnitPrice * p), sourceSeq: g.seq });
+  }
+  const sumGoods = goods.reduce((s, g) => s + g.amount, 0);
+  const share = picked / sumGoods;
+  const vatRate = snap.itemsTotal > 0 ? round2(snap.vatAmount / Math.max(snap.netAmount, 0.01)) : 0.07;
+  const itemsTotal = round2(snap.itemsTotal * share);
+  const depositDeduction = round2(snap.depositDeduction * share);
+  const others = mockRemainingInvoices.filter((r) => r.ticketId === ticket.id && r.status === 'ISSUED'
+    && (r.partial || r.deliveryRequestId != null) && !excludeIds.includes(r.id)).reduce((s, r) => s + Number(r.grandTotal), 0);
+  const cap = round2(snap.grandTotal - others);
+  let grand;
+  if (typedTotal != null) {
+    grand = round2(Number(typedTotal));
+    if (!(grand > 0) || grand > cap) fail(`ยอดชำระต้องมากกว่า 0 และไม่เกินยอดคงเหลือ (฿${cap.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })})`, 400);
+  } else if (takesAll) {
+    grand = Math.max(0, cap);
+  } else {
+    const net = round2(itemsTotal - depositDeduction);
+    grand = round2(net + round2(net * vatRate));
+  }
+  const vatAmount = round2((grand * vatRate) / (1 + vatRate));
+  return { items, itemsTotal, depositDeduction, netAmount: round2(grand - vatAmount), vatAmount, grandTotal: grand,
+    typedTotal: typedTotal != null ? grand : null };
 }
 
 // ── The STORED ใบวางบิล aggregate ──
@@ -2715,6 +3002,15 @@ function mockBillingNoteSignedReceiptSum(receipts) {
   return receipts.reduce((sum, r) => sum + (r.kind === 'ADJUSTMENT' ? -Number(r.amount || 0) : Number(r.amount || 0)), 0);
 }
 
+// Round invoices share the deal's balance money, oldest number first (BillingNoteRepository); a lone invoice takes it all.
+function mockCountedOn(ri, paid) {
+  if (ri.deliveryRequestId == null && !ri.partial) return paid;
+  const earlier = mockRemainingInvoices
+    .filter((o) => o.ticketId === ri.ticketId && o.status === 'ISSUED' && (o.deliveryRequestId != null || o.partial) && o.docNumber < ri.docNumber)
+    .reduce((sum, o) => sum + Number(o.grandTotal), 0);
+  return Math.min(Number(ri.grandTotal), Math.max(0, paid - earlier));
+}
+
 // Every ISSUED remaining invoice / deposit notice across this customer's deals, with its VAT-inclusive
 // outstanding amount — mirrors BillingNoteRepository#candidatesForCustomer's own CANDIDATES_SQL (see this
 // section's own header comment for the simplifications this mock keeps).
@@ -2723,20 +3019,20 @@ function mockBillingNoteCandidateRows(customerId) {
   for (const ri of mockRemainingInvoices) {
     if (ri.status !== 'ISSUED') continue;
     const ticket = findTicketRaw(ri.ticketId);
-    if (ticket.customerId !== Number(customerId)) continue;
+    if ((ri.addresseeCustomerId ?? ticket.customerId) !== Number(customerId)) continue; // a picked เรียน (feedback #74)
     // REMAINING_INVOICE_OUTSTANDING_EXPR: ticket-scoped, kind IN ('BALANCE','ADJUSTMENT') only.
     const paid = mockBillingNoteSignedReceiptSum(db.paymentReceipts
       .filter((r) => r.ticketId === ri.ticketId && (r.kind === 'BALANCE' || r.kind === 'ADJUSTMENT')));
     rows.push({
       sourceType: 'REMAINING_INVOICE', sourceId: ri.id, ticketId: ri.ticketId,
       docNumber: ri.docNumber, docDate: ri.docDate, dueDate: ticket.dueDate ?? null,
-      outstandingAmount: Math.round((ri.grandTotal - paid) * 100) / 100,
+      outstandingAmount: Math.round((ri.grandTotal - mockCountedOn(ri, paid)) * 100) / 100,
     });
   }
   for (const dn of mockDepositNotices) {
     if (dn.status !== 'ISSUED') continue;
     const ticket = findTicketRaw(dn.ticketId);
-    if (ticket.customerId !== Number(customerId)) continue;
+    if ((dn.addresseeCustomerId ?? ticket.customerId) !== Number(customerId)) continue; // a picked เรียน (feedback #74)
     // DEPOSIT_NOTICE_OUTSTANDING_EXPR: EVERY receipt linked by deposit_notice_id, no kind filter at all (unlike
     // the remaining-invoice half above) — a DEPOSIT-kind receipt from confirmDepositPaid counts here just as a
     // BALANCE one would.
@@ -3035,7 +3331,57 @@ function mockAddToFactoryBucket(byFactory, factoryId, item, remainingQty) {
 function mockImportLineCode(item) {
   const product = item.catalogPriceId != null
     ? mockProductPrices.find((p) => p.priceId === Number(item.catalogPriceId)) : null;
-  return product?.productCode || item.model || item.brand || `รายการ ${item.id}`;
+  return item.irCode?.code || product?.productCode || item.productCode || item.catalogProductCode || item.model || item.brand || `รายการ ${item.id}`;
+}
+
+// V293, ImportRequestQueryRepository's `lineCode.missing`: a model name is not a product code.
+function mockCodeMissing(item) {
+  const product = item.catalogPriceId != null
+    ? mockProductPrices.find((p) => p.priceId === Number(item.catalogPriceId)) : null;
+  return !(item.irCode?.code || product?.productCode || item.productCode || item.catalogProductCode);
+}
+
+const mockLineName = (item) => [item.brand, item.model].filter(Boolean).join(' ') || 'รายการสินค้า';
+
+// ImportRequestService#linesToOrder: the lines a new IR would carry now; before the order is confirmed, the quotation's lines.
+function mockLinesToOrder(ticket) {
+  if (mockAwaitsConfirm(ticket)) {
+    const approved = mockDealQuotations.filter((q) => q.ticketId === ticket.id && isDealDirectOrigin(q) && q.docStatus === 'APPROVED');
+    return approved.length === 1 ? (approved[0].items ?? []).filter((i) => (i.lineType ?? 'TILE') !== 'ADJUSTMENT' && Number(i.quantity) > 0 && i.stockSource !== 'IN_THAILAND')
+      .map((item) => ({ item, qty: Number(item.quantity), factoryName: item.factory ?? null })) : [];
+  }
+  const live = new Set(mockImportRequests
+    .filter((r) => r.ticketId === ticket.id && (r.status === 'DRAFT' || r.status === 'ISSUED')).map((r) => r.factoryId));
+  const { byFactory, pendingByNormalized, unplaced } = mockSplitFactoryCandidates(ticket);
+  const out = [];
+  for (const [factoryId, bucket] of byFactory) {
+    if (live.has(factoryId)) continue;
+    const factoryName = mockPriceImportFactories.find((f) => f.factoryId === factoryId)?.name ?? null;
+    bucket.items.forEach(({ item, remainingQty }) => out.push({ item, qty: remainingQty, factoryName }));
+  }
+  for (const p of pendingByNormalized.values()) p.lines.forEach(({ item, remainingQty }) => out.push({ item, qty: remainingQty, factoryName: p.displayName }));
+  unplaced.forEach(({ item, remainingQty }) => out.push({ item, qty: remainingQty, factoryName: null }));
+  return out;
+}
+
+function mockLineCodes(ticket) {
+  return mockLinesToOrder(ticket).map(({ item, qty, factoryName }) => ({
+    ticketItemId: item.id, name: mockLineName(item), model: item.model ?? null, color: item.color ?? null, texture: item.texture ?? null,
+    size: item.size ?? item.sizeText ?? null, qty, unit: item.rawUnit ?? item.unit ?? 'แผ่น', factoryName,
+    code: mockCodeMissing(item) ? null : mockImportLineCode(item), missing: mockCodeMissing(item),
+    askedByName: item.irCode?.askedByName ?? null, askedAt: item.irCode?.askedAt ?? null,
+    savedByName: item.irCode?.savedByName ?? null, savedAt: item.irCode?.savedAt ?? null,
+  }));
+}
+
+function mockRefuseMissingCodes(names) {
+  if (names.length > 0) fail(`กรุณาใส่รหัสสินค้าก่อนออกใบขอซื้อ: ${names.join(', ')}`, 409);
+}
+
+function mockCleanCode(raw) {
+  const code = String(raw ?? '').replace(/\s+/g, ' ').trim();
+  if (!code) fail('กรุณาใส่รหัสสินค้า', 400);
+  return code;
 }
 
 // Slice 6c: the coverage route's `splitPreview` — mirrors ImportRequestService#splitPreview's SHAPE and its gate
@@ -3134,7 +3480,9 @@ function mockResolveFactoryGroups(ticket, request) {
           code: mockImportLineCode(item),
           size: item.size ?? null,
           qty: remainingQty,
-          unit: item.unit ?? null,
+          // ImportRequestQueryRepository#factoryResolutionCandidates: raw_unit (not the legacy 'piece'/'sqm' price codes),
+          // then unit, then แผ่น (qty counts pieces)
+          unit: (/^(piece|sqm)$/i.test(item.rawUnit?.trim() ?? '') ? null : item.rawUnit?.trim()) || item.unit?.trim() || 'แผ่น',
           note: mockColorSurfaceNote(item.color, item.texture),
           color: item.color ?? null,
           texture: item.texture ?? null,
@@ -3185,8 +3533,15 @@ function mockImportRequestDto(row) {
     return dt.toISOString().slice(0, 10);
   };
   const anchor = row.firstIssuedDate;
+  const dealItems = row.ticketId == null ? [] : (db.tickets.find((t) => t.id === row.ticketId)?.items ?? []);
   return {
     ...structuredClone(row),
+    items: row.items.map((i) => {
+      const source = dealItems.find((d) => d.id === i.ticketItemId);
+      const sameAsName = source != null && String(i.code ?? '').trim().toLowerCase() !== ''
+        && [source.model, source.brand].some((n) => String(n ?? '').trim().toLowerCase() === String(i.code).trim().toLowerCase());
+      return { previousCode: null, codeChangedByName: null, codeChangedAt: null, ...structuredClone(i), codeMissing: sameAsName && mockCodeMissing(source) };
+    }),
     expectedArrivalFrom: addDays(anchor, row.leadTimeMinDays),
     expectedArrivalTo: addDays(anchor, row.leadTimeMaxDays),
     // The real renderer's block-wise pagination is not reproduced in mock mode (see the legacy
@@ -3214,11 +3569,12 @@ const MOCK_ROUND_DATE_KEY = {
   AWAITING_CUSTOMS: 'awaitingCustomsOn', RECEIVED: 'receivedOn',
 };
 const MOCK_ROUND_FACT_KEYS = ['label', 'transportMode', 'vessel', 'voyage', 'forwarder', 'containerNos', 'port', 'goodsReadyOn',
-  'etdPlannedOn', 'etdActualOn', 'etaOn', 'arrivedOn', 'customsReleasedOn', 'grNumber', 'completePerInvoice', 'completeNote', 'note'];
+  'etdPlannedOn', 'etdActualOn', 'etaOn', 'arrivedOn', 'customsReleasedOn', 'grNumber', 'completePerInvoice', 'completeNote', 'note', 'etaSingaporeOn'];
 const MOCK_DOCUMENT_KINDS = ['PROFORMA', 'INVOICE', 'PACKING_LIST', 'BILL_OF_LADING', 'CERT_ORIGIN', 'IMPORT_ENTRY', 'OTHER'];
 // Same as ShipmentRoundService#REQUIRED_NUMBERS_BY_STEP: a PORTAL round needs a proforma and an invoice number to be received.
 const MOCK_ROUND_REQUIRED_NUMBERS_BY_STEP = { RECEIVED: ['PROFORMA', 'INVOICE'] };
 let mockShipmentDocSeq = 1;
+let mockExtraLineSeq = 1;
 
 function mockEnsureMigratedRounds() {
   mockImportRequests.filter((r) => r.status === 'ISSUED' && r.importStep && r.importStep !== 'CONTACTED'
@@ -3246,7 +3602,7 @@ const MOCK_PURPOSE_LABELS = { SAMPLE: 'ตัวอย่าง', SHOWROOM: 'โ
 let mockNoProjectDocSeq = 900;
 // One allocator over every stored IR number, so an override on a project IR can never be issued again here.
 function mockAllocateNoProjectDocNumber() {
-  const yy = String(new Date().getFullYear() + 543).slice(2);
+  const yy = String(new Date().getFullYear()).slice(-2);
   let docNumber;
   do { docNumber = `IR${yy}${String(mockNoProjectDocSeq++).padStart(3, '0')}`; } while (mockImportRequests.some((r) => r.docNumber === docNumber));
   return docNumber;
@@ -3263,7 +3619,7 @@ function mockIncomingForIr(ir) {
     mine.forEach(({ l, r }, i) => lots.push({
       lotId: l.lotId, product, unit: item.unit ?? null, qty: l.qty, receivedQty: r.importStep === 'RECEIVED' ? (l.receivedQty ?? l.qty) : null,
       lotNo: i + 1, lotCount: Number(item.qty) > mockSumQty(mine.map(({ l: x }) => x.qty)) ? mine.length + 1 : mine.length, step: r.importStep,
-      expectedOn: r.facts.etaOn ?? mockImportRequestDto(ir).expectedArrivalTo ?? null, roundLabel: ['import', 'ceo'].includes(sessionUser?.role) ? r.facts.label : `รอบขนส่ง #${r.id}`, transportMode: r.facts.transportMode,
+      expectedOn: r.facts.etaOn ?? mockImportRequestDto(ir).expectedArrivalTo ?? null, roundLabel: ['import', 'ceo'].includes(sessionUser?.role) ? r.facts.label : `รอบนำเข้า #${r.id}`, transportMode: r.facts.transportMode,
       vessel: r.facts.vessel, voyage: r.facts.voyage, port: r.facts.port, etdActualOn: r.facts.etdActualOn, etaOn: r.facts.etaOn,
       arrivedOn: r.facts.arrivedOn, customsReleasedOn: r.facts.customsReleasedOn, contactedOn: r.contactedOn, orderedOn: r.orderedOn,
       pickedUpOn: r.pickedUpOn, inTransitOn: r.inTransitOn, awaitingCustomsOn: r.awaitingCustomsOn, receivedOn: r.receivedOn,
@@ -3293,18 +3649,26 @@ function mockShipmentLotDtos(round) {
 
 function mockShipmentDto(round) {
   const { undo, ...rest } = round;
-  return structuredClone({
+  const dto = structuredClone({
     ...rest,
     lots: mockShipmentLotDtos(round),
     documents: round.documents.map(({ id, kind, docNo, docDate, note, fileName, fileSize, mimeType, createdAt }) => ({
       id, kind, docNo, docDate, note, fileName, fileSize, mimeType, createdAt,
     })).sort((a, b) => MOCK_DOCUMENT_KINDS.indexOf(a.kind) - MOCK_DOCUMENT_KINDS.indexOf(b.kind) || a.id - b.id),
+    factoryCountry: mockFactoryConfigs.find((f) => f.id === round.factoryId)?.country ?? null,
+    extraLines: (round.extraLines ?? []).map(({ id, description, qty, unit }) => ({ id, description, qty, unit })),
     undoUntil: undo ? new Date(undo.advancedAt + 30_000).toISOString() : null,
     undoById: undo ? undo.byId : null,
     undoFromStep: undo ? undo.snapshot.importStep : null,
     advanceId: undo ? undo.advanceId : null,
     updatedAt: round.updatedAt ?? null,
   });
+  const viewer = requireSession();
+  if (!['import', 'ceo'].includes(viewer.role) && runsImportSteps(viewer)) { // kind and number only, as ShipmentRoundService#assemble
+    dto.documents = dto.documents.map((d) => ({ ...d, note: null, fileName: null, fileSize: null, mimeType: null }));
+    dto.extraLines = [];
+  }
+  return dto;
 }
 
 // ShipmentStepDerivation#derive: the slowest round's step (a tie: the later date, then the higher round id); CONTACTED
@@ -3402,7 +3766,7 @@ function mockPlacedQty(itemId) {
 function mockPlaceLots(round, inputs) {
   for (const input of inputs ?? []) {
     const ir = mockImportRequests.find((r) => r.id === input.importRequestId && r.status === 'ISSUED');
-    if (!ir) fail('ใบขอซื้อนี้ไม่ได้อยู่ในสถานะที่จัดรอบได้', 409);
+    if (!ir) fail('ใบขอซื้อนี้ไม่ได้อยู่ในสถานะที่จัดรอบนำเข้าได้', 409);
     if (!mockIrActive(ir)) fail(`งานของใบขอซื้อ ${ir.docNumber} ไม่ได้อยู่ในสถานะใช้งาน`, 409);
     if (!round.factoryId || round.factoryId !== ir.factoryId) fail(`ใบขอซื้อ ${ir.docNumber} เป็นของโรงงานอื่น`, 409);
     const qty = Math.round(Number(input.qty) * 100) / 100;
@@ -3423,7 +3787,7 @@ function mockPlaceLots(round, inputs) {
 function mockApplyReceipts(round, receipts) {
   for (const r of receipts ?? []) {
     const lot = round.lots.find((l) => l.lotId === Number(r.lotId));
-    if (!lot) fail('ล็อตไม่อยู่ในรอบนี้', 400);
+    if (!lot) fail('ล็อตไม่อยู่ในรอบนำเข้านี้', 400);
     const qty = Math.round(Number(r.qty) * 100) / 100;
     if (!Number.isFinite(qty) || qty < 0 || qty > lot.qty) fail(`จำนวนที่ถึงโกดังต้องอยู่ระหว่าง 0 ถึงจำนวนของล็อต (${lot.qty})`, 400);
   }
@@ -3435,7 +3799,7 @@ function mockApplyReceipts(round, receipts) {
 
 function mockRequireNotLeft(round) {
   if (mockImportRequestStepIndex(round.importStep) >= mockImportRequestStepIndex('IN_TRANSIT')) {
-    fail('รอบนี้ออกเดินทางแล้ว แก้ไขล็อตไม่ได้ (แก้ข้อมูลและเอกสารของรอบได้ที่ แก้ไข)', 409);
+    fail('รอบนำเข้านี้ออกเดินทางแล้ว แก้ไขล็อตไม่ได้ (แก้ข้อมูลและเอกสารของรอบนำเข้าได้ที่ แก้ไข)', 409);
   }
 }
 
@@ -3443,9 +3807,9 @@ function mockRequireNotLeft(round) {
 function mockRequireDeletable(round) {
   const f = round.facts;
   const typed = ['vessel', 'voyage', 'forwarder', 'containerNos', 'port', 'grNumber', 'note', 'completeNote', 'goodsReadyOn',
-    'etdPlannedOn', 'etdActualOn', 'etaOn', 'arrivedOn', 'customsReleasedOn'].some((k) => String(f[k] ?? '').trim()) || f.completePerInvoice === false;
+    'etdPlannedOn', 'etdActualOn', 'etaOn', 'etaSingaporeOn', 'arrivedOn', 'customsReleasedOn'].some((k) => String(f[k] ?? '').trim()) || f.completePerInvoice === false;
   if (round.documents.length > 0 || typed) {
-    fail('ล็อตนี้เป็นล็อตสุดท้ายของรอบ และรอบนี้มีเอกสารหรือข้อมูลที่กรอกไว้ (เรือ เที่ยว ตัวแทน ตู้ วันที่ ฯลฯ) กรุณาลบข้อมูลเหล่านั้นหรือย้ายไปรอบใหม่ก่อน', 409);
+    fail('ล็อตนี้เป็นล็อตสุดท้ายของรอบนำเข้า และรอบนำเข้านี้มีเอกสารหรือข้อมูลที่กรอกไว้ (เรือ เที่ยว ตัวแทน ตู้ วันที่ ฯลฯ) กรุณาลบข้อมูลเหล่านั้นหรือย้ายไปรอบนำเข้าใหม่ก่อน', 409);
   }
 }
 
@@ -3462,10 +3826,10 @@ function mockMoveLotsToRevision(old, revision) {
     const oi = oldItemOf(lot);
     let found = revision.items.filter((it) => (oi.ticketItemId == null ? sameProduct(it, oi) : it.ticketItemId === oi.ticketItemId));
     if (found.length > 1) found = found.filter((it) => sameProduct(it, oi));
-    if (found.length !== 1) fail(`ฉบับแก้ไขตัดรายการที่แบ่งล็อตส่งแล้วออก (${oi.code}) กรุณาแก้ที่รอบขนส่งก่อน`, 409);
+    if (found.length !== 1) fail(`ฉบับแก้ไขตัดรายการที่แบ่งล็อตส่งแล้วออก (${oi.code}) กรุณาแก้ที่รอบนำเข้าก่อน`, 409);
     return found[0];
   };
-  const tooLow = (it) => fail(`ฉบับแก้ไขลดจำนวนรายการที่ ${it.seq} ต่ำกว่าจำนวนที่จัดลงรอบขนส่งแล้ว กรุณาแก้ที่รอบขนส่งก่อน`, 409);
+  const tooLow = (it) => fail(`ฉบับแก้ไขลดจำนวนรายการที่ ${it.seq} ต่ำกว่าจำนวนที่จัดลงรอบนำเข้าแล้ว กรุณาแก้ที่รอบนำเข้าก่อน`, 409);
   const touched = [...new Set(oldLots.map(({ r }) => r))];
   const plan = []; // { round, itemId, qty, got }
   const whole = touched.length === 1 && old.items.every((it) => mockHundredths(mockSumQty(oldLots.filter(({ l }) => l.itemId === it.id).map(({ l }) => l.qty))) === mockHundredths(it.qty));
@@ -3520,14 +3884,20 @@ function mockFinishLots(rounds, irIds, user, forwardOnly = false) {
   });
 }
 
+function requireImportSteps() {
+  const user = requireSession();
+  if (!runsImportSteps(user)) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
+  return user;
+}
+
 function mockShipmentWrite() {
-  return hasRole('import', 'ceo');
+  return requireImportSteps();
 }
 
 function mockFindShipment(id) {
   mockEnsureMigratedRounds();
   const round = mockShipmentRounds.find((r) => r.id === Number(id));
-  if (!round) fail('ไม่พบรอบขนส่ง', 404);
+  if (!round) fail('ไม่พบรอบนำเข้า', 404);
   return round;
 }
 
@@ -4008,7 +4378,7 @@ function importListScopeIncludes(ticket) {
   if (isDealClosedOrLost(ticket)) return false;
   const hasActivePricingRequest = mockPricingRequests.some((pr) => pr.ticketId === ticket.id
     && !PRICING_REQUEST_TERMINAL_STATUSES.includes(pr.status));
-  return hasActivePricingRequest || dealStageIndex(ticket.salesStage) >= IMPORT_STAGE_SCOPE_START;
+  return hasActivePricingRequest || dealStageIndex(ticket.salesStage) >= IMPORT_STAGE_SCOPE_START || ticket.paymentStatus != null;
 }
 
 // account -- mirrors TicketRepository#appendRoleScope's account branch: every LIVE order from
@@ -4020,7 +4390,7 @@ function importListScopeIncludes(ticket) {
 const ACCOUNT_ORDER_STAGE_SCOPE_START = dealStageIndex('ORDER_RECEIVED');
 function accountListScopeIncludes(ticket) {
   const live = !['CLOSED_LOST', 'CANCELLED'].includes(ticket.lifecycle) && ticket.status !== 'cancelled';
-  if (live && dealStageIndex(ticket.salesStage) >= ACCOUNT_ORDER_STAGE_SCOPE_START) return true;
+  if (live && (dealStageIndex(ticket.salesStage) >= ACCOUNT_ORDER_STAGE_SCOPE_START || ticket.paymentStatus != null)) return true;
   if (ACCOUNT_PENDING_PAYMENT_STATUSES.includes(ticket.paymentStatus)) return true;
   return Boolean(derivePaymentFields(ticket).overdue);
 }
@@ -4038,15 +4408,37 @@ const FINANCE_STAGE_TO_MILESTONE = {
   DELIVERY_SCHEDULING: 'DELIVERY', DELIVERED: 'DELIVERY', CLOSED_PAID: 'CLOSED_PAID',
 };
 
+const MOCK_JOB_PHASES = ['', 'เสนอราคา', 'ยืนยันสั่งซื้อ', 'มัดจำ', 'จัดหาสินค้า', 'ขอส่ง / ใบกำกับ', 'ส่งมอบ', 'รับเงิน / ปิดงาน'];
+// Mirrors JobPathBuilder.DEFS (backend): key, phase, label, lane, tab, what blocks it while it is the current step.
+const MOCK_JOB_PATH = [
+  { key: 'open', phase: 1, label: 'เปิดงาน และขอราคา', lane: 'sales', tab: 'quote', blocked: null },
+  { key: 'factory-price', phase: 1, label: 'ขอราคาโรงงาน', lane: 'import', tab: 'quote', blocked: 'รอฝ่ายนำเข้าขอราคาจากโรงงาน' },
+  { key: 'quotation', phase: 1, label: 'ทำใบเสนอราคา', lane: 'sales', tab: 'quote', blocked: 'ยังไม่มีใบเสนอราคาที่อนุมัติ' },
+  { key: 'po', phase: 2, label: 'ลูกค้ายืนยัน แนบ PO', lane: 'sales', tab: 'quote', blocked: 'รอลูกค้ายืนยันสั่งซื้อ' },
+  { key: 'deposit-notice', phase: 3, label: 'ออกใบแจ้งมัดจำ', lane: 'sales', tab: 'money', blocked: 'ยังไม่มีใบแจ้งมัดจำ' },
+  { key: 'deposit-slip', phase: 3, label: 'แนบสลิปมัดจำ', lane: 'sales', tab: 'money', blocked: 'รอสลิปมัดจำจากลูกค้า' },
+  { key: 'deposit-ai', phase: 3, label: 'ออก AI ใน Express', lane: 'sales', tab: 'money', blocked: 'ยังไม่ได้ออก AI ใน Express' },
+  { key: 'deposit-confirm', phase: 3, label: 'ยืนยันรับมัดจำ', lane: 'account', tab: 'money', blocked: 'รอฝ่ายบัญชียืนยันรับมัดจำ' },
+  { key: 'sourcing', phase: 4, label: 'จัดหาสินค้า / รับเข้าคลัง', lane: 'import', tab: 'ship', blocked: 'รอสินค้าเข้าคลัง' },
+  { key: 'remaining-invoice', phase: 5, label: 'ออกใบแจ้งหนี้ส่วนที่เหลือ', lane: 'sales', tab: 'money', blocked: 'ยังไม่มีใบแจ้งหนี้ส่วนที่เหลือ' },
+  { key: 'round-request', phase: 5, label: 'ขอส่งของเป็นรอบ', lane: 'sales', tab: 'ship', blocked: 'ยังไม่ได้ขอส่งของ' },
+  { key: 'round-check', phase: 5, label: 'ตรวจรอบ ลงวันที่ส่ง', lane: 'warehouse', tab: 'ship', blocked: 'รอคลังลงวันที่ส่ง' },
+  { key: 'tax-invoice', phase: 5, label: 'ออกใบกำกับภาษี', lane: 'sales', tab: 'ship', blocked: 'ยังไม่ได้ออกใบกำกับภาษี' },
+  { key: 'ship', phase: 6, label: 'จัดของ ส่งของ', lane: 'warehouse', tab: 'ship', blocked: 'รอคลังจัดของ ส่งของ' },
+  { key: 'proof', phase: 6, label: 'แนบหลักฐานส่งมอบ', lane: 'sales', tab: 'ship', blocked: 'ยังไม่ได้แนบหลักฐานส่งมอบ' },
+  { key: 'pay-confirm', phase: 7, label: 'ยืนยันรับชำระ', lane: 'account', tab: 'money', blocked: 'รอฝ่ายบัญชียืนยันรับชำระ' },
+  { key: 'pay-express', phase: 7, label: 'ทำใน Express แล้ว', lane: 'sales', tab: 'money', blocked: 'ยังไม่ได้ทำใน Express' },
+  { key: 'close', phase: 7, label: 'ยืนยันพร้อมปิดงาน', lane: 'sales', tab: 'overview', blocked: 'รอยืนยันพร้อมปิดงาน' },
+];
+
 function findTicketRaw(id) {
   const ticket = db.tickets.find((t) => t.id === id);
   if (!ticket) fail('ไม่พบงานนี้', 404);
   return ticket;
 }
 
-// Mirrors th.co.glr.hr.ticket.DirectQuotationLocks: the ONE refusal shared by the two deal writes
-// that must not happen while the deal has a LIVE direct quotation (DEAL_DIRECT in DRAFT /
-// PENDING_APPROVAL / APPROVED) — editing the deal's own lines, and opening a pricing request. Keyed
+// Mirrors th.co.glr.hr.ticket.DirectQuotationLocks: the deal's own lines are not edited while it has a
+// LIVE direct quotation (DEAL_DIRECT in DRAFT / PENDING_APPROVAL / APPROVED). Keyed
 // on the live quotation, not on the quotation_only flag (provenance only; nothing reads it).
 // Callers run their own authz first, so a caller with no access gets the 403, never this 409.
 const DIRECT_QUOTATION_LOCK_REFUSAL =
@@ -4115,10 +4507,26 @@ const MOCK_ROUND_MIME_BY_EXT = {
 const MOCK_ROUND_MAX_FILES = 30;
 const MOCK_ROUND_TYPES_MESSAGE = 'รองรับเฉพาะไฟล์ PDF, รูปภาพ (JPG, PNG, GIF, WEBP, HEIC) หรือ Excel (XLS, XLSX)';
 
+// DeliveryRequestService#allowedMime: the extension must be allowed; a blank / octet-stream declared type is decided by
+// the extension (canonical MIME returned), any other declared type must itself be allowed.
+function mockRoundAllowedMime(file) {
+  const name = file?.name ?? 'file.pdf';
+  const ext = name.includes('.') ? name.split('.').pop().toLowerCase() : '';
+  const byExt = MOCK_ROUND_MIME_BY_EXT[ext];
+  if (!byExt) fail(MOCK_ROUND_TYPES_MESSAGE, 400);
+  const declared = String(file?.type ?? '').toLowerCase().trim();
+  if (declared === '' || declared === 'application/octet-stream') return byExt;
+  if (!Object.values(MOCK_ROUND_MIME_BY_EXT).includes(declared)) fail(MOCK_ROUND_TYPES_MESSAGE, 400);
+  return declared;
+}
+
 // The invoice issuer is a per-person grant on ANY role (DeliveryRequestService#requireIssuer).
 // The import role stays price-free: the grant gives it nothing (DeliveryRequestService#holdsGrant, NOT_IMPORT_DIVISION).
 const MOCK_IMPORT_CANNOT_ISSUE = 'บทบาทนำเข้าไม่สามารถออกใบกำกับได้';
 const mockIsIssuer = (user) => Boolean(user?.canIssueTaxInvoice) && user?.role !== 'import';
+const mockInvoiceFileUnconfirmed = (round) => round.status === 'FORWARDED'
+  && mockAttachments.some((a) => a.deliveryRequestId === round.id && a.attachType === 'INVOICE'
+    && (!round.forwardedAt || a.uploadedAt >= round.forwardedAt));
 const mockHasForwardedRound = (ticketId) => mockDeliveryRequests.some((r) => r.ticketId === ticketId && ['FORWARDED', 'INVOICED'].includes(r.status));
 
 // DeliveryRequestService#listFor: the deal-read rule (account only inside its list scope); refused that, a grant holder
@@ -4143,15 +4551,15 @@ function mockRequireIssuer() {
   return user;
 }
 
-// What the order may still be invoiced for: payable minus the confirmed invoices (DeliveryRequestService#invoiceable).
-const mockInvoiceable = (ticket) => moneyValue(Math.max(0, payableAmount(ticket)
+// What the order may still be invoiced for: the amount before credit notes minus the confirmed invoices (DeliveryRequestService#invoiceable).
+const mockInvoiceable = (ticket) => moneyValue(Math.max(0, documentAmount(ticket)
   - mockDeliveryRequests.filter((r) => r.ticketId === ticket.id && r.status === 'INVOICED').reduce((sum, r) => sum + r.invoice.total, 0)));
 
 // Import stays price-free: no round files and no invoice money (priceFree in DeliveryRequestService).
 function mockPriceFree(dto) {
   return {
     ...dto, files: [],
-    invoice: dto.invoice ? { ...dto.invoice, total: null, recordedAmount: null, receiptId: null } : null,
+    invoice: dto.invoice ? { ...dto.invoice, total: null, recordedAmount: null, receiptId: null, paymentState: null } : null,
   };
 }
 
@@ -4161,13 +4569,31 @@ function mockRoundsCanWrite(ticket, user) {
   return user.role === 'ceo' || isSalesOwner(ticket, user);
 }
 
+// ShipStatusCatalog (V286): the built-in eight (locked) and the warehouse manager's own.
+const mockShipStatuses = [
+  ['BY_ROUND', 'ตามรอบรถ', 'QUEUE'], ['PICKUP_WAREHOUSE', 'รับเองที่โกดัง', 'QUEUE'], ['PICKUP_SHOWROOM', 'รับเองที่โชว์รูม', 'QUEUE'],
+  ['DELIVERED', 'ส่งมอบสินค้าเรียบร้อย', 'DELIVERED'], ['DAMAGED', 'สินค้าชำรุด (รอส่งเปลี่ยน ทดแทน)', 'QUEUE'], ['DOC_CORRECTED', 'แก้ไขเอกสาร', 'QUEUE'],
+  ['CANCELLED', 'ยกเลิก', 'QUEUE'], ['OTHER', 'อื่น ๆ', 'QUEUE'],
+].map(([code, label, group]) => ({ code, label, group, system: true, active: true }));
+const mockShipStatus = (code) => mockShipStatuses.find((x) => x.code === code);
+const mockShipLabel = (code) => (code ? mockShipStatus(code)?.label ?? code : 'ยังไม่ระบุสถานะ');
+const mockShipDeliveredGroup = (code) => mockShipStatus(code)?.group === 'DELIVERED';
+const mockShipUsed = (code) => mockDeliveryRequests.some((r) => r.shipStatus === code);
+
+// DeliveryRequestService#recordDocCorrection: a voided invoice or a replaced file is one history row and one DELIVERY_DOC_CORRECTED event.
+function mockDocCorrection(round, ticket, user, reason, what) {
+  (round.events ??= []).push({ kind: 'DOC_CORRECTION', shipStatus: null, reason, actorId: user.id, actorName: user.name, createdAt: new Date().toISOString() });
+  pushEvent(ticket, user, 'DELIVERY_DOC_CORRECTED', null, null, `คำขอส่งของ ครั้งที่ ${round.roundNo} · ${what} · เหตุผล: ${reason}`);
+}
+
 function mockRoundsWrite(ticket) {
   const user = requireSession();
   if (!mockRoundsCanWrite(ticket, user)) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
   return user;
 }
 
-const mockIsOrderStage = (ticketId) => dealStageIndex(findTicketRaw(ticketId)?.salesStage) >= dealStageIndex('ORDER_RECEIVED');
+// DeliveryRequestRepository#PRICING_ORDER: an order exists once its payment status is set (spec 0024 R10).
+const mockIsOrderStage = (ticketId) => findTicketRaw(ticketId)?.paymentStatus != null;
 function mockApprovedQuotationsOf(ticketId) {
   return mockDealQuotations
     // DeliveryRequestRepository#ORDER_QUOTATION: a direct one from APPROVED on, or the pricing-request one the customer accepted
@@ -4178,10 +4604,9 @@ function mockApprovedQuotationsOf(ticketId) {
     .map((q) => ({
       id: q.id, number: q.number, total: q.grandTotal ?? 0, docStatus: q.docStatus, legacy: false,
       // DepositNoticeRepository#findGoverningQuotation: a DEAL_DIRECT quotation sources a notice when ACCEPTED, ISSUED or
-      // APPROVED (not SENT); a 0% one is refused by the service.
+      // APPROVED (not SENT).
       depositBlockedReason: !['ACCEPTED', 'ISSUED', 'APPROVED'].includes(q.docStatus)
-        ? 'ใบเสนอราคานี้ส่งลูกค้าแล้ว ใช้ออกใบแจ้งยอดเงินรับมัดจำไม่ได้'
-        : q.depositPercent === 0 ? 'ใบเสนอราคานี้ระบุไม่มีมัดจำ (ชำระเต็มจำนวน) จึงออกใบแจ้งยอดเงินรับมัดจำไม่ได้' : null,
+        ? 'ใบเสนอราคานี้ส่งลูกค้าแล้ว ใช้ออกใบแจ้งยอดเงินรับมัดจำไม่ได้' : null,
     }));
 }
 
@@ -4226,7 +4651,7 @@ function mockRoundRequireOfQuotation(ticketId, d, quotationId) {
   const ref = d.kind === 'DEPOSIT_NOTICE' ? doc?.reference
     : approved.find((q) => q.id === doc?.customerQuotationId)?.number;
   const { ok } = docBelongsToRound(ref, approved, quotationId);
-  if (!ok) fail('เอกสารนี้ไม่ใช่ของใบเสนอราคาที่เลือกสำหรับรอบนี้', 400);
+  if (!ok) fail('เอกสารนี้ไม่ใช่ของใบเสนอราคาที่เลือกสำหรับคำขอนี้', 400);
 }
 
 function mockRoundSystemDocs(ticketId, refs, quotationId) {
@@ -4248,10 +4673,12 @@ function mockItemDescription(item) {
 function mockRoundCoverage(ticket, excludeRoundId) {
   return (ticket.items ?? []).map((item) => {
     const inOthers = mockDeliveryRequests
-      .filter((r) => r.ticketId === ticket.id && r.status !== 'DRAFT' && r.id !== excludeRoundId)
-      .flatMap((r) => r.lines.filter((l) => l.itemId === item.id))
-      .reduce((sum, l) => sum + l.qty, 0);
-    const remaining = Number(item.qty || 0) - Number(item.qtyDelivered || 0) - inOthers;
+      .filter((r) => r.ticketId === ticket.id && !['DRAFT', 'RETURNED'].includes(r.status) && r.id !== excludeRoundId)
+      .flatMap((r) => r.lines.filter((l) => l.itemId === item.id)
+        // already in qtyDelivered below
+        .map((l) => Math.max(0, l.qty - mockRoundDelivered(r, item.id))))
+      .reduce((sum, qty) => sum + qty, 0);
+    const remaining = Number(item.qty || 0) - Number(item.qtyNotDelivered || 0) - Number(item.qtyDelivered || 0) - inOthers;
     return { itemId: item.id, description: mockItemDescription(item), unit: 'แผ่น', remaining };
   });
 }
@@ -4271,6 +4698,265 @@ function mockRequirePreDeposit(deposit, receivedOn) {
 // WarehouseStaff#isManager: a warehouse person whose position STARTS WITH "ผู้จัดการ" (an assistant manager is not one).
 function mockIsWarehouseManager(u) {
   return u.active && u.role === 'warehouse' && String(u.positionTh || '').replace(/\s+/g, '').startsWith('ผู้จัดการ');
+}
+
+// DeliveryTripService#requirePlanner: WarehouseStaff#managerRecipientIds (every warehouse person when nobody has the title).
+function mockIsTripPlanner(user) {
+  const staff = db.users.filter((u) => u.active && u.role === 'warehouse');
+  const managers = staff.filter(mockIsWarehouseManager);
+  return (managers.length ? managers : staff).some((u) => u.id === user.id);
+}
+
+const mockTrips = [];
+
+function mockPlanner() {
+  const user = requireSession();
+  if (user.role !== 'warehouse' || !mockIsTripPlanner(user)) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
+  return user;
+}
+
+// DeliveryRequestService#lockedProofRound + #requireProof (spec 0023).
+function mockProofChange(rid, attachmentId) {
+  const round = mockRoundOf(rid);
+  const ticket = findTicketRaw(round.ticketId);
+  const warehouse = requireSession().role === 'warehouse';
+  if (warehouse && round.status === 'DRAFT') fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
+  const user = warehouse ? requireSession() : mockRoundsWrite(ticket);
+  if (round.status !== 'INVOICED') fail('แก้หลักฐานส่งมอบได้เฉพาะคำขอที่ออกใบกำกับแล้ว', 409);
+  const old = mockAttachments.find((a) => a.id === Number(attachmentId) && a.deliveryRequestId === round.id && a.attachType === 'DELIVERY_PROOF');
+  if (!old) fail('ไฟล์หลักฐานนี้ถูกเปลี่ยนไปแล้ว กรุณาโหลดหน้าใหม่', 409);
+  return { round, ticket, user, old };
+}
+
+function mockProofEvent(round, ticket, user, kind, text) {
+  (round.events ??= []).push({ kind, shipStatus: null, reason: text, actorId: user.id, actorName: user.name, createdAt: new Date().toISOString() });
+  pushEvent(ticket, user, 'DELIVERY_PROOF_CHANGED', null, null, `คำขอส่งของ ครั้งที่ ${round.roundNo} · ${text}`);
+}
+
+// DeliveryTripService#requireWarehouse (spec 0023): any warehouse person reads the trips, delays a stop and types เอกสารอื่น ๆ.
+function mockWarehouse() {
+  const user = requireSession();
+  if (user.role !== 'warehouse') fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
+  return user;
+}
+
+// Mirrors auth/OutboundReader (DeliveryTripService#requireOutboundReader): ceo, sales, account (read only) and oversight readers read the
+// outbound leg, never import; every warehouse person too (spec 0023). Writes keep their own checks.
+function mockRequireOutboundReader() {
+  const reader = requireSession();
+  if (!['ceo', 'sales', 'account'].includes(reader.role) && !isMockOversightReader(reader)) mockWarehouse();
+}
+
+// DeliveryTripRepository#desk (request #141): a request is DELIVERED when its status is on the delivered side, or it is invoiced with nothing left;
+// every other sent request is in the queue (ตามรอบรถ with no round, on an open round, a pickup not collected, partly delivered, postponed).
+function mockDeskItem(r) {
+  const item = mockTripRoundItem(r);
+  const own = mockTrips.filter((t) => t.status !== 'CANCELLED').flatMap((t) => t.rows.filter((x) => x.roundId === r.id).map((x) => ({ t, x })));
+  const planned = own.find(({ x }) => x.state === 'PLANNED');
+  const deliveredRow = own.find(({ x }) => x.state === 'DELIVERED');
+  const lines = (r.lines ?? []).length > 0;
+  const recorded = (db.deliveryRecords ?? []).some((x) => x.deliveryRequestId === r.id);
+  const noWork = r.status === 'INVOICED' && (lines ? !mockRoundHasRemaining(r) : r.shipStatus === 'DELIVERED' || Boolean(deliveredRow));
+  // Recorded in full before its invoice: it left, so it shows as delivered while the invoice is awaited.
+  const doneBeforeInvoice = r.status !== 'INVOICED' && recorded && lines && !mockRoundHasRemaining(r);
+  const done = mockShipDeliveredGroup(r.shipStatus) || noWork || doneBeforeInvoice;
+  const day = done ? r.recordedOn ?? deliveredRow?.t.deliveryDate ?? r.plannedShipDate ?? r.requestedDate ?? null
+    : planned?.t.deliveryDate ?? r.plannedShipDate ?? r.requestedDate ?? null;
+  const trip = !done ? planned?.t : null;
+  return {
+    round: item, group: r.shipStatus === 'CANCELLED' ? 'CANCELLED' : done ? 'DELIVERED' : 'QUEUE', day, tripId: trip?.id ?? null, tripDate: trip?.deliveryDate ?? null, tripSlot: trip?.timeSlot ?? null,
+    tripVehicleType: trip?.vehicleType ?? null, statusGroup: mockShipStatus(r.shipStatus)?.group ?? 'QUEUE',
+    statusLabel: done && !r.shipStatus ? 'ส่งมอบสินค้าเรียบร้อย' : mockShipLabel(r.shipStatus),
+    correctionReason: r.shipStatus === 'DOC_CORRECTED' ? [...(r.events ?? [])].reverse().find((e) => e.kind === 'DOC_CORRECTION')?.reason ?? null : null,
+    recordedSource: !done ? null : r.recordedByName || recorded || deliveredRow ? 'RECORDED' : lines ? 'STATUS' : 'IMPORTED',
+    recordedByName: done ? r.recordedByName ?? null : null, recordedOn: done ? r.recordedOn ?? null : null, hasRecord: recorded,
+    quotationNumber: mockDealQuotations.find((q) => q.id === r.quotationId)?.number ?? null,
+  };
+}
+function mockDeskPage(params = {}, all = false) {
+  mockRequireOutboundReader();
+  if (requireSession().role === 'import') fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
+  const view = params.view || 'ALL';
+  if (!['ALL', 'QUEUE', 'DELIVERED'].includes(view)) fail('เลือกมุมมองของรายการส่งของออก');
+  const sort = params.sort || 'date';
+  if (!['date', 'customer', 'doc', 'status'].includes(sort)) fail('เลือกคอลัมน์ที่เรียง');
+  const desc = (params.dir || 'desc') !== 'asc';
+  const size = all ? 5000 : Math.min(Math.max(Number(params.size) || 50, 1), 100);
+  const page = Math.max(Number(params.page) || 0, 0);
+  const q = String(params.q ?? '').trim().toLowerCase();
+  const from = params.from || null;
+  const to = params.to || null;
+  const rows = mockDeliveryRequests.filter((r) => ['SENT', 'FORWARDED', 'INVOICED'].includes(r.status)).map(mockDeskItem)
+    .filter((i) => !q || [i.round.customerName, i.round.invoiceNumber, i.round.displayCode, i.round.projectName, i.round.note, i.round.otherDocs]
+      .some((v) => String(v ?? '').toLowerCase().includes(q)))
+    .filter((i) => (!from || (i.day && i.day >= from)) && (!to || (i.day && i.day <= to)));
+  const key = { date: (i) => i.day ?? '', customer: (i) => i.round.customerName ?? '', doc: (i) => i.round.invoiceNumber ?? '', status: (i) => i.statusLabel }[sort];
+  const shown = rows.filter((i) => view === 'ALL' || i.group === view)
+    .sort((a, b) => (desc ? -1 : 1) * String(key(a)).localeCompare(String(key(b))) || b.round.roundId - a.round.roundId);
+  const count = (g) => rows.filter((i) => i.group === g).length;
+  return {
+    today: bangkokTodayIso(), counts: { all: rows.length, queue: count('QUEUE'), delivered: count('DELIVERED') }, // all can be more than the two: a cancelled request is in neither
+    page, size, total: shown.length, items: shown.slice(page * size, page * size + size),
+  };
+}
+
+// DeliveryTripDtos.SLOTS / VEHICLE_TYPES (V282).
+const MOCK_TRIP_SLOTS = ['เช้า', 'บ่าย'];
+const MOCK_VEHICLE_TYPES = ['รถมอไซค์', 'รถกระบะ (บริษัท)', 'รถกระบะ (รถจ้าง)', 'รถ 6 ล้อ (ธรรมดา)', 'รถ 6 ล้อเฮี๊ยบ', 'รถ 10 ล้อ (ธรรมดา)', 'รถ 10 ล้อเฮี๊ยบ'];
+
+// DeliveryTripService#label / #planText.
+const mockTripLabel = (t) => [formatThaiDateMock(t.deliveryDate), t.timeSlot, t.vehicleType ?? t.route].filter(Boolean).join(' ');
+const mockPlanText = (t) => `จะส่ง ${[formatThaiDateMock(t.deliveryDate), t.timeSlot, t.vehicleType, t.driver ? `คนขับ ${t.driver}` : null, t.route, t.vehicle, t.note].filter(Boolean).join(' · ')}`;
+function formatThaiDateMock(iso) {
+  const [y, m, d] = String(iso).split('-').map(Number);
+  return `${d} ${['ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.', 'ก.ค.', 'ส.ค.', 'ก.ย.', 'ต.ค.', 'พ.ย.', 'ธ.ค.'][m - 1]} ${y + 543}`;
+}
+
+// DeliveryRequestService#recordTripEvent: the round's history and the job's (DELIVERY_TRIP_CHANGED).
+function mockTripEvent(roundId, kind, text, user) {
+  const round = mockRoundOf(roundId);
+  (round.events ??= []).push({ kind, shipStatus: null, reason: text, actorId: user.id, actorName: user.name, createdAt: new Date().toISOString() });
+  pushEvent(findTicketRaw(round.ticketId), user, 'DELIVERY_TRIP_CHANGED', null, null, `คำขอส่งของ ครั้งที่ ${round.roundNo} · ${text}`);
+}
+
+// DeliveryTripService#tellTogether: one bell per sales person (owner, requester) for their orders, never the actor.
+function mockTellSales(roundIds, title, detail, user, skipId = null) {
+  const byPerson = new Map();
+  roundIds.forEach((rid) => {
+    const round = mockRoundOf(rid);
+    const ticket = findTicketRaw(round.ticketId);
+    [ticket.createdById, ticket.keyedById, round.requestedById].filter((id) => id != null && id !== user.id && id !== skipId)
+      .forEach((id) => byPerson.set(id, [...new Set([...(byPerson.get(id) ?? []), rid])]));
+  });
+  byPerson.forEach((rids, person) => {
+    const first = mockRoundOf(rids[0]);
+    const ticket = findTicketRaw(first.ticketId);
+    const orders = rids.map((rid) => { const r = mockRoundOf(rid); const t = findTicketRaw(r.ticketId); return `${mockRoundOrderRef(t).displayCode} คำขอส่งของ ครั้งที่ ${r.roundNo} · ${mockRoundBuyerName(r, t)}`; }).join(', ');
+    addNotification(person, ticket.id, ticket.code, 'DELIVERY_TRIP', `${title} · ${orders} · ${detail}`, `/tickets/${ticket.id}?tab=ship`);
+  });
+}
+
+// DeliveryTripService#matchDriver (spec 0023 p14): a full name matches any active person (the one Sales Support person among
+// namesakes); a nickname or first name matches only a Sales Support person, and only when exactly one; else nobody (outsourced).
+function mockMatchDriver(typed) {
+  const norm = (v) => { const x = String(v ?? '').trim().replace(/\s+/g, ' ').toLowerCase(); return x.startsWith('คุณ') ? x.slice(3).trim() : x; };
+  const want = norm(typed);
+  if (!want) return null;
+  const active = db.users.filter((u) => u.active);
+  const full = active.filter((u) => [u.name, u.englishName].some((n) => n && norm(n) === want));
+  if (full.length === 1) return full[0];
+  if (full.length > 1) {
+    const support = full.filter((u) => u.canManageAllSalesDocuments);
+    return support.length === 1 ? support[0] : null;
+  }
+  const short = active.filter((u) => u.canManageAllSalesDocuments
+    && [u.nickname, String(u.name ?? '').split(' ')[0], String(u.englishName ?? '').split(' ')[0]].some((n) => n && norm(n) === want));
+  return short.length === 1 ? short[0] : null;
+}
+
+// One notice per action to the trip's driver, naming each stop with its place and contact; its link opens the trips tab where the
+// driver may read it (warehouse /fulfilment, sales /my-orders), else none and the text carries everything. Never the actor.
+function mockDriverLink(driver, tripId) {
+  const page = driver.role === 'warehouse' ? '/fulfilment' : driver.role === 'sales' ? '/my-orders' : null;
+  return page ? `${page}?leg=trips${tripId ? `&trip=${tripId}` : ''}` : null;
+}
+function mockStopPlace(round) {
+  return [round.deliveryAddress ? `ส่งที่ ${String(round.deliveryAddress).split('\n')[0]}` : null,
+    (round.deliveryContacts ?? []).length ? `ติดต่อ ${round.deliveryContacts.map((c) => [c.name, c.phone].filter(Boolean).join(' ')).join(', ')}` : null].filter(Boolean).join(' · ');
+}
+function mockTellDriver(trip, roundIds, user, title = 'มีงานส่งสินค้าให้คุณขับ', detail = null, linkTrip = true, driverName = trip.driver) {
+  const driver = mockMatchDriver(driverName);
+  if (!driver || driver.id === user.id || !roundIds.length) return;
+  const stops = roundIds.map((rid) => {
+    const round = mockRoundOf(rid);
+    const ticket = findTicketRaw(round.ticketId);
+    return [`${mockRoundOrderRef(ticket).displayCode} · ${mockRoundBuyerName(round, ticket)}`, mockStopPlace(round)].filter(Boolean).join(' · ');
+  }).join(' | ');
+  const first = findTicketRaw(mockRoundOf(roundIds[0]).ticketId);
+  addNotification(driver.id, first.id, first.code, 'DELIVERY_TRIP', `${title} · ${stops} · ${detail ?? mockPlanText(trip)}`, mockDriverLink(driver, linkTrip ? trip.id : null));
+}
+
+// DeliveryRequestRepository#settleTrip: an open trip with no planned stop is done when something was delivered on it, cancelled
+// when nothing waits on it, and stays open only while a delayed stop waits for a new trip.
+function mockSettleTrip(trip) {
+  if (trip.status !== 'OPEN' || trip.rows.some((r) => r.state === 'PLANNED')) return;
+  if (trip.rows.some((r) => r.state === 'DELIVERED')) trip.status = 'DONE';
+  else if (!trip.rows.some((r) => r.state === 'DELAYED')) trip.status = 'CANCELLED';
+}
+
+// DeliveryRequestService#stopLeft: a stop left its open trips for a pickup or a cancel; the driver is told and the trip settles.
+function mockStopLeft(round, why, user) {
+  mockTrips.filter((t) => t.status === 'OPEN' && t.rows.some((r) => r.roundId === round.id && r.state === 'PLANNED')).forEach((trip) => {
+    trip.rows.filter((r) => r.roundId === round.id && r.state === 'PLANNED').forEach((r) => { r.state = 'REMOVED'; });
+    mockTripEvent(round.id, 'TRIP_EDITED', `นำออกจากรอบรถ ${mockTripLabel(trip)} · ${why}`, user);
+    mockTellDriver(trip, [round.id], user, 'นำออกจากรอบรถที่คุณขับ', `${why} · ${mockPlanText(trip)}`, false);
+    mockSettleTrip(trip);
+  });
+}
+
+// DeliveryTripRepository#ITEM_COLUMNS can_open: what detail() lets the viewer open (the report's readers and row rule).
+function mockCanOpenRound(round) {
+  const user = requireSession();
+  if (user.role === 'import') return false;
+  if (user.role === 'warehouse' || ['account', 'ceo', 'sales_manager'].includes(user.role) || mockIsIssuer(user) || isMockOversightReader(user)) return true;
+  const ticket = findTicketRaw(round.ticketId);
+  return user.role === 'sales' && [ticket.createdById, ticket.keyedById].includes(user.id);
+}
+
+function mockTripRoundItem(round, state = null, otherDocs = null) {
+  const ticket = findTicketRaw(round.ticketId);
+  return {
+    roundId: round.id, ticketId: round.ticketId, roundNo: round.roundNo, status: round.status, requestedDate: round.requestedDate ?? null, customerPickup: round.customerPickup ?? false,
+    plannedShipDate: round.plannedShipDate ?? null,
+    displayCode: mockRoundOrderRef(ticket).displayCode, customerName: mockRoundBuyerName(round, ticket),
+    projectName: mockProjects.find((p) => p.id === ticket.projectId)?.name ?? null, ownerName: ticket.createdByName ?? null,
+    note: round.note ?? null, sentAt: round.sentAt ?? null, forwardedAt: round.forwardedAt ?? null,
+    remaining: (round.lines ?? []).reduce((sum, l) => sum + mockRoundLineRemaining(round, l.itemId), 0),
+    delayed: state == null && mockTrips.some((t) => t.rows.some((r) => r.roundId === round.id && r.state === 'DELAYED')), state,
+    deliveryAddress: round.deliveryAddress ?? null, deliveryMapUrl: round.deliveryMapUrl ?? null, deliveryContacts: round.deliveryContacts ?? [],
+    invoiceNumber: round.invoice?.number ?? null, shipStatus: round.shipStatus ?? null, shipRemark: round.shipRemark ?? null, otherDocs,
+    canOpen: mockCanOpenRound(round), invoiceFileUnconfirmed: mockInvoiceFileUnconfirmed(round),
+    awaitingCheck: mockInvoicedUnchecked(round),
+  };
+}
+
+function mockTripDto(trip) {
+  const { rows, ...rest } = trip;
+  return { vehicleType: null, driver: null, ...rest, rounds: rows.filter((r) => r.state !== 'REMOVED').map((r) => mockTripRoundItem(mockRoundOf(r.roundId), r.state, r.otherDocs ?? null)) };
+}
+
+// DeliveryRequestRepository#tripPlan: the PLANNED row, else the latest one.
+function mockTripPlan(roundId) {
+  const found = mockTrips.flatMap((t) => t.rows.filter((r) => r.roundId === roundId).map((r) => ({ t, r })))
+    .sort((a, b) => Number(b.r.state === 'PLANNED') - Number(a.r.state === 'PLANNED') || b.r.at - a.r.at)[0];
+  if (!found) return null;
+  const { t, r } = found;
+  return { state: r.state, deliveryDate: t.deliveryDate, route: t.route, timeSlot: t.timeSlot, vehicle: t.vehicle, note: t.note, vehicleType: t.vehicleType ?? null, driver: t.driver ?? null };
+}
+
+function mockOpenTrip(id, who = mockPlanner) {
+  who();
+  const trip = mockTrips.find((t) => t.id === Number(id));
+  if (!trip) fail('ไม่พบรอบรถนี้', 404);
+  if (trip.status !== 'OPEN') fail('รอบรถนี้ปิดแล้ว', 409);
+  return trip;
+}
+
+function mockTripSetRow(trip, roundId, state) {
+  if (state === 'PLANNED' && mockRoundOf(roundId).customerPickup) fail('ออเดอร์นี้ลูกค้ามารับเอง ไม่ต้องจัดรอบรถ', 409);
+  const row = trip.rows.find((r) => r.roundId === roundId);
+  const at = Date.now();
+  if (row) Object.assign(row, { state, at });
+  else trip.rows.push({ roundId, state, at });
+}
+
+function mockTripFields(body) {
+  if (!body.deliveryDate) fail('ระบุวันที่ส่ง');
+  const clean = (v) => v?.trim() || null;
+  const vehicleType = clean(body.vehicleType);
+  if (vehicleType && !MOCK_VEHICLE_TYPES.includes(vehicleType)) fail('เลือกประเภทรถจากรายการ');
+  // สายส่ง is optional since spec 0023.
+  return { deliveryDate: body.deliveryDate, route: clean(body.route), timeSlot: clean(body.timeSlot), vehicle: clean(body.vehicle), note: clean(body.note), vehicleType, driver: clean(body.driver) };
 }
 
 // TicketService#becomePrePortal: the flag, the deposit as ONE DEPOSIT receipt of source PRE_PORTAL (nothing when 0), and one
@@ -4307,7 +4993,11 @@ function mockBecomePrePortal(ticket, deposit, receivedOn, user) {
   });
 }
 
-const MOCK_PRE_PORTAL_POLICY_NOTE = 'deposit_policy → NOT_REQUIRED — งานที่เดินมาก่อนใช้ระบบ: มัดจำรับแล้วนอกระบบ · เดิม ';
+const MOCK_PRE_PORTAL_POLICY_REASON = 'งานที่เดินมาก่อนใช้ระบบ: มัดจำรับแล้วนอกระบบ';
+const MOCK_PRE_PORTAL_POLICY_NOTE = `deposit_policy → NOT_REQUIRED — ${MOCK_PRE_PORTAL_POLICY_REASON} · เดิม `;
+// TicketRepository#depositTakenOutsidePortal: the pre_portal mark, or NOT_REQUIRED with the pre-portal reason.
+const mockDepositTakenOutside = (t) => t?.prePortal === true
+  || (t?.depositPolicy === 'NOT_REQUIRED' && String(t.depositPolicyReason ?? '').startsWith(MOCK_PRE_PORTAL_POLICY_REASON));
 
 // PrePortal#confirmIfNeeded: confirms from the chosen quotation (else the newest APPROVED) by the ordinary confirm. The
 // caller is already authorised for its own action, so no edit-access check here (the CEO may create the first IR). The stage
@@ -4359,6 +5049,21 @@ function mockEnsureOrderConfirmed(ticket, quotationId, user) {
   mockConfirmIfNeeded(ticket, quotationId, user);
 }
 
+// OrderAutoConfirm#ensureOrderConfirmed: a step that works on deal lines confirms the order from the deal's one approved
+// direct quotation. Nothing for a confirmed or pre-portal deal; 409 when there is no single quotation to take.
+function mockAutoConfirmOrder(ticket, user) {
+  if (ticket.paymentStatus != null || (ticket.items ?? []).length > 0 || ticket.prePortal) return;
+  if (mockHasAcceptedPricingQuotation(ticket.id)) fail('ยืนยันคำสั่งซื้อที่หน้ารายละเอียดงานก่อน', 409);
+  const approved = mockDealQuotations.filter((q) => q.ticketId === ticket.id && isDealDirectOrigin(q) && q.docStatus === 'APPROVED');
+  if (approved.length !== 1) fail('ยืนยันคำสั่งซื้อที่หน้ารายละเอียดงานก่อน (เลือกใบเสนอราคาที่ลูกค้าสั่งซื้อ)', 409);
+  applyMockOrderConfirmation(ticket, approved[0], user, ticket.status);
+}
+
+// OrderAutoConfirm#awaitsConfirm: not confirmed, no lines, not pre-portal.
+function mockAwaitsConfirm(ticket) {
+  return ticket.paymentStatus == null && (ticket.items ?? []).length === 0 && !ticket.prePortal;
+}
+
 // PrePortal#confirmAndMark: an old deal's first request confirms its order, then marks it pre-portal with the deposit.
 function mockConfirmAndMark(ticket, quotationId, deposit, receivedOn, user) {
   const amount = mockRequirePreDeposit(deposit, receivedOn);
@@ -4370,16 +5075,17 @@ function mockConfirmAndMark(ticket, quotationId, deposit, receivedOn, user) {
 // DeliveryRequestService#unconfirmed: an old or pre-portal deal whose first send confirms the order (its lines, if any, are preliminary and the confirm replaces them).
 const mockHasAcceptedPricingQuotation = (ticketId) => mockDealQuotations.some((q) => q.ticketId === ticketId
   && q.origin === 'PRICING_REQUEST' && q.docStatus === 'ACCEPTED');
+// An old deal is read from the facts, never the stage (spec 0024 R11): no payment status and no promotion event.
+const mockIsOldDeal = (ticket) => ticket.paymentStatus == null && !(ticket.events ?? []).some((e) => e.kind === 'DEAL_PROMOTED_FROM_QUOTATION');
 function mockRoundUnconfirmed(ticket) {
-  const old = ticket.prePortal || dealStageIndex(ticket.salesStage) < dealStageIndex('ORDER_RECEIVED');
+  const old = ticket.prePortal || mockIsOldDeal(ticket);
   return Boolean(old && (ticket.lifecycle ?? 'ACTIVE') === 'ACTIVE' && !(mockHasAcceptedPricingQuotation(ticket.id) && mockIsOrderStage(ticket.id))
     && !ticket.events.some((e) => e.kind === 'DEAL_PROMOTED_FROM_QUOTATION'));
 }
 
 // DeliveryRequestService#asksPreDeposit: the ONE rule for "this send asks for the deposit paid before the portal".
 function mockAsksPreDeposit(ticket) {
-  return (ticket.lifecycle ?? 'ACTIVE') === 'ACTIVE' && !ticket.prePortal
-    && dealStageIndex(ticket.salesStage) < dealStageIndex('ORDER_RECEIVED');
+  return (ticket.lifecycle ?? 'ACTIVE') === 'ACTIVE' && !ticket.prePortal && mockIsOldDeal(ticket);
 }
 
 // DeliveryRequestService#withPreDepositMax: while the send asks for the deposit, each quotation carries the most it may be.
@@ -4399,15 +5105,218 @@ function mockRoundBlockedReason(ticket, user) {
   // An old deal is confirmed by its first send, so it has no lines to cover yet.
   if (mockRoundUnconfirmed(ticket)) return null;
   if ((ticket.items ?? []).length === 0) return 'ต้องยืนยันออเดอร์ก่อนจึงจะขอออกใบกำกับได้';
-  if (mockRoundCoverage(ticket, 0).every((c) => c.remaining <= 0)) return 'ทุกรายการมีรอบส่งครอบคลุมแล้ว';
+  if (mockRoundCoverage(ticket, 0).every((c) => c.remaining <= 0)) return 'ทุกรายการมีคำขอส่งของครอบคลุมแล้ว';
   return null;
+}
+
+// DeliveryRequestService#pickable: everything left, at the saved pick where the rep chose one.
+function mockRoundPickable(ticket, round) {
+  // preliminary lines are replaced by the confirm, so nothing is picked from them (the mock has no quotation-line picker)
+  if (mockRoundUnconfirmed(ticket)) return [];
+  return mockRoundCoverage(ticket, round.id).filter((c) => c.remaining > 0).map((c) => ({
+    itemId: c.itemId, description: c.description, unit: c.unit, deliveredQty: 0, remainingQty: c.remaining, availableQty: null,
+    coveredQty: round.picks ? Number(round.picks[c.itemId] ?? 0) : c.remaining,
+  }));
+}
+
+// DeliveryRequestService#roundBuyer (spec 0014): the pick from the customer list; none while an editable round has no
+// pick; else the chosen quotation's party customer, else the deal's own.
+const mockQuotationPartyCustomerId = (quotationId) => {
+  const partyId = mockDealQuotations.find((q) => q.id === quotationId)?.partyId ?? null;
+  return partyId != null ? mockDealParties.find((p) => p.id === partyId)?.customerId ?? null : null;
+};
+
+const mockRoundBuyerName = (round, ticket) => mockRoundBuyer(round, ticket).name ?? ticket.customerName ?? null;
+
+// DeliveryRequestService#buyerMismatch (AC-9). The mock cannot read a PDF: a file named "…other-buyer…" stands for one
+// that names someone else.
+function mockBuyerMismatch(fileName, round, ticket) {
+  if (!/other-buyer/i.test(fileName)) return null;
+  const buyer = mockRoundBuyer(round, ticket);
+  return { pdfName: 'บริษัท ผู้ซื้ออื่น จำกัด', pdfTaxId: '0000000000000', roundName: buyer.name, roundTaxId: buyer.taxId };
+}
+
+// DeliveryRequestService#checkInvoiceFile: the same people as the void, an INVOICED round with no file yet. The mock reads the
+// number off the file name; any other name reads nothing, as a scan does.
+function mockCheckInvoiceFile(rid, file) {
+  const user = requireSession();
+  if (user.role === 'import') fail(MOCK_IMPORT_CANNOT_ISSUE, 403);
+  const round = mockRoundOf(rid);
+  const ticket = findTicketRaw(round.ticketId);
+  if (!mockMayVoidHere(user, ticket)) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
+  const name = file?.name ?? 'invoice.pdf';
+  if (!/\.pdf$/i.test(name)) fail('ใบกำกับภาษีต้องเป็นไฟล์ PDF', 400);
+  if ((file?.size ?? 0) > MAX_UPLOAD_BYTES) fail(`ไฟล์ใหญ่เกินไป (ขนาดสูงสุดที่รองรับคือ ${MAX_UPLOAD_BYTES / (1024 * 1024)} MB)`, 400);
+  if (round.status !== 'INVOICED') fail('คำขอนี้ไม่ได้อยู่ในสถานะออกใบกำกับแล้ว', 409);
+  if (mockAttachments.some((a) => a.deliveryRequestId === round.id && a.attachType === 'INVOICE')) fail('ใบกำกับนี้มีไฟล์แล้ว กรุณาโหลดหน้าใหม่ ถ้าต้องการเปลี่ยน ให้ใช้ เปลี่ยนไฟล์ใบกำกับ', 409);
+  const number = /[A-Z]{2,3}\d{4}-?\d{3,5}/.exec(name)?.[0] ?? null;
+  const key = (v) => String(v ?? '').replace(/[\s-]/g, '').toUpperCase();
+  const buyerMismatch = mockBuyerMismatch(name, round, ticket);
+  const checked = {
+    read: number ? { invoiceNumber: number, invoiceDate: round.invoice.date, total: round.invoice.total } : { invoiceNumber: null, invoiceDate: null, total: null },
+    numberMismatch: Boolean(number) && key(number) !== key(round.invoice.number), dateMismatch: false, totalMismatch: false,
+    buyerName: number && !buyerMismatch ? mockRoundBuyerName(round, ticket) : null, buyerMismatch,
+  };
+  return { user, round, ticket, name, checked };
+}
+
+function mockRoundBuyer(round, ticket) {
+  const of = (c, fromDeal) => ({ name: c?.name ?? null, taxId: c?.taxId ?? null, branch: c?.branch ?? null, address: c?.address ?? null, fromDeal });
+  if (round.status === 'INVOICED' && round.frozenBuyer) return { ...round.frozenBuyer, fromDeal: false };
+  if (round.invoiceCustomerId != null) return of(mockCustomers.find((c) => c.id === round.invoiceCustomerId), false);
+  if (MOCK_ROUND_EDITABLE.includes(round.status)) return of(null, false);
+  const partyCustomerId = mockQuotationPartyCustomerId(round.quotationId);
+  const buyer = mockCustomers.find((c) => c.id === (partyCustomerId ?? ticket.customerId));
+  return { ...of(buyer, partyCustomerId == null), name: buyer?.name ?? ticket.customerName ?? null };
+}
+
+// DeliveryRequestService#invoiceNameChoices: deal customer, quotation party, the newest issued deposit notice's เรียน,
+// another round's pick; each customer once.
+function mockInvoiceNameChoices(round, ticket) {
+  const ids = new Map();
+  const offer = (id, source) => { if (id != null && !ids.has(id)) ids.set(id, source); };
+  offer(ticket.customerId, 'DEAL');
+  const approved = mockApprovedQuotationsOf(ticket.id);
+  const quotation = round.quotationId != null ? approved.find((q) => q.id === round.quotationId) : approved.length === 1 ? approved[0] : null;
+  if (quotation) {
+    const party = mockQuotationPartyCustomerId(quotation.id);
+    offer(party, 'QUOTATION');
+    const notice = mockDepositNotices.filter((d) => d.ticketId === ticket.id && d.reference === quotation.number && d.status === 'ISSUED')
+      .sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)) || b.id - a.id)[0];
+    if (notice) offer(notice.addresseeCustomerId ?? party, 'DEPOSIT_NOTICE');
+  }
+  offer(mockDeliveryRequests.filter((r) => r.ticketId === ticket.id && r.id !== round.id && r.invoiceCustomerId != null)
+    .sort((a, b) => b.roundNo - a.roundNo || b.id - a.id)[0]?.invoiceCustomerId, 'PREVIOUS_ROUND');
+  return [...ids].flatMap(([customerId, source]) => {
+    const customer = mockCustomers.find((c) => c.id === customerId);
+    return customer ? [{ customerId, name: customer.name, source }] : [];
+  });
+}
+
+// DeliveryRequestRepository#contactChoices (feedback #119): contacts of the job's customer, its parties, the round's tax
+// invoice customer, and the job's and parties' own contacts.
+function mockDeliveryContactChoices(round, ticket) {
+  const parties = mockDealParties.filter((p) => p.ticketId === ticket.id && !['NOT_AWARDED', 'WITHDRAWN'].includes(p.status));
+  const customers = new Set([ticket.customerId, round.invoiceCustomerId, ...parties.map((p) => p.customerId)].filter((id) => id != null));
+  const named = new Set([ticket.contactId, ...parties.map((p) => p.contactId)].filter((id) => id != null));
+  return mockContacts.filter((c) => customers.has(c.customerId) || named.has(c.id)).sort((a, b) => (named.has(b.id) - named.has(a.id)) || b.id - a.id).slice(0, 100)
+    .map((c) => ({ name: [c.firstName, c.lastName].filter(Boolean).join(' '), role: c.position ?? null, phone: c.phone ?? null, contactId: c.id }));
+}
+
+// DeliveryRequestService#saveDelivery: validated before anything is written; null keeps, blank clears.
+function mockValidateDelivery(round, ticket, payload) {
+  const text = (v, max, what) => {
+    if (v == null) return undefined;
+    const t = String(v).trim();
+    if (t.length > max) fail(`${what}ยาวเกิน ${max} ตัวอักษร`, 400);
+    return t || null;
+  };
+  const source = payload?.deliveryAddressSource ? String(payload.deliveryAddressSource).trim() : null;
+  if (source && !['INVOICE_ADDRESS', 'PREVIOUS_ROUND', 'TYPED'].includes(source)) fail('ที่มาของที่อยู่ส่งของไม่ถูกต้อง', 400);
+  const address = text(payload?.deliveryAddress, 1000, 'ที่อยู่ส่งของ');
+  const mapUrl = text(payload?.deliveryMapUrl, 1000, 'ลิงก์แผนที่');
+  if (mapUrl && !/^https?:\/\/\S+$/i.test(mapUrl)) fail('ลิงก์แผนที่ต้องขึ้นต้นด้วย http:// หรือ https://', 400);
+  let contacts;
+  if (Array.isArray(payload?.deliveryContacts)) {
+    if (payload.deliveryContacts.length > 10) fail('ใส่ผู้ติดต่อได้ไม่เกิน 10 คน', 400);
+    const choices = mockDeliveryContactChoices(round, ticket);
+    contacts = [];
+    payload.deliveryContacts.forEach((c) => {
+      let kept;
+      if (c?.contactId != null) {
+        // One already on the round stays as stored even when it has left the job's list.
+        kept = choices.find((x) => x.contactId === Number(c.contactId))
+          ?? (round.deliveryContacts ?? []).find((x) => x.contactId === Number(c.contactId));
+        if (!kept) fail('ไม่พบผู้ติดต่อที่เลือก', 400);
+      } else {
+        const name = text(c?.name ?? '', 120, 'ชื่อผู้ติดต่อ');
+        if (!name) fail('ใส่ชื่อผู้ติดต่อ', 400);
+        kept = { name, role: text(c.role, 80, 'หน้าที่ของผู้ติดต่อ') ?? null, phone: text(c.phone, 40, 'เบอร์โทร') ?? null, contactId: null };
+      }
+      if (!contacts.some((x) => JSON.stringify(x) === JSON.stringify(kept))) contacts.push(kept);
+    });
+  }
+  return { source, address, mapUrl, contacts };
+}
+
+function mockSaveDelivery(round, v) {
+  if (v.address !== undefined) { round.deliveryAddress = v.address; round.deliveryAddressSource = v.address == null ? null : v.source; }
+  else if (v.source) round.deliveryAddressSource = v.source;
+  if (v.mapUrl !== undefined) round.deliveryMapUrl = v.mapUrl;
+  if (v.contacts !== undefined) round.deliveryContacts = v.contacts;
+}
+
+// DeliveryRequestService#saveInvoicePick: changing the quotation drops a pick that came from the old one.
+// The pick's checks alone, so update can run them before it writes anything (PR #1473 review).
+function mockValidateInvoicePick(payload) {
+  if (payload?.clearInvoiceCustomer === true) return;
+  const id = payload?.invoiceCustomerId ?? null;
+  const source = payload?.invoiceCustomerSource ?? null;
+  if (id == null && source == null) return;
+  if (!['DEAL', 'QUOTATION', 'DEPOSIT_NOTICE', 'PREVIOUS_ROUND', 'LIST'].includes(source)) fail('ที่มาของลูกค้าไม่ถูกต้อง', 400);
+  if (!mockCustomers.some((c) => c.id === Number(id))) fail('ไม่พบลูกค้าที่เลือก', 400);
+}
+
+function mockSaveInvoicePick(round, previousQuotationId, payload) {
+  mockValidateInvoicePick(payload);
+  const set = (id, source) => { round.invoiceCustomerId = id; round.invoiceCustomerSource = source; };
+  if (previousQuotationId != null && previousQuotationId !== round.quotationId
+    && ['QUOTATION', 'DEPOSIT_NOTICE'].includes(round.invoiceCustomerSource)) set(null, null);
+  if (payload?.clearInvoiceCustomer === true) { set(null, null); return; }
+  const id = payload?.invoiceCustomerId ?? null;
+  if (id == null && payload?.invoiceCustomerSource == null) return;
+  set(Number(id), payload.invoiceCustomerSource);
+}
+
+// รหัสลูกค้า of a round (V280, spec 0022), DeliveryRequestService#codeEdit: the job's delivery writers, Sales Support and the
+// warehouse manager (never on a draft) pick, change or clear it in any status; only the last two create register codes.
+function mockCodeRights(round, ticket, user) {
+  const manager = user.role === 'warehouse' && mockIsTripPlanner(user);
+  const support = holdsAllSalesDocumentsGrant(user);
+  const writer = user.role !== 'warehouse' && mockRoundsCanWrite(ticket, user);
+  const edit = writer || support || (manager && round.status !== 'DRAFT');
+  return { edit, create: edit && (manager || support) };
+}
+
+// DeliveryRequestService#resolveCustomerCode: blank clears; else the register's own spelling (case ignored) or a 400.
+function mockResolveCustomerCode(raw) {
+  const text = String(raw ?? '').trim();
+  if (!text) return null;
+  const hit = mockAccountingCodes.find((c) => c.code === text) ?? mockAccountingCodes.find((c) => c.code.toUpperCase() === text.toUpperCase());
+  if (!hit) fail(`ไม่พบรหัสลูกค้า ${text} ในทะเบียน`, 400);
+  return hit.code;
+}
+
+// DeliveryRequestService#lenientCustomerCode: send and create draft never fail on a code; blank or unknown is ignored.
+function mockLenientCustomerCode(raw) {
+  const text = String(raw ?? '').trim();
+  if (!text) return null;
+  return mockAccountingCodes.find((c) => c.code === text)?.code
+    ?? mockAccountingCodes.find((c) => c.code.toUpperCase() === text.toUpperCase())?.code ?? null;
+}
+
+// DeliveryRequestService#applyCustomerCode: one DELIVERY_CUSTOMER_CODE_SET history row per change, none when nothing changes.
+function mockApplyCustomerCode(round, ticket, code, user) {
+  if ((round.customerCode ?? null) === code) {
+    // Cleared on purpose while nothing was set: remember it (no history row), so the send form does not suggest again.
+    if (code === null && !round.customerCodeSetAt) Object.assign(round, { customerCodeSetByName: user.name, customerCodeSetAt: new Date().toISOString() });
+    return;
+  }
+  pushEvent(ticket, user, 'DELIVERY_CUSTOMER_CODE_SET', null, null,
+    `คำขอส่งของ ครั้งที่ ${round.roundNo} · รหัสลูกค้า ${round.customerCode ?? 'ไม่ระบุ'} → ${code ?? 'ไม่ระบุ'}`);
+  Object.assign(round, { customerCode: code, customerCodeSetByName: user.name, customerCodeSetAt: new Date().toISOString() });
+}
+
+// DeliveryRequestRepository CUSTOMER_KEY: the round's tax invoice customer, else the job's customer.
+function mockRoundCustomerKey(round) {
+  const ticket = findTicketRaw(round.ticketId);
+  return round.invoiceCustomerId ?? ticket?.customerId ?? null;
 }
 
 function mockRoundDto(round, ticket, user) {
   const editable = mockRoundsCanWrite(ticket, user) && MOCK_ROUND_EDITABLE.includes(round.status);
-  const lines = round.status === 'DRAFT'
-    ? mockRoundCoverage(ticket, round.id).filter((c) => c.remaining > 0)
-      .map((c) => ({ itemId: c.itemId, description: c.description, unit: c.unit, coveredQty: c.remaining, deliveredQty: 0 }))
+  const lines = round.status === 'DRAFT' || (editable && round.status === 'RETURNED')
+    ? mockRoundPickable(ticket, round)
     : round.lines.map((l) => {
       const item = (ticket.items ?? []).find((i) => i.id === l.itemId);
       // DeliveryRequestRepository#lines: what was marked ไม่ได้รับของ leaves the covered quantity, it never reads as delivered
@@ -4416,68 +5325,170 @@ function mockRoundDto(round, ticket, user) {
       return { itemId: l.itemId, description: item ? mockItemDescription(item) : '', unit: 'แผ่น', coveredQty: moneyValue(deliveredQty + mockRoundLineRemaining(round, l.itemId)), deliveredQty };
     });
   const quotation = mockApprovedQuotationsOf(ticket.id).find((q) => q.id === round.quotationId);
-  // DepositNoticeService#quotationBuyer: the chosen quotation's party customer, else the deal's own (owner rule #65).
-  const partyId = mockDealQuotations.find((q) => q.id === round.quotationId)?.partyId ?? null;
-  const partyCustomerId = partyId != null ? mockDealParties.find((p) => p.id === partyId)?.customerId ?? null : null;
-  const buyer = mockCustomers.find((c) => c.id === (partyCustomerId ?? ticket.customerId)) ?? null;
+  const buyer = mockRoundBuyer(round, ticket);
+  // DeliveryRequestService#toDto: the warehouse gets the name and address (feedback #119), never the tax id, branch or
+  // choices; choices go with an editable round.
+  const hidden = user.role === 'warehouse';
   return {
-    customerName: buyer?.name ?? ticket.customerName ?? null,
-    taxId: user.role === 'warehouse' ? null : buyer?.taxId ?? null,
-    branch: user.role === 'warehouse' ? null : buyer?.branch ?? null,
-    customerFromDeal: partyCustomerId == null,
-    id: round.id, roundNo: round.roundNo, status: round.status, quotationId: round.quotationId ?? null,
+    customerName: buyer.name,
+    invoiceCustomerId: hidden ? null : round.invoiceCustomerId ?? null,
+    invoiceCustomerSource: hidden ? null : round.invoiceCustomerSource ?? null,
+    customerAddress: buyer.address,
+    invoiceNameChoices: editable ? mockInvoiceNameChoices(round, ticket) : [],
+    deliveryAddressSource: round.deliveryAddressSource ?? null, deliveryAddress: round.deliveryAddress ?? null,
+    deliveryMapUrl: round.deliveryMapUrl ?? null, deliveryContacts: round.deliveryContacts ?? [],
+    deliveryContactChoices: editable ? mockDeliveryContactChoices(round, ticket) : [],
+    // DeliveryRequestService#laterQty. `expected` is the server's money rule; the mock has none.
+    laterQty: mockRoundCoverage(ticket, 0).reduce((sum, c) => sum + Math.max(0, c.remaining), 0),
+    expected: null,
+    taxId: hidden ? null : buyer.taxId,
+    branch: hidden ? null : buyer.branch,
+    customerFromDeal: buyer.fromDeal,
+    trip: mockTripPlan(round.id),
+    id: round.id, roundNo: round.roundNo, status: round.status, invoiceIssuance: mockInvoiceVoids(ticket), quotationId: round.quotationId ?? null,
     quotationNumber: quotation?.number ?? null, note: round.note ?? null,
     returnReasonCodes: round.returnReasonCodes ?? [], returnReasonText: round.returnReasonText ?? null,
     requestedByName: round.requestedByName ?? null, sentAt: round.sentAt ?? null,
     forwardedByName: round.forwardedByName ?? null, forwardedAt: round.forwardedAt ?? null,
-    // The warehouse never sees money (RoundDto's InvoiceDto: total / recordedAmount / receiptId are null for it).
+    // The warehouse reads the invoice total and no other money (RoundDto's InvoiceDto: recordedAmount / receiptId stay null for it).
     invoice: round.invoice ? {
       number: round.invoice.number, date: round.invoice.date, attachmentId: round.invoice.attachmentId,
       invoicedByName: round.invoice.invoicedByName, invoicedAt: round.invoice.invoicedAt,
-      total: user.role === 'warehouse' ? null : round.invoice.total,
+      total: round.invoice.total,
       recordedAmount: user.role === 'warehouse' ? null : round.invoice.recordedAmount,
       receiptId: user.role === 'warehouse' ? null : round.invoice.receiptId,
+      paymentState: user.role === 'warehouse' ? null : round.invoice.paymentState ?? null,
+      slipSent: user.role !== 'warehouse' && round.invoice.paymentState === 'PAID'
+        && mockSlips.some((s) => s.ticketId === round.ticketId && s.sourceInvoiceNumber === round.invoice.number
+          && ['PENDING', 'CONFIRMED'].includes(s.status)),
     } : null,
-    lines, untickedDocs: round.untickedDocs ?? [],
-    files: mockAttachments.filter((a) => a.deliveryRequestId === round.id).map((a) => ({
+    lines, untickedDocs: round.untickedDocs ?? [], requestedDate: round.requestedDate ?? null, plannedShipDate: round.plannedShipDate ?? null,
+    shipStatus: round.shipStatus ?? null, shipRemark: round.shipRemark ?? null, correctionCount: (round.events ?? []).filter((e) => e.kind === 'DOC_CORRECTION').length,
+    canSetShipStatus: round.status !== 'DRAFT' && user.role === 'warehouse' && mockIsTripPlanner(user),
+    canCancelShip: round.status !== 'DRAFT' && user.role === 'warehouse' && mockIsTripPlanner(user),
+    customerCode: round.customerCode ?? null,
+    customerCodeName: mockAccountingCodes.find((c) => c.code === round.customerCode)?.name ?? null,
+    customerCodeSetByName: round.customerCodeSetByName ?? null, customerCodeSetAt: round.customerCodeSetAt ?? null,
+    canEditCustomerCode: mockCodeRights(round, ticket, user).edit, canCreateCustomerCode: mockCodeRights(round, ticket, user).create,
+    customerPickup: round.customerPickup ?? false,
+    invoicedOutside: round.invoicedOutside ?? false, warehouseCheckedAt: round.warehouseCheckedAt ?? null,
+    collected: round.customerPickup ? round.collected ?? null
+      : round.status === 'INVOICED' && round.collected ? { on: round.collected.on, by: null } : null,
+    files: mockAttachments.filter((a) => a.deliveryRequestId === round.id && !(user.role === 'warehouse' && a.attachType === 'PAYMENT_PROOF')).map((a) => ({
       attachmentId: a.id, fileName: a.fileName, mimeType: a.mimeType, fileSize: a.fileSize, kind: a.attachType,
       uploaderSide: a.uploaderSide ?? 'SYSTEM', uploadedById: a.uploadedBy, uploadedByName: db.users.find((u) => u.id === a.uploadedBy)?.name ?? null,
       uploadedAt: a.uploadedAt,
     })),
-    viewer: { canEdit: editable, canSend: editable, canReview: user.role === 'warehouse' && round.status === 'SENT', canIssue: mockIsIssuer(user) && round.status === 'FORWARDED',
-      canRecordDelivery: mockRoundRecordable(round, ticket, user) && mockDeliveryBlockedReason(ticket, user.role === 'warehouse') == null,
-      recordBlockedReason: mockRoundRecordable(round, ticket, user) ? mockDeliveryBlockedReason(ticket, user.role === 'warehouse') : null,
+    viewer: { canEdit: editable, canSend: editable, canReview: user.role === 'warehouse' && (round.status === 'SENT' || mockInvoicedUnchecked(round)), canIssue: (mockIsIssuer(user) && round.status === 'FORWARDED') || (user.role === 'warehouse' && mockIsTripPlanner(user) && ['SENT', 'FORWARDED'].includes(round.status)),
+      canRecordDelivery: mockRoundRecordable(round, ticket, user),
+      recordBlockedReason: null,
       canVoid: round.status === 'INVOICED' && mockMayVoidHere(user, ticket) && mockVoidBlock(round) == null,
       voidBlockedReason: round.status === 'INVOICED' && mockMayVoidHere(user, ticket) ? mockVoidBlock(round) : null },
   };
 }
 
-// DeliveryRequestService#toDto: an INVOICED round with quantity left that the viewer may record against (before the goods test).
-const mockRoundRecordable = (round, ticket, user) => round.status === 'INVOICED' && (user.role === 'warehouse' || mockRoundsCanWrite(ticket, user))
-  && (ticket.lifecycle ?? 'ACTIVE') === 'ACTIVE' && mockRoundHasRemaining(round);
-
-// TicketService#deliveryBlockedReason: whether goods can leave under the record path's source rules. `sourceFixed` (the
-// warehouse, which cannot pick): FROM_STOCK means STOCK (deposit settled), else WAREHOUSE (goods received); otherwise any.
-function mockDeliveryBlockedReason(ticket, sourceFixed) {
-  const fromStock = ticket.fulfillmentStatus === 'FROM_STOCK';
-  const ok = sourceFixed ? (fromStock ? depositSettled(ticket) : warehouseAvailableFor(ticket)) : deliveryAvailable(ticket);
-  if (ok) return null;
-  return sourceFixed && fromStock ? 'ส่งสินค้าจากสต็อกได้หลังรับชำระมัดจำแล้ว' : 'ต้องรับสินค้าเข้าโกดังก่อนจึงจะบันทึกการส่งได้';
-}
+// DeliveryRequestService#toDto: an INVOICED round with quantity left that the viewer may record against.
+const mockRoundRecordable = (round, ticket, user) => !['DRAFT', 'RETURNED'].includes(round.status) && user.role === 'warehouse' && mockIsTripPlanner(user)
+  && (ticket.lifecycle ?? 'ACTIVE') === 'ACTIVE' && mockRoundHasRemaining(round) && !mockInvoicedUnchecked(round);
 
 // DeliveryRequestService.VoidCtx: an issuer-grant holder, or account inside its list scope.
 const mockMayVoidHere = (user, ticket) => mockIsIssuer(user) || (user.role === 'account' && accountListScopeIncludes(ticket));
 // DeliveryRequestService.VoidCtx#blocked: null when an INVOICED round may be voided, else the Thai reason. All must hold:
 // it is the order's most recently CONFIRMED invoice; no receipt was recorded after it; no Express row is settled against
 // its receipt; no delivery is recorded against the round.
+// DeliveryRequestRepository#invoiceVoids
+const mockInvoiceVoids = (ticket) => (ticket.events ?? []).filter((e) => e.kind === 'TAX_INVOICE_VOIDED').length;
+
+const mockInvoiceVoidRows = []; // sales.invoice_void
+
+const mockPaged = (rows, params) => {
+  const size = 50;
+  const page = Number(params.page) || 0;
+  return { items: rows.slice(page * size, (page + 1) * size), page, size, total: rows.length };
+};
+
+// DeliveryRequestRepository#rowFacts.
+function mockInvoiceFacts(round, ticket, buyer) {
+  const irs = mockImportRequests.filter((r) => r.ticketId === ticket.id && r.status === 'ISSUED');
+  const first = (ticket.items ?? []).find((i) => i.id === round.lines[0]?.itemId);
+  const plan = mockTripPlan(round.id);
+  return {
+    quotationNumber: mockApprovedQuotationsOf(ticket.id).find((q) => q.id === round.quotationId)?.number ?? null,
+    irNumber: irs[0]?.docNumber ?? null, irCount: irs.length, irAll: irs.map((r) => r.docNumber).join(' '),
+    itemName: first ? mockItemDescription(first) : null, itemQty: round.lines[0]?.qty ?? null, itemCount: round.lines.length,
+    note: round.note ?? null, taxId: buyer.taxId ?? null, branch: buyer.branch ?? null,
+    repId: ticket.createdById, repName: ticket.createdByName ?? null,
+    shipDate: (plan && ['PLANNED', 'DELIVERED'].includes(plan.state) ? plan.deliveryDate : null) ?? round.plannedShipDate ?? round.requestedDate ?? null,
+    voidedBefore: mockInvoiceVoidRows.some((v) => v.roundId === round.id),
+  };
+}
+
+// DeliveryRequestService#requireInvoiceReader and the three lists it guards, each filtered. The mock has no expected amount
+// (DeliveryRequestDtos.ExpectedDto), so a waiting row has none and no row shows a deposit.
+function mockInvoicePage({ q, repId } = {}) {
+  const user = requireSession();
+  if (user.role === 'import') fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
+  const holder = mockIsIssuer(user);
+  const warehouse = !holder && user.role === 'warehouse';
+  const account = !holder && user.role === 'account';
+  if (!holder && !warehouse && !account) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
+  const needle = String(q ?? '').trim().toLowerCase();
+  const slipOf = (round, status, number) => mockSlips.filter((s) => s.ticketId === round.ticketId && status.includes(s.status)
+    && (number === undefined || s.sourceInvoiceNumber === number)).at(-1)?.id ?? null;
+  const rows = (rounds, build) => rounds.map((round) => ({ round, ticket: findTicketRaw(round.ticketId) }))
+    .filter(({ ticket }) => !account || accountListScopeIncludes(ticket))
+    .filter(({ ticket }) => !repId || [ticket.createdById, ticket.keyedById].includes(Number(repId)))
+    .map(({ round, ticket }) => {
+      const { irAll, ...facts } = mockInvoiceFacts(round, ticket, mockRoundBuyer(round, ticket));
+      const row = {
+        roundId: round.id, ticketId: ticket.id, roundNo: round.roundNo, displayCode: mockRoundOrderRef(ticket).displayCode,
+        buyerName: mockRoundBuyerName(round, ticket), projectName: ticket.projectName ?? null, facts, ...build(round, ticket),
+      };
+      const words = [row.displayCode, facts.quotationNumber, irAll, row.buyerName, row.projectName, facts.repName, row.invoiceNumber, db.users.find((u) => u.id === ticket.keyedById)?.name];
+      return { row, hit: !needle || words.some((w) => String(w ?? '').toLowerCase().includes(needle)) };
+    }).filter(({ hit }) => hit).map(({ row }) => row);
+
+  const waiting = rows(mockDeliveryRequests.filter((r) => r.status === 'FORWARDED'
+    && !['CLOSED_LOST', 'CANCELLED', 'COMPLETED'].includes(findTicketRaw(r.ticketId).lifecycle ?? 'ACTIVE')), (round, ticket) => {
+    const pending = slipOf(round, ['PENDING']);
+    const paid = !pending && Number(ticket.amountPayable) > 0 && Number(ticket.amountPaid ?? 0) >= Number(ticket.amountPayable);
+    return {
+      ownerName: ticket.createdByName ?? null, forwardedAt: round.forwardedAt ?? null, requestedDate: round.requestedDate ?? null,
+      plannedShipDate: round.plannedShipDate ?? null, laterQty: mockRoundCoverage(ticket, 0).reduce((sum, c) => sum + Math.max(0, c.remaining), 0),
+      invoiceFileUnconfirmed: mockInvoiceFileUnconfirmed(round),
+      money: { state: pending ? 'SLIP_PENDING' : paid ? 'PAID' : 'UNPAID', slipId: warehouse ? null : pending ?? (paid ? slipOf(round, ['CONFIRMED']) : null), amount: null, depositAmount: null, depositNumber: null },
+    };
+  }).sort((a, b) => (a.plannedShipDate ?? a.requestedDate ?? '9999').localeCompare(b.plannedShipDate ?? b.requestedDate ?? '9999')
+    || (a.forwardedAt ?? '').localeCompare(b.forwardedAt ?? ''));
+
+  const issued = rows(mockDeliveryRequests.filter((r) => r.status === 'INVOICED'), (round, ticket) => {
+    const file = mockAttachments.find((a) => a.id === round.invoice.attachmentId);
+    const slipId = slipOf(round, ['PENDING', 'CONFIRMED'], round.invoice.number) ?? (round.invoice.paymentState === 'PAID' ? slipOf(round, ['CONFIRMED']) : null);
+    return {
+      invoiceNumber: round.invoice.number, invoiceDate: round.invoice.date, attachmentId: file?.id ?? null, fileName: file?.fileName ?? null,
+      invoiceTotal: round.invoice.total, recordedAmount: warehouse ? null : round.invoice.recordedAmount ?? null, paymentState: round.invoice.paymentState ?? null, invoicedAt: round.invoice.invoicedAt,
+      canVoid: holder && mockMayVoidHere(user, ticket) && mockVoidBlock(round) == null,
+      hasPaymentProof: mockAttachments.some((a) => a.deliveryRequestId === round.id && a.attachType === 'PAYMENT_PROOF'
+        && (!round.forwardedAt || a.uploadedAt >= round.forwardedAt)),
+      invoiceIssuance: mockInvoiceVoids(ticket),
+      money: { state: round.invoice.paymentState ?? null, slipId: warehouse ? null : slipId, amount: round.invoice.total, depositAmount: null, depositNumber: null },
+    };
+  }).sort((a, b) => String(b.invoicedAt).localeCompare(String(a.invoicedAt)) || b.roundId - a.roundId);
+
+  const cancelled = mockInvoiceVoidRows.flatMap(({ taxId, branch, ...copy }) => rows([mockRoundOf(copy.roundId)], () => copy)
+    .map((row) => ({ ...row, facts: { ...row.facts, taxId, branch } }))).reverse();
+  return { waiting, issued, cancelled };
+}
+
 function mockVoidBlock(round) {
+  if ((findTicketRaw(round.ticketId).lifecycle ?? 'ACTIVE') !== 'ACTIVE') return 'งานนี้ไม่ได้เปิดอยู่ จึงยกเลิกใบกำกับไม่ได้';
   if ((db.deliveryRecords ?? []).some((r) => r.deliveryRequestId === round.id)
-    || (round.lines.length && !mockRoundHasRemaining(round))) return 'บันทึกการส่งของของรอบนี้แล้ว ยกเลิกใบกำกับไม่ได้';
+    || (round.lines.length && !mockRoundHasRemaining(round))) return 'บันทึกการส่งของของคำขอนี้แล้ว ยกเลิกใบกำกับไม่ได้';
   const invoiced = mockDeliveryRequests.filter((r) => r.ticketId === round.ticketId && r.status === 'INVOICED');
   const latest = invoiced.reduce((best, r) => (!best || r.invoice.invoicedAt > best.invoice.invoicedAt
     || (r.invoice.invoicedAt === best.invoice.invoicedAt && r.id > best.id) ? r : best), null);
   if (latest && latest.id !== round.id) {
-    return `ยกเลิกได้เฉพาะใบกำกับที่ยืนยันล่าสุดของออเดอร์ ให้ยกเลิกใบกำกับของรอบส่งที่ ${latest.roundNo} ก่อน`;
+    return `ยกเลิกได้เฉพาะใบกำกับที่ยืนยันล่าสุดของออเดอร์ ให้ยกเลิกใบกำกับของคำขอส่งของ ครั้งที่ ${latest.roundNo} ก่อน`;
   }
   const owner = findTicketRaw(round.ticketId);
   if (owner.paymentStatus === 'FULLY_PAID' || owner.salesStage === 'CLOSED_PAID') return 'งานนี้ยืนยันรับชำระครบแล้ว ให้ฝ่ายบัญชีปรับยอดแทน';
@@ -4511,23 +5522,43 @@ function mockLatestRound(ticketId) {
   return latest ? { roundNo: latest.roundNo, status: latest.status } : null;
 }
 
+function mockGoodsIssues() { return (db.goodsIssues ??= []); }
+function mockGoodsIssueIssuer(user) {
+  if (user.role !== 'warehouse' || !mockIsTripPlanner(user)) fail('เฉพาะผู้จัดการฝ่ายคลังเท่านั้นที่ออกหรือยกเลิกใบจ่ายสินค้า', 403);
+}
+function mockGoodsIssueUsable(round) {
+  if (['DRAFT', 'RETURNED'].includes(round.status)) fail('คำขอส่งของนี้ยังไม่ได้ส่งถึงฝ่ายคลัง ออกใบจ่ายไม่ได้', 409);
+  if (round.shipStatus === 'CANCELLED') fail('คำขอส่งของนี้ยกเลิกแล้ว ออกใบจ่ายไม่ได้', 409);
+}
+// GoodsIssueService#requireRead: warehouse reads all; a job's papers go to who can open the job; a paper with no job to warehouse and the all-readers.
+function mockGoodsIssueFor(id, user) {
+  const g = mockGoodsIssues().find((x) => x.id === Number(id));
+  if (!g) fail('ไม่พบใบจ่ายสินค้า', 404);
+  const wide = user.role === 'warehouse' || ['ceo', 'sales_manager', 'account'].includes(user.role);
+  if (user.role === 'import' || (!wide && (g.ticketId == null || findTicketRaw(g.ticketId)?.createdById !== user.id))) fail('ไม่มีสิทธิ์เข้าถึงใบจ่ายสินค้า', 403);
+  return g;
+}
+
 function mockRoundOf(rid) {
   const round = mockDeliveryRequests.find((r) => r.id === Number(rid));
-  if (!round) fail('ไม่พบรอบส่งที่ขอ', 404);
+  if (!round) fail('ไม่พบคำขอส่งของที่ขอ', 404);
   return round;
 }
 
 const MOCK_ROUND_RETURN_REASONS = {
   ADDRESS_TAX_ID: 'ที่อยู่ออกใบกำกับ / เลขผู้เสียภาษี',
-  PAYMENT_PROOF: 'หลักฐานการชำระเงิน',
+  PAYMENT_PROOF: 'สลิป',
   DELIVERY_DATE_PLACE: 'วันและสถานที่ส่ง',
 };
+
+// Spec 0028: a round marked invoiced outside goes to the issuers at send (FORWARDED); the warehouse check is a separate step.
+const mockInvoicedUnchecked = (round) => Boolean(round.invoicedOutside) && ['FORWARDED', 'INVOICED'].includes(round.status) && !round.warehouseCheckedAt;
 
 function mockWarehouseRound(rid) {
   const user = requireSession();
   if (user.role !== 'warehouse') fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
   const round = mockRoundOf(rid);
-  if (round.status !== 'SENT') fail('เรื่องนี้ถูกดำเนินการแล้ว', 409);
+  if (round.status !== 'SENT' && !mockInvoicedUnchecked(round)) fail('เรื่องนี้ถูกดำเนินการแล้ว', 409);
   return { round, ticket: findTicketRaw(round.ticketId), user };
 }
 
@@ -4559,13 +5590,6 @@ function depositBypassesNotice(ticket) {
   return ['NOT_REQUIRED', 'WAIVED', 'CREDIT_CUSTOMER'].includes(ticket.depositPolicy);
 }
 
-// Mirrors DepositNoticeService.createDraftFromQuotation's policy refusal, shared by both draft routes.
-function requireDepositNoticePath(ticket) {
-  if (depositBypassesNotice(ticket)) {
-    fail(`งานนี้ไม่ต้องเก็บมัดจำ (นโยบายมัดจำ ${ticket.depositPolicy}) จึงสร้างใบแจ้งรับมัดจำไม่ได้`, 409);
-  }
-}
-
 // Mirrors TicketService.followQuotationDepositPolicy and TicketRepository
 // .syncDepositPolicyFromQuotation's compare-and-set: while CUSTOMER_CONFIRMED, a policy the system
 // owns (no person recorded in depositPolicySetBy, which setDepositPolicy writes) follows the
@@ -4576,7 +5600,7 @@ function followQuotationDepositPolicy(ticket, quotation, user) {
   const percent = quotation.depositPercent ?? MOCK_DEFAULT_DEPOSIT_PERCENT; // blank new-engine % = 30
   const noDeposit = percent === 0;
   const expected = noDeposit ? 'REQUIRED' : 'NOT_REQUIRED';
-  if (ticket.paymentStatus !== 'CUSTOMER_CONFIRMED' || ticket.depositPolicySetBy != null
+  if (ticket.paymentStatus !== 'CUSTOMER_CONFIRMED' || ticket.depositPolicySetBy != null || mockDepositTakenOutside(ticket)
     || (ticket.depositPolicy ?? 'REQUIRED') !== expected) return;
   const policy = noDeposit ? 'NOT_REQUIRED' : 'REQUIRED';
   const reason = followedPolicyReason(quotation.number, percent);
@@ -4607,6 +5631,12 @@ function moneyValue(value) {
 }
 
 function payableAmount(ticket) {
+  const credited = mockCreditNotes.filter((n) => n.ticketId === Number(ticket.id) && n.status === 'ISSUED')
+    .reduce((sum, n) => sum + Number(n.totalAmount), 0);
+  return Math.max(0, documentAmount(ticket) - credited);
+}
+
+function documentAmount(ticket) {
   const quotations = ticket.quotations ?? (ticket.quotation ? [ticket.quotation] : []);
   const recipientRank = (recipient) => recipient === 'BUYER' ? 0 : recipient === 'OWNER' ? 1 : 2;
   const pickQuotation = (statuses) => [...quotations]
@@ -4625,8 +5655,54 @@ function payableAmount(ticket) {
     .filter((d) => d.ticketId === ticket.id && d.status === 'ISSUED')
     .sort((a, b) => Number(b.version ?? 0) - Number(a.version ?? 0) || Number(b.id ?? 0) - Number(a.id ?? 0))[0];
   if (notice?.totalPayable != null) return moneyValue(notice.totalPayable);
-  return moneyValue((ticket.items ?? []).reduce((sum, item) =>
+  const fromItems = moneyValue((ticket.items ?? []).reduce((sum, item) =>
     sum + (Number(item.approvedPrice) || 0) * (Number(item.qty) || 0), 0));
+  if (fromItems > 0) return fromItems;
+  // A deal confirmed from a direct quotation has its prices on the quotation (mockDealQuotations), not on the items.
+  const direct = mockApprovedQuotationsOf(Number(ticket.id));
+  const chosen = direct.find((q) => q.id === ticket.orderConfirmedQuotationId) ?? direct[direct.length - 1];
+  // Before VAT, like the other branches (the payable is this grossed up).
+  const row = mockDealQuotations.find((q) => q.id === chosen?.id);
+  return row ? dealQuotationTotals(row.items ?? [], row.documentLanguage || 'TH').subtotalAmount : 0;
+}
+
+// S9 (AC-13/14): who may set an AI number / tick Express = accounting, ceo, or an all-sales-documents grant holder
+// (AiNoticeService / PaymentReceiptService on the Java side decide; this only mirrors the shapes).
+function requireAiActor() {
+  const user = requireSession();
+  if (!(user.role === 'account' || holdsAllSalesDocumentsGrant(user))) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
+  return user;
+}
+
+function mockSaveNoticeAi(kind, doc, body) {
+  requireAiActor();
+  if (!doc) fail('ไม่พบเอกสาร', 404);
+  if (doc.status !== 'ISSUED') fail('ใส่เลข AI ได้เฉพาะเอกสารที่ออกแล้ว', 409);
+  const number = (body?.aiNumber ?? '').trim();
+  if (!number) {
+    Object.assign(doc, { aiNumber: null, aiDate: null, aiAttachmentId: null, aiAwaitingMoney: false });
+    return [];
+  }
+  if (number.length > 60) fail('เลข AI ยาวเกินไป', 400);
+  const paid = (db.paymentReceipts ?? []).some((r) => r.ticketId === doc.ticketId
+    && (kind === 'DEPOSIT' ? r.kind === 'DEPOSIT' : r.kind === 'BALANCE'));
+  Object.assign(doc, {
+    aiNumber: number, aiDate: body.aiDate ?? new Date().toISOString().slice(0, 10),
+    aiAttachmentId: body.attachmentId ?? null, aiAwaitingMoney: !paid,
+  });
+  return [...mockDepositNotices, ...mockRemainingInvoices]
+    .filter((d) => d !== doc && d.aiNumber === number && d.ticketId !== doc.ticketId)
+    .map((d) => ({ ticketId: d.ticketId, displayCode: findTicketRaw(d.ticketId)?.code ?? String(d.ticketId) }));
+}
+
+function mockSetExpressDone(receiptId, done) {
+  const user = requireAiActor();
+  const r = (db.paymentReceipts ?? []).find((x) => x.receiptId === Number(receiptId));
+  if (!r) fail('ไม่พบรายการรับเงิน', 404);
+  Object.assign(r, done
+    ? { expressDoneAt: new Date().toISOString(), expressDoneById: user.id, expressDoneByName: user.name }
+    : { expressDoneAt: null, expressDoneById: null, expressDoneByName: null });
+  return { source: 'MANUAL', customerName: null, ...r };
 }
 
 function receiptsForTicket(ticketId) {
@@ -4838,20 +5914,10 @@ function hasRemainingDelivery(ticket) {
   return (ticket.items ?? []).some((item) => Number(item.qtyDelivered ?? 0) < Number(item.qty ?? 0) - Number(item.qtyNotDelivered ?? 0));
 }
 
-// Goods reaching the warehouse is a permanent fact (the GOODS_RECEIVED event), not the mutable
-// fulfillmentStatus — so a stock-first partial delivery can't lock out the warehouse remainder
-// (mirrors TicketService.warehouseDeliveryAvailable).
+// Goods reaching the warehouse is a permanent fact (the GOODS_RECEIVED event), not the mutable fulfillmentStatus.
 function hasReceivedGoods(ticketId) {
   const ticket = db.tickets.find((t) => t.id === Number(ticketId));
   return (ticket?.events ?? []).some((ev) => ev.kind === 'GOODS_RECEIVED');
-}
-
-// TicketRepository#hasReceivedLot: a lot of an ISSUED IR on a RECEIVED round with something received.
-function mockHasReceivedLot(ticketId) {
-  mockEnsureMigratedRounds();
-  const irIds = new Set(mockImportRequests.filter((r) => r.ticketId === ticketId && r.status === 'ISSUED').map((r) => r.id));
-  return mockShipmentRounds.some((r) => r.importStep === 'RECEIVED'
-    && r.lots.some((l) => irIds.has(l.importRequestId) && (l.receivedQty ?? l.qty) > 0));
 }
 
 // TicketRepository#unlinkedGoods: ISSUED IR lines on no deal line
@@ -4863,43 +5929,6 @@ function mockUnlinkedIrGoods(ticketId) {
     })));
 }
 
-function mockIsGoodsLine(item) { // TicketService#isGoodsLine
-  return item.catalogPriceId != null || item.qtySqm != null || Boolean(item.model?.trim()) || Boolean(item.size?.trim());
-}
-
-// TicketRepository#lotReceipts + TicketService#warehouseAllowance: the one per-line cap the record check and the button share.
-function mockWarehouseAllowance(ticket, item) {
-  mockEnsureMigratedRounds();
-  const irs = mockImportRequests.filter((r) => r.ticketId === ticket.id && r.status === 'ISSUED');
-  const qty = Number(item.qty ?? 0) - Number(item.qtyNotDelivered ?? 0); // deliverable
-  const anyReturned = irs.some((ir) => ir.items.some((it) => (ticket.items ?? []).find((ti) => ti.id === it.ticketItemId)?.hadReturnedLot));
-  const dealHasLots = anyReturned || irs.some((ir) => ir.items.some((it) => mockShipmentRounds.some((r) => r.lots.some((l) => l.itemId === it.id))));
-  if (!dealHasLots) return qty;
-  const mine = irs.flatMap((ir) => ir.items.filter((it) => it.ticketItemId === item.id));
-  const irQty = mockSumQty(mine.map((it) => it.qty));
-  const receivedLotsOf = mine.flatMap((it) => mockShipmentRounds.filter((r) => r.importStep === 'RECEIVED')
-    .flatMap((r) => r.lots.filter((l) => l.itemId === it.id)));
-  const onRounds = mockSumQty(receivedLotsOf.filter((l) => (l.receivedQty ?? l.qty) > 0).map((l) => l.qty)); // a lot that got 0 holds nothing
-  // the GOODS_RECEIVED bypass is for a line with no lot on a RECEIVED round (a RECEIVED lot that got 0 is capped)
-  const heldBack = mine.length === 0 && mockUnlinkedIrGoods(ticket.id).length > 0 && mockIsGoodsLine(item);
-  if (hasReceivedGoods(ticket.id) && !heldBack && receivedLotsOf.length === 0 && !item.hadReturnedLot) return qty;
-  const declared = Number(item.qtyFromStock ?? 0);
-  const stock = depositSettled(ticket) ? declared : 0;
-  if (mine.length === 0) return Math.round(Math.min(stock, qty) * 100) / 100;
-  // the share is of the whole line (the IR still holds the marked part); the mark only lowers the ceiling
-  const importQty = Math.max(Number(item.qty ?? 0) - declared, 0);
-  const unitKey = (u) => String(u ?? '').trim().toLowerCase().replace(/^(pcs?|pieces?)$/, 'แผ่น');
-  // TicketRepository#lotReceipts: raw_unit is a price basis, so only the line's own quantity unit is compared
-  const lineUnit = unitKey(item.unit) || 'แผ่น';
-  const sameUnit = mine.every((it) => unitKey(it.unit) === '' || ((item.unitBasis ?? 'PIECE') === 'PIECE' && unitKey(it.unit) === lineUnit));
-  const arrived = mockSumQty(receivedLotsOf.map((l) => l.receivedQty ?? l.qty));
-  const wanted = mockSumQty(mine.map(mockWantedQty));
-  const imported = sameUnit
-    ? (onRounds < wanted ? Math.min(importQty, arrived) : importQty) // only what arrived, until all that is wanted is in
-    : importQty * (irQty <= 0 ? 1 : Math.min(1, onRounds / irQty));
-  return Math.round(Math.min(qty, stock + imported) * 100) / 100;
-}
-
 // TicketService#notDeliveredAllowed: what has not arrived and is not on its way (the mark replaces an earlier mark).
 function mockNotDeliveredAllowed(ticket, item) {
   mockEnsureMigratedRounds();
@@ -4907,8 +5936,8 @@ function mockNotDeliveredAllowed(ticket, item) {
   if (mine.length === 0) fail('รายการนี้ไม่มีใบขอซื้อ (IR) ที่ออกเลขแล้ว จึงบันทึกว่าไม่ได้รับของไม่ได้', 409);
   const lots = mine.flatMap((it) => mockShipmentRounds.flatMap((r) => r.lots.filter((l) => l.itemId === it.id).map((l) => ({ l, r }))));
   const inProgress = mockSumQty(lots.filter(({ r }) => r.importStep !== 'RECEIVED').map(({ l }) => l.qty));
-  if (inProgress > 0) fail(`มีสินค้าของรายการนี้อยู่ในรอบขนส่งที่ยังดำเนินการอยู่ (${inProgress}) บันทึกว่าไม่ได้รับของไม่ได้ จนกว่ารอบจะถึงโกดังหรือเอาออกจากรอบ`, 409);
-  if (lots.some(({ l, r }) => r.importStep === 'RECEIVED' && (l.receivedQty ?? l.qty) === 0)) fail('มีล็อตที่บันทึกว่าถึงโกดัง 0 ให้กดกลับไปรอจัดรอบก่อนจึงจะบันทึกว่าไม่ได้รับของได้', 409);
+  if (inProgress > 0) fail(`มีสินค้าของรายการนี้อยู่ในรอบนำเข้าที่ยังดำเนินการอยู่ (${inProgress}) บันทึกว่าไม่ได้รับของไม่ได้ จนกว่ารอบนำเข้าจะถึงโกดังหรือเอาออกจากรอบนำเข้า`, 409);
+  if (lots.some(({ l, r }) => r.importStep === 'RECEIVED' && (l.receivedQty ?? l.qty) === 0)) fail('มีล็อตที่บันทึกว่าถึงโกดัง 0 ให้กดกลับไปรอจัดรอบนำเข้าก่อนจึงจะบันทึกว่าไม่ได้รับของได้', 409);
   const received = mockSumQty(lots.filter(({ r, l }) => r.importStep === 'RECEIVED' && (l.receivedQty ?? l.qty) > 0).map(({ l }) => l.receivedQty ?? l.qty));
   const arrived = Math.max(Number(item.qtyFromStock ?? 0) + received, Number(item.qtyDelivered ?? 0));
   return Math.max(0, Math.round((Number(item.qty ?? 0) - arrived) * 100) / 100);
@@ -4933,21 +5962,11 @@ function mockCompleteDeliveryIfDone(ticket, user) {
   maybeAdvanceClosedPaid(ticket, user);
 }
 
-function warehouseAvailableFor(ticket) {
-  return ticket.fulfillmentStatus === 'GOODS_RECEIVED' || hasReceivedGoods(ticket.id) || mockHasReceivedLot(ticket.id)
-    || (ticket.prePortal === true && !mockImportRequests.some((r) => r.ticketId === ticket.id && r.status === 'ISSUED'));
-}
-
-// Mirrors TicketService.depositSettled: paid (or later), or a no-deposit policy at CUSTOMER_CONFIRMED. Stock goods
-// are delivered only after this (a deposit NOTICE alone is not money).
-function depositSettled(ticket) {
-  return ['DEPOSIT_PAID', 'AWAITING_FINAL_PAYMENT', 'FULLY_PAID'].includes(ticket.paymentStatus)
-    || (depositBypassesNotice(ticket) && ticket.paymentStatus === 'CUSTOMER_CONFIRMED');
-}
-
-function deliveryAvailable(ticket) {
-  const stockAvailable = (ticket.items ?? []).some((item) => Number(item.qtyFromStock ?? 0) > Number(item.qtyDelivered ?? 0));
-  return ((ticket.fulfillmentStatus === 'FROM_STOCK' || stockAvailable) && depositSettled(ticket)) || warehouseAvailableFor(ticket);
+// Mirrors TicketService.depositWaiverRequestable's fact: the order is confirmed, or a quotation has left draft.
+function mockWaiverQuotationOut(ticket) {
+  return ticket.paymentStatus === 'CUSTOMER_CONFIRMED'
+    || [...mockDealQuotations, ...mockCustomerQuotations].some((q) => q.ticketId === ticket.id
+      && !['DRAFT', 'CANCELLED', 'PENDING_APPROVAL', 'READY_TO_ISSUE'].includes(q.docStatus));
 }
 
 function reserveStockForTicket(ticket, user, payload = {}) {
@@ -5045,12 +6064,13 @@ const mockRoundHasRemaining = (round) => round.lines.some((l) => mockRoundLineRe
 function mockResolveDeliveryTarget(ticketId, wantedId, noInvoiceNote) {
   if (wantedId != null) {
     const named = mockDeliveryRequests.find((r) => r.id === Number(wantedId) && r.ticketId === ticketId);
-    if (!named) fail('ไม่พบรอบส่งที่ขอ', 404);
-    if (named.status === 'DRAFT') fail('รอบนี้ยังไม่ได้ส่งขอ บันทึกการส่งไม่ได้', 409);
+    if (!named) fail('ไม่พบคำขอส่งของที่ขอ', 404);
+    if (named.status === 'DRAFT') fail('คำขอนี้ยังไม่ได้ส่งขอ บันทึกการส่งไม่ได้', 409);
+    if (named.invoicedOutside && !named.warehouseCheckedAt) fail('ตรวจเอกสารของคำขอนี้ก่อน จึงจะบันทึกการส่งของได้', 409);
     return { invoiced: named.status === 'INVOICED' ? named : null, linkId: named.id, cap: named };
   }
   if (String(noInvoiceNote ?? '').trim()) return { invoiced: null, linkId: null, cap: null };
-  const oldest = mockDeliveryRequests.filter((r) => r.ticketId === ticketId && r.status === 'INVOICED')
+  const oldest = mockDeliveryRequests.filter((r) => r.ticketId === ticketId && r.status === 'INVOICED' && !mockInvoicedUnchecked(r))
     .sort((a, b) => a.roundNo - b.roundNo).find(mockRoundHasRemaining) ?? null;
   return { invoiced: oldest, linkId: oldest?.id ?? null, cap: oldest };
 }
@@ -5058,7 +6078,7 @@ function mockResolveDeliveryTarget(ticketId, wantedId, noInvoiceNote) {
 // TicketService#requireNoInvoiceNote: no invoice, so a trimmed non-blank note of at most 500.
 function mockRequireNoInvoiceNote(note) {
   const trimmed = String(note ?? '').trim();
-  if (!trimmed) fail('ยังไม่มีใบกำกับภาษีของรอบนี้ กรุณาระบุหมายเหตุหรือเลขอ้างอิง', 409, { code: 'NO_INVOICE_NOTE_REQUIRED' });
+  if (!trimmed) fail('ยังไม่มีใบกำกับภาษีของคำขอนี้ กรุณาระบุหมายเหตุหรือเลขอ้างอิง', 409, { code: 'NO_INVOICE_NOTE_REQUIRED' });
   if (trimmed.length > 500) fail('หมายเหตุหรือเลขอ้างอิงยาวเกิน 500 ตัวอักษร', 400);
   return trimmed;
 }
@@ -5098,9 +6118,6 @@ function recordDeliveryForTicket(ticket, user, payload = {}, completing = false)
   const noInvoiceNote = round ? null : mockRequireNoInvoiceNote(payload.noInvoiceNote);
   const source = String(payload.source ?? '').trim().toUpperCase();
   if (!['WAREHOUSE', 'STOCK'].includes(source)) fail('source ต้องเป็น WAREHOUSE หรือ STOCK', 400);
-  if (source === 'STOCK' && !depositSettled(ticket)) {
-    fail('ส่งสินค้าจากสต็อกได้หลังรับชำระมัดจำแล้ว (หรือได้รับการยกเว้นมัดจำ) เท่านั้น', 409);
-  }
   const combined = new Map();
   for (const line of lines) {
     const item = ticket.items.find((it) => it.id === Number(line.itemId));
@@ -5111,7 +6128,7 @@ function recordDeliveryForTicket(ticket, user, payload = {}, completing = false)
   }
   for (const [itemId, qty] of target.cap ? combined.entries() : []) {
     const left = mockRoundLineRemaining(target.cap, itemId);
-    if (qty > left) fail(`จำนวนเกินที่รอบนี้ครอบคลุม (เหลือ ${left})`, 409, { code: 'ROUND_QTY_EXCEEDED' });
+    if (qty > left) fail(`จำนวนเกินที่คำขอนี้ครอบคลุม (เหลือ ${left})`, 409, { code: 'ROUND_QTY_EXCEEDED' });
   }
   for (const [itemId, qty] of combined.entries()) {
     const item = ticket.items.find((it) => it.id === itemId);
@@ -5119,18 +6136,6 @@ function recordDeliveryForTicket(ticket, user, payload = {}, completing = false)
     if (newDelivered > Number(item.qty ?? 0) - Number(item.qtyNotDelivered ?? 0)) fail('จำนวนส่งมอบเกินจำนวนที่สั่ง', 409);
     if (source === 'STOCK' && newDelivered > Number(item.qtyFromStock ?? 0)) {
       fail('ส่งจากสต็อกได้ไม่เกินจำนวนที่ประกาศว่าพร้อมจากสต็อก', 409);
-    }
-  }
-  if (source === 'WAREHOUSE' && !warehouseAvailableFor(ticket)) {
-    fail('ต้องรับสินค้าเข้าโกดังก่อนส่งจากคลังสินค้า', 409);
-  }
-  if (source === 'WAREHOUSE') {
-    for (const [itemId, qty] of combined.entries()) {
-      const item = ticket.items.find((it) => it.id === itemId);
-      const allowed = mockWarehouseAllowance(ticket, item);
-      if (moneyValue(Number(item.qtyDelivered ?? 0) + qty) > allowed) {
-        fail(`ส่งจากคลังสินค้าได้ไม่เกินจำนวนที่ถึงโกดังแล้ว: ${[item.brand, item.model, item.size].filter(Boolean).join(' ') || `รายการ ${item.id}`} (ส่งได้ไม่เกิน ${allowed})`, 409, { code: 'LOT_QTY_EXCEEDED' });
-      }
     }
   }
   const finishes = ticket.items.every((item) => Number(item.qtyDelivered ?? 0) + (combined.get(item.id) ?? 0) >= Number(item.qty ?? 0) - Number(item.qtyNotDelivered ?? 0));
@@ -5171,7 +6176,7 @@ function recordDeliveryForTicket(ticket, user, payload = {}, completing = false)
   if (ticket.createdById !== user.id) {
     const total = recordItems.reduce((sum, line) => sum + line.qty, 0);
     addNotification(ticket.createdById, ticket.id, ticket.code, 'DELIVERY_RECORDED',
-      `ส่งของแล้ว ${total} แผ่น\nดีล ${ticket.code} · ลูกค้า ${String(ticket.customerName ?? '').trim() || 'ไม่ระบุลูกค้า'} · ${round ? `รอบส่งที่ ${round.roundNo}` : 'ส่งก่อนออกใบกำกับ'} · บันทึกโดย ${user.name}`,
+      `ส่งของแล้ว ${total} แผ่น\nงาน ${ticket.code} · ลูกค้า ${String(ticket.customerName ?? '').trim() || 'ไม่ระบุลูกค้า'} · ${round ? `คำขอส่งของ ครั้งที่ ${round.roundNo}` : 'ส่งก่อนออกใบกำกับ'} · บันทึกโดย ${user.name}`,
       `/tickets/${ticket.id}?tab=ship`);
   }
   if (noInvoiceNote) {
@@ -5392,10 +6397,17 @@ function mockChainFacts(ticket) {
   const invoices = mockRemainingInvoices.filter((r) => r.ticketId === ticket.id);
   return {
     status: ticket.status, lifecycle: ticket.lifecycle ?? 'ACTIVE', depositPolicy: ticket.depositPolicy ?? 'REQUIRED',
-    paymentStatus: ticket.paymentStatus ?? null, fulfillmentStatus: ticket.fulfillmentStatus ?? null,
+    paymentStatus: ticket.paymentStatus ?? null,
     noticeDraft: notices.some((d) => d.status === 'DRAFT'), noticeIssued: notices.some((d) => d.status === 'ISSUED'),
     invoiceDraft: invoices.some((r) => r.status === 'DRAFT'), invoiceIssued: invoices.some((r) => r.status === 'ISSUED'),
   };
+}
+
+// Mirrors RemainingInvoiceService#requirePrerequisites (create and issue).
+function mockRequireRemainingPrerequisites(ticket) {
+  const reason = chainRemainingPrerequisiteReason(ticket.depositPolicy ?? 'REQUIRED', ticket.paymentStatus ?? null);
+  if (reason === 'ORDER_NOT_CONFIRMED') fail('ยืนยันคำสั่งซื้อก่อน จึงออกใบแจ้งหนี้ส่วนที่เหลือได้', 409);
+  if (reason === 'DEPOSIT_NOT_RECEIVED') fail('ออกใบแจ้งหนี้ส่วนที่เหลือได้หลังฝ่ายบัญชียืนยันรับมัดจำ', 409);
 }
 
 // Mirrors DepositNoticeService#dealDocumentScope: whose deals' documents a role may read.
@@ -5428,12 +6440,12 @@ function mockUndoNoteTime(iso) {
 // non-draft deposit notice, a payment, a remaining invoice, a bid outcome written after the confirmation (or a split
 // deal), an import request, a delivery record, a manual stock / procurement decision, or a fulfilment step blocks the
 // undo. Returns the Thai refusal or null.
-function mockUndoRefusal(ticket) {
+function mockUndoRefusal(ticket, { ignoreBidOrSplit = false } = {}) {
   if ((ticket.lifecycle ?? 'ACTIVE') !== 'ACTIVE') return 'ยกเลิกไม่ได้ — งานไม่ได้อยู่ในสถานะ ACTIVE';
   if (ticket.status !== 'quotation_issued' || ticket.paymentStatus !== 'CUSTOMER_CONFIRMED') {
     return 'งานเดินหน้าเกินขั้นยืนยันคำสั่งซื้อแล้ว จึงยกเลิกการยืนยันไม่ได้';
   }
-  if (mockDepositNotices.some((d) => d.ticketId === ticket.id && d.status !== 'DRAFT')) {
+  if (mockDepositNotices.some((d) => d.ticketId === ticket.id && d.status !== 'DRAFT' && d.status !== 'CANCELLED')) {
     return 'ยกเลิกไม่ได้ — ออกใบแจ้งยอดเงินรับมัดจำแล้ว';
   }
   // A pre-portal deal's own PRE_PORTAL deposit does not block the undo (it is removed with it); any other money does, and
@@ -5448,8 +6460,10 @@ function mockUndoRefusal(ticket) {
   // Only the bid path writes BID_OUTCOME_RECORDED right AFTER the confirmation; an older outcome does not block.
   const promotionId = mockConfirmedQuotationEvent(ticket)?.id ?? 0;
   const after = (kinds) => ticket.events.some((e) => kinds.includes(e.kind) && e.id > promotionId);
-  if (after(['BID_OUTCOME_RECORDED']) || ticket.events.some((e) => e.kind === 'DEAL_SPLIT_FROM_PARENT')
-    || db.tickets.some((t) => t.parentTicketId === ticket.id && t.childKind !== 'ADD_ON')) {
+  const undone = new Set((ticket.bidOutcomes ?? []).filter((o) => o.undone).map((o) => o.id));
+  if (!ignoreBidOrSplit && (ticket.events.some((e) => e.kind === 'BID_OUTCOME_RECORDED' && e.id > promotionId && !undone.has(e.id))
+    || ticket.events.some((e) => e.kind === 'DEAL_SPLIT_FROM_PARENT')
+    || db.tickets.some((t) => t.parentTicketId === ticket.id && t.childKind !== 'ADD_ON' && t.lifecycle !== 'CANCELLED'))) {
     return 'ยกเลิกไม่ได้ — คำสั่งซื้อนี้มาจากการบันทึกผลประมูลหรือการแยกงาน';
   }
   if (mockRemainingInvoices.some((r) => r.ticketId === ticket.id)) return 'ยกเลิกไม่ได้ — ออกใบแจ้งหนี้ส่วนที่เหลือแล้ว';
@@ -5463,13 +6477,72 @@ function mockUndoRefusal(ticket) {
   // deposit waiver after the confirmation routes it too, and that is a person's move.
   const autoRouted = ticket.salesStage === 'DELIVERY_SCHEDULING' && ticket.fulfillmentStatus === 'FROM_STOCK'
     && !mockPersonPolicyChangeAfter(ticket, promotionId);
-  if (!ticket.prePortal && ticket.salesStage !== 'ORDER_RECEIVED' && !autoRouted) {
+  const movedByWaiver = ticket.salesStage === 'DELIVERY_SCHEDULING' && ticket.depositWaiver?.status === 'APPROVED'
+    && (ticket.fulfillmentStatus == null || ticket.fulfillmentStatus === 'FROM_STOCK');
+  if (!ticket.prePortal && ticket.salesStage !== 'ORDER_RECEIVED' && !autoRouted && !movedByWaiver) {
     return 'งานเดินหน้าไปขั้นถัดไปแล้ว จึงยกเลิกการยืนยันคำสั่งซื้อไม่ได้';
   }
   if (ticket.fulfillmentStatus != null && ticket.fulfillmentStatus !== 'FROM_STOCK') {
     return 'ยกเลิกไม่ได้ — งานดำเนินการต่อจากการยืนยันแล้ว';
   }
   return null;
+}
+
+const mockOpenBidOutcome = (ticket) => [...(ticket.bidOutcomes ?? [])].reverse().find((o) => !o.undone) ?? null;
+
+// DealPartyService#bidUndoRefusal: every deal the result touched must still be undoable.
+function mockBidUndoRefusal(ticket, outcome) {
+  const touched = [ticket, ...outcome.splits.map((s) => findTicketRaw(s.childId))];
+  for (const deal of touched) {
+    const refusal = mockUndoRefusal(deal, { ignoreBidOrSplit: true });
+    if (refusal) return `งาน ${deal.code}: ${refusal}`;
+  }
+  return null;
+}
+
+// DealPartyService#winnerUndoState: the live split a child came from, or null (hidden). Recorded results only.
+function mockOpenSplit(child) {
+  const main = child.childKind === 'BID_SPLIT' && child.parentTicketId != null ? findTicketRaw(child.parentTicketId) : null;
+  const outcome = (main?.bidOutcomes ?? []).find((o) => !o.undone && o.splits.some((s) => s.childId === child.id));
+  return outcome ? { main, outcome, split: outcome.splits.find((s) => s.childId === child.id) } : null;
+}
+
+function mockWinnerUndoRefusal(main, child) {
+  if ((main.lifecycle ?? 'ACTIVE') !== 'ACTIVE') return `งาน ${main.code}: ไม่ได้อยู่ในสถานะ ACTIVE จึงยกเลิกผลของรายนี้ไม่ได้`;
+  const refusal = mockUndoRefusal(child, { ignoreBidOrSplit: true });
+  return refusal ? `งาน ${child.code}: ${refusal}` : null;
+}
+
+// DealPartyService#cancelSplitChild.
+function mockCancelSplitChild(ticket, { partyId, childId }, user, eventReason) {
+  const child = findTicketRaw(childId);
+  mockRevertConfirmation(child);
+  const party = mockDealParties.find((p) => p.id === partyId);
+  mockDealQuotations.filter((q) => q.ticketId === child.id).forEach((q) => { q.ticketId = ticket.id; q.partyId = partyId; });
+  party.splitTicketId = null;
+  Object.assign(child, { status: 'cancelled', lifecycle: 'CANCELLED', cancelReason: 'OTHER' });
+  pushEvent(child, user, 'CANCELLED', 'draft', 'cancelled', eventReason);
+  return child.code;
+}
+
+function mockRestoreParty(was) {
+  const party = mockDealParties.find((p) => p.id === was.id);
+  if (party) Object.assign(party, { status: was.status, notAwardedReason: was.notAwardedReason, headline: was.headline });
+}
+
+// The part of an order-confirmation undo a bid-result undo needs on each deal.
+function mockRevertConfirmation(deal) {
+  const promotion = mockConfirmedQuotationEvent(deal);
+  const autoStage = (e) => e.kind === 'STAGE_CHANGED' && e.message === 'อัตโนมัติจากขั้นตอนของดีล';
+  const stage = deal.events.find((e) => e.id >= (promotion?.id ?? Infinity) && autoStage(e))?.fromStatus;
+  deal.events = deal.events.filter((e) => e.id !== promotion?.id
+    && !(e.id > (promotion?.id ?? Infinity) && (e.kind === 'CUSTOMER_CONFIRMED' || autoStage(e))));
+  for (let i = mockDepositNotices.length - 1; i >= 0; i -= 1) {
+    if (mockDepositNotices[i].ticketId === deal.id && mockDepositNotices[i].status === 'DRAFT') mockDepositNotices.splice(i, 1);
+  }
+  Object.assign(deal, {
+    status: 'draft', paymentStatus: null, items: [], orderConfirmedQuotationId: null, salesStage: stage ?? deal.salesStage,
+  });
 }
 
 // TicketRepository#hasPersonPolicyChangeAfter: a deposit_policy POLICY_CHANGED after the promotion that is not the
@@ -5510,13 +6583,27 @@ function mockDocumentChainFor(ticket, user) {
   // DealQuotationService#hasEditAccess (the confirm-order authz): owner sales, any sales_manager, or the grant.
   const mayConfirm = hasDealQuotationMockGrant(user) || user.role === 'sales_manager'
     || (isSalesOwner(ticket, user));
+  // DealPartyService#bidUndoState (requireManageAccess).
+  const bid = mockCanDealOwnership(user, ticket) ? mockOpenBidOutcome(ticket) : null;
+  const bidRefusal = bid ? mockBidUndoRefusal(ticket, bid) : null;
+  // DealPartyService#winnerUndoState (requireManageAccess on the MAIN deal).
+  const undoRefusal = promoted ? mockUndoRefusal(ticket) : null;
+  const split = mockOpenSplit(ticket);
+  const winner = split && mockCanDealOwnership(user, split.main) ? { refusal: mockWinnerUndoRefusal(split.main, ticket) } : null;
   return {
     ticketId: ticket.id, dealCode: ticket.code ?? null, dealStatus: ticket.status, lifecycle: ticket.lifecycle ?? 'ACTIVE',
     order: {
       confirmed,
       confirmable: ticket.status === 'draft' && (ticket.lifecycle ?? 'ACTIVE') === 'ACTIVE' && !promoted,
-      undoable: promoted && mockUndoRefusal(ticket) == null,
+      undoable: promoted && undoRefusal == null,
+      undoRefusal: promoted ? undoRefusal : null,
       confirmationEventId: promoted ? mockConfirmedQuotationEvent(ticket).id : null,
+      bidUndoable: Boolean(bid) && bidRefusal == null,
+      bidUndoRefusal: bidRefusal,
+      bidOutcomeId: bid?.id ?? null,
+      bidChildCodes: bid ? bid.splits.map((s) => findTicketRaw(s.childId).code) : [],
+      winnerUndoable: Boolean(winner) && winner.refusal == null,
+      winnerUndoRefusal: winner?.refusal ?? null,
       confirmedFromQuotationId: confirmedRow?.id ?? null,
       confirmedFromQuotationNumber: confirmedRow?.number ?? null,
       // account reads no ticket events (TicketService#requireViewAccess).
@@ -5670,10 +6757,32 @@ function mockReleaseNotifiedUserIds(releaseId) {
     .map((n) => n.userId));
 }
 
-function addNotification(userId, ticketId, ticketCode, type, message, link = null) {
+function addNotification(userId, ticketId, ticketCode, type, message, link = null, title = null) {
   const nextId = Math.max(...db.notifications.map((n) => n.id), 0) + 1;
-  db.notifications.unshift({ id: nextId, userId, ticketId, ticketCode, type, message, ...(link ? { link } : {}), read: false, createdAt: new Date().toISOString() });
+  db.notifications.unshift({ id: nextId, userId, ticketId, ticketCode, type, message, ...(title ? { title } : {}), ...(link ? { link } : {}), read: false, createdAt: new Date().toISOString() });
 }
+
+// DeliveryRequestService#alertBody / #managerAlertLink (request #141): the warehouse manager's alert for a new job in her queue.
+function mockManagerAlertBody(lead, ticket, round, todo) {
+  const pickup = round.customerPickup || String(round.shipStatus ?? '').startsWith('PICKUP_');
+  const contact = (round.deliveryContacts ?? [])[0];
+  const lines = round.lines ?? [];
+  const ref = mockRoundOrderRef(ticket).displayCode;
+  return [
+    lead, '', `ลูกค้า: ${round.invoiceCustomerName ?? ticket.customerName}`, `งาน: ${ref} คำขอส่งของ ครั้งที่ ${round.roundNo}`,
+    ...(round.requestedDate ? [`วันที่ต้องการ: ${mockThaiLongDate(round.requestedDate)}`] : []),
+    ...(pickup ? [`การรับสินค้า: ${round.shipStatus === 'PICKUP_SHOWROOM' ? 'รับเองที่โชว์รูม' : round.shipStatus === 'PICKUP_WAREHOUSE' ? 'รับเองที่โกดัง' : 'ลูกค้ามารับเอง'}`]
+      : round.deliveryAddress ? [`สถานที่ส่ง: ${String(round.deliveryAddress).replace(/\s+/g, ' ').trim()}`] : []),
+    ...(contact ? [`ผู้ติดต่อ: ${contact.name ?? ''}${contact.phone ? ` ${contact.phone}` : ''}`] : []),
+    `ฝ่ายขาย: คุณ${ticket.createdByName}`,
+    ...(lines.length ? ['', 'รายการสินค้า:', ...lines.slice(0, 10).map((l, i) => {
+      const item = ticket.items.find((it) => it.id === l.itemId);
+      return `${i + 1}. ${[item?.brand, item?.model, item?.size].filter(Boolean).join(' ') || l.itemId} · ${Number(l.qty)}`;
+    })] : []),
+    ...(todo ? ['', `สิ่งที่ต้องทำต่อ: ${todo}`] : []),
+  ].join('\n');
+}
+const mockManagerAlertLink = (filter) => `/fulfilment?leg=out&q=${encodeURIComponent(filter)}`;
 
 // Mirrors ThaiText.money (backend/src/main/java/th/co/glr/hr/common/ThaiText.java): "," grouping, no decimals
 // for a whole amount, ".2f" for anything else — not a bare toLocaleString(), which always shows either 0 or 2
@@ -6301,7 +7410,16 @@ function mockInvoiceCalculation(payload) {
 // (sales@glr.co.th, August 2026), kept so before/after screenshots of the UI stay comparable. These
 // three numbers will NOT move if the demo seed or the real DB tier config changes -- by design,
 // since mock mode cannot read either.
-const MOCK_MONTHLY_SUMMARY_FIXTURE = { commissionableBase: 116822.43, tierCommission: 292.06, incentiveAmount: 0 };
+// The base now follows the rep's own records for the month (the same rule the page's ledger sums: not rejected, not
+// void, weight applied); only the tier rate stays a flat illustrative 0.25% (the old fixture's ratio), since mock mode has
+// no tier config.
+function mockRepMonthSummary(salesRepId, month, approvedOnly = false) {
+  const base = round2(db.commissions
+    .filter((item) => item.salesRepId === salesRepId && commissionMonth(item.payrollMonth) === month && countsTowardBase(item)
+      && (!approvedOnly || item.status === 'APPROVED'))
+    .reduce((sum, item) => sum + baseContribution(item), 0));
+  return { commissionableBase: base, tierCommission: round2(Math.max(0, base) * 0.0025), incentiveAmount: 0, stockBonusAmount: 0 };
+}
 
 // Canned simulate() monthly-aggregate fields -- arbitrary, clearly-fixture numbers (not derived from any tier
 // table). actualReceived/commissionableBase above them are NOT canned: those are mockInvoiceCalculation's
@@ -6316,7 +7434,6 @@ const MOCK_SIMULATION_FIXTURE = {
 // Canned payrollReady() per-rep tier/incentive/stock-bonus figures -- WHICH reps appear and their
 // manualAdjustmentAmount stay real (grouped from db.commissions, summed honestly; "who has activity this
 // month" and "sum their manual amounts" are not policy).
-const MOCK_PAYROLL_READY_TIER_FIXTURE = { commissionableBase: 87654.32, tierCommission: 219.14, incentiveAmount: 0, stockBonusAmount: 0 };
 
 // Step 9 cross-check threshold: flag (never block) when the hand-typed grossAmount diverges from the linked
 // deal's actual payableAmount by more than this fraction. Mirrors CommissionService.MISMATCH_THRESHOLD.
@@ -6391,7 +7508,21 @@ function buildCommissionRecord(record) {
       invoiceAttachmentFileName: null,
       ...record.invoiceDetails,
     },
+    job: mockCommissionJob(record.sourceTicketId),
   });
+}
+
+// Mirrors CommissionRepository#mapRecord's CommissionJob: the linked งาน's code, customer and project, read live
+// from the ticket (display only), null when the line has no งาน.
+function mockCommissionJob(ticketId) {
+  const ticket = ticketId == null ? null : db.tickets.find((t) => t.id === ticketId);
+  if (!ticket?.code) return null;
+  return {
+    ticketId: ticket.id,
+    code: ticket.code,
+    customerName: ticket.customerName ?? null,
+    projectName: ticket.projectId ? (mockProjects.find((p) => p.id === ticket.projectId)?.name ?? null) : null,
+  };
 }
 
 function employeeForUser(user) {
@@ -6754,14 +7885,36 @@ function dashboardPending(user, ticketSummary) {
   };
 }
 
+// Counted from the same generated day rows /attendance serves (mockAttendanceDays), so the dashboard and the page agree.
 function dashboardAttendance(user) {
-  if (['hr', 'ceo'].includes(user.role)) {
-    return { scope: 'all', todayPresent: 0, lateToday: 0, missingCheckout: 0, punchCountToday: 0, monthlyAttendanceDays: 0 };
-  }
+  // Today in Asia/Bangkok, as a local-midnight Date for mockAttendanceDays.
+  const [y, m, d] = bangkokTodayIso().split('-').map(Number);
+  const today = new Date(y, m - 1, d);
+  const monthStart = new Date(y, m - 1, 1);
+  const worked = (day) => ['PRESENT', 'LATE', 'MISSING_CHECK_OUT', 'MISSING_CHECK_IN', 'WFH'].includes(day.status);
+  const tally = (employees) => {
+    const todays = mockAttendanceDays(employees, today, today);
+    return {
+      todayPresent: todays.filter(worked).length,
+      lateToday: todays.filter((day) => day.status === 'LATE').length,
+      missingCheckout: todays.filter((day) => day.status === 'MISSING_CHECK_OUT').length,
+      punchCountToday: todays.reduce((sum, day) => sum + day.punch_count, 0),
+      monthlyAttendanceDays: mockAttendanceDays(employees, monthStart, today).filter(worked).length,
+    };
+  };
+  if (['hr', 'ceo'].includes(user.role)) return { scope: 'all', ...tally(db.employees.filter((e) => e.active)) };
   if (dashboardManager(user) && dashboardDivisionId(user)) {
-    return { scope: 'division', todayPresent: 0, lateToday: 0, missingCheckout: 0, punchCountToday: 0, monthlyAttendanceDays: 0 };
+    return { scope: 'division', ...tally(db.employees.filter((e) => e.active && e.divisionId === dashboardDivisionId(user))) };
   }
-  return { scope: 'self', monthlyAttendanceDays: 0, todayStatus: 'NO_RECORD', firstIn: null, lastOut: null, lateMinutesToday: 0 };
+  const self = employeeForUser(user);
+  if (!self) return { scope: 'self', monthlyAttendanceDays: 0, todayStatus: 'NO_RECORD', firstIn: null, lastOut: null, lateMinutesToday: 0 };
+  const [day] = mockAttendanceDays([self], today, today);
+  return {
+    scope: 'self',
+    monthlyAttendanceDays: mockAttendanceDays([self], monthStart, today).filter(worked).length,
+    todayStatus: worked(day) ? 'PRESENT' : 'NO_RECORD',
+    firstIn: day.check_in, lastOut: day.check_out, lateMinutesToday: day.late_minutes,
+  };
 }
 
 function dashboardNotifications(user) {
@@ -7555,6 +8708,9 @@ function factoryNameFor(factoryId) {
 }
 
 // Demo credentials for each role — mirrors V21__demo_seed_accounts.sql
+// Set only while pricingRequests.createInAddOn runs its add-on half (the server's fromFinished argument).
+let mockAddOnFromFinished = false;
+
 const DEMO_ROLE_EMAIL = {
   sales:         'demo.sales@demo.invalid',
   hr:            'demo.hr@demo.invalid',
@@ -8162,6 +9318,7 @@ function mockReusesApprovedPricesOnly(row, ticket) {
     || (reference.validityDays ?? null) !== (row.validityDays ?? null)
     || !sameMockText(reference.remainderMode, row.remainderMode) || (reference.creditDays ?? null) !== (row.creditDays ?? null)
     || !sameMockText(reference.fullPaymentTerm, row.fullPaymentTerm)
+    || (reference.depositKind ?? 'ORDER') !== (row.depositKind ?? 'ORDER')
     || row.validityMode === 'DATE' || String(row.customerNotes ?? '').trim() !== '') return false;
   return row.items.every((it) => {
     const src = sources.find((s2) => s2.item.id === it.sourceQuotationItemId);
@@ -8183,7 +9340,8 @@ function mockReusesApprovedPricesOnly(row, ticket) {
       // I2: the printed delivery promise is part of what is sold.
       && (a.leadTimeMinDays ?? null) === (b.leadTimeMinDays ?? null)
       && (a.leadTimeMaxDays ?? null) === (b.leadTimeMaxDays ?? null) && sameMockText(a.stockSource, b.stockSource)
-      && sameMockText(a.locationLabel, b.locationLabel) && sameMockText(a.itemNotes, b.itemNotes);
+      && sameMockText(a.locationLabel, b.locationLabel) && sameMockText(a.itemNotes, b.itemNotes)
+      && sameMockText(a.leadTimeNote, b.leadTimeNote);
   });
 }
 
@@ -8281,6 +9439,20 @@ function applyMockOrderConfirmation(ticket, row, user, fromStatus = ticket.statu
   ticket.orderConfirmedQuotationId = row.id; // mock-internal: which quotation the order was confirmed from
   pushEvent(ticket, user, 'DEAL_PROMOTED_FROM_QUOTATION', fromStatus, 'quotation_issued',
     `ยืนยันคำสั่งซื้อจากใบเสนอราคา ${row.number}`);
+  // TicketService#cancelPricingRequestsForConfirmedOrder: the customer ordered on this quotation, so no price is awaited.
+  const orderedReason = `ลูกค้ายืนยันคำสั่งซื้อจากใบเสนอราคา ${row.number} แล้ว`;
+  for (const pr of mockPricingRequests) {
+    if (!hasLivePricingRequest([pr], ticket.id)) continue;
+    const before = pr.status;
+    pr.status = 'CANCELLED';
+    pr.cancelledAt = now;
+    pr.updatedAt = now;
+    pushPricingRequestEvent(pr, user, 'PRICING_REQUEST_CANCELLED', before, 'CANCELLED', orderedReason);
+    if (pr.assignedImportId != null) {
+      addNotification(pr.assignedImportId, ticket.id, ticket.code, 'PRICING_REQUEST_CANCELLED',
+        `${orderedReason} — คำขอราคา ${pr.requestCode} จึงถูกยกเลิกอัตโนมัติ`);
+    }
+  }
   // DealQuotationService#confirmOrderFromDirectQuotation: "the confirmed quotation's party has won, whichever path
   // confirmed it" (DealQuotationRepository#markPartyAwarded). Without this the mock left the party QUOTED, so the
   // deal page offered บันทึกผลประมูล after a confirm the real service had already awarded (document chain, 2026-11-17).
@@ -8310,7 +9482,7 @@ function applyMockOrderConfirmation(ticket, row, user, fromStatus = ticket.statu
         qtySqm: tile && sqmPerPiece > 0 ? Math.round(Number(it.quantity) * sqmPerPiece * 100) / 100 : null,
         unitBasis: 'PIECE', rawUnit: it.unit ?? null,
         proposedPrice: null, approvedPrice: null, currency: 'THB', sortOrder: i,
-        catalogPriceId: null, catalogProductCode: null, stockSalePrice: null,
+        catalogPriceId: null, catalogProductCode: null, productCode: it.productCode ?? null, irCode: it.irCode, stockSalePrice: null,
         // DealQuotationService#ticketItemsFromQuotation + coverSourcedFromStockLines: a จากสต็อก line is covered in full.
         sourcedFromStock: it.stockSource === 'IN_THAILAND',
         qtyFromStock: it.stockSource === 'IN_THAILAND' ? Number(it.quantity) : 0,
@@ -8325,6 +9497,7 @@ function applyMockOrderConfirmation(ticket, row, user, fromStatus = ticket.statu
   autoAdvanceStage(ticket, 'ORDER_RECEIVED', user);
   // confirmCustomer's own no-deposit branch routes an all-stock deal; a deposit deal routes when the deposit lands.
   if (depositBypassesNotice(ticket)) routeAllStockDealToDelivery(ticket, user);
+  if (ticket.depositWaiver?.status === 'APPROVED') autoAdvanceStage(ticket, 'DELIVERY_SCHEDULING', user);
 }
 
 /**
@@ -8875,7 +10048,9 @@ function resolveDealQuotationDepositTerms(payload) {
       fail('ต้องเป็น BEFORE_DELIVERY, ON_DELIVERY, ON_OR_BEFORE_DELIVERY หรือ CREDIT', 400);
     }
   }
-  return { depositPercent, remainderMode, creditDays, fullPaymentTerm };
+  // V278 "รับมัดจำ": absent keeps the stored kind (update) / means ORDER (create), as DealQuotationService does.
+  if (payload.depositKind && !['ORDER', 'RESERVE'].includes(payload.depositKind)) fail('ต้องเป็น ORDER หรือ RESERVE', 400);
+  return { depositPercent, remainderMode, creditDays, fullPaymentTerm, ...(payload.depositKind ? { depositKind: payload.depositKind } : {}) };
 }
 
 /** V178 — DealQuotationService#requireValidityUntilForMode, mirrored exactly, same message strings, same order
@@ -8933,6 +10108,8 @@ function buildDealQuotationItems(inputs, priceMode, existingItems = null, docume
       stockSource: dealQuotationLineType(item) === 'TILE' && item.stockSource === 'IN_THAILAND' ? 'IN_THAILAND' : null,
       // V232: the approved item a reused add-on line copies; emptied by mockKeepValidSources unless it is valid.
       sourceQuotationItemId: item.sourceQuotationItemId ?? null,
+      // V251 (DealQuotationService#buildItem): trimmed, blank = null; an ADJUSTMENT row has no lead time.
+      leadTimeNote: dealQuotationLineType(item) === 'ADJUSTMENT' ? null : (item.leadTimeNote?.trim() || null),
     };
   });
   const known = items.every((it) => it.lineAmount != null);
@@ -9112,6 +10289,7 @@ function buildDealQuotationDto(row) {
     // "ไม่รับมัดจำ": null on every row whose depositPercent is not exactly 0 — mirrors
     // DealQuotationDto#fullPaymentTerm / DealQuotationService#resolveFullPaymentTerm.
     fullPaymentTerm: row.fullPaymentTerm ?? null,
+    depositKind: row.depositKind ?? 'ORDER',
     validityDays: row.validityDays,
     validityDate: row.validityDate,
     // V178: never null on the wire — a stored null normalises to DAYS, as the DTO does.
@@ -9364,6 +10542,8 @@ function buildDealPartyDto(party) {
     customerName: customer?.name ?? null,
     contactId: party.contactId,
     contactName: contact ? `${contact.firstName} ${contact.lastName ?? ''}`.trim() : null,
+    contactPhone: contact?.phone ?? null,
+    contactPosition: contact?.position ?? null,
     role: party.role,
     status: party.status,
     notAwardedReason: party.notAwardedReason,
@@ -9519,7 +10699,7 @@ function mockForkChildDeal(parent, party, user) {
     parentTicketId: parent.id, childKind: 'BID_SPLIT',
     customerId: party.customerId, customerName: customer?.name ?? null, contactId: party.contactId ?? null,
     title: customer?.name ?? parent.title,
-    status: 'draft', paymentStatus: null, fulfillmentStatus: null,
+    status: 'draft', paymentStatus: null, fulfillmentStatus: null, depositWaiver: null, noOrderReceipt: false,
     lifecycle: 'ACTIVE', lostReason: null, lostAt: null,
     orderConfirmedQuotationId: null, closeConfirmedAt: null, closeConfirmedByName: null,
     createdAt: now.slice(0, 10), updatedAt: now.slice(0, 10), closedAt: null, stageUpdatedAt: now,
@@ -9591,15 +10771,41 @@ function requireMockAccountScope(user, ticket) {
   }
 }
 
+// Mirrors auth/MoneyRecorder: account, or a Sales Support grant holder (ISSUE_TAX_INVOICE; never ceo, never import).
+const isMockMoneyRecorder = (user) => user?.role === 'account' || (mockIsIssuer(user) && user?.role !== 'ceo');
+const isMockSupportRecorder = (user) => isMockMoneyRecorder(user) && user.role !== 'account';
+
+function hasMoneyRecorder() {
+  const user = requireSession();
+  if (!isMockMoneyRecorder(user)) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
+  return user;
+}
+
+// A grant holder gets account's list scope on the money paths too (TicketService#requireMoneyRecorder).
+function requireMockMoneyScope(user, ticket) {
+  if (isMockSupportRecorder(user) && (ticket.quotationOnly === true || !accountListScopeIncludes(ticket))) {
+    fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
+  }
+  requireMockAccountScope(user, ticket);
+}
+
+// FinanceDealService#claimSlip: every money recorder records incoming money from a waiting slip of this deal.
+function requireMockSlip(user, ticketId, slipId) {
+  if (!isMockSupportRecorder(user)) return;
+  if (slipId == null) fail('ต้องเลือกสลิปการชำระเงินก่อนยืนยันรับเงิน', 400);
+  if (!mockSlips.some((s) => s.id === Number(slipId) && s.ticketId === Number(ticketId) && s.status === 'PENDING')) {
+    fail('สลิปนี้ใช้ไม่ได้แล้ว กรุณาโหลดใหม่', 409);
+  }
+}
+
 // The shared money-action bodies (payment / close / billing / stage). Each is the ONE implementation behind
 // both its /api/tickets entrypoint and its finance entrypoint (api.finance.*), like the Java TicketService
 // methods.
 async function mockRecordPayment(id, payload) {
-  // account only — no CEO fallback. Mirrors TicketService's PAYMENT_RECORD_ROLES, for every receipt
-  // kind (deposit, balance, ...) alike.
-  const user = hasRole('account');
+  // A money recorder (auth/MoneyRecorder), no CEO fallback, for every receipt kind alike.
+  const user = hasMoneyRecorder();
   const ticket = findTicketRaw(Number(id));
-  requireMockAccountScope(user, ticket);
+  requireMockMoneyScope(user, ticket);
   requireActive(ticket);
   recordPaymentForTicket(ticket, user, payload ?? {});
   return delay({ ticket: buildTicketDetail(ticket) });
@@ -9652,26 +10858,79 @@ async function mockRevokeCloseConfirmation(id, payload = {}, viaFinance = false)
   return delay({ ticket: buildTicketDetail(ticket) });
 }
 
-async function mockConfirmDepositPaid(id, options = {}) {
-  // account only — no CEO fallback. Mirrors TicketService's DEPOSIT_CONFIRM_ROLES.
-  // RECORD_PAYMENT/FINAL_PAYMENT are account-only too (PAYMENT_RECORD_ROLES); ACCOUNT_ROLES
-  // (['account','ceo']) only covers SET_BILLING and similar non-payment actions.
-  const user = hasRole('account');
+async function mockConfirmDepositPaid(id, options = {}, receivedAmount = null) {
+  // A money recorder (auth/MoneyRecorder), no CEO fallback; ACCOUNT_ROLES (['account','ceo']) only covers SET_BILLING and the like.
+  const user = hasMoneyRecorder();
   const ticket = findTicketRaw(Number(id));
-  requireMockAccountScope(user, ticket);
+  requireMockMoneyScope(user, ticket);
   requireActive(ticket);
-  if (ticket.paymentStatus !== 'DEPOSIT_NOTICE_ISSUED') fail('ต้องออกใบแจ้งรับมัดจำก่อนจึงจะยืนยันรับชำระมัดจำได้', 409);
+  if (['DEPOSIT_PAID', 'AWAITING_FINAL_PAYMENT', 'FULLY_PAID'].includes(ticket.paymentStatus)) fail('ยืนยันรับมัดจำไปแล้ว', 409);
+  // A no-notice confirm on a null-status deal stores the receipt but leaves the status null (TicketRepository#hasDepositConfirmReceipt).
+  if (ticket.paymentStatus == null && (db.paymentReceipts ?? []).some((r) => r.ticketId === ticket.id && r.kind === 'DEPOSIT'
+    && r.source === 'MANUAL' && (r.note ?? '').startsWith('ยืนยันรับมัดจำ'))) fail('ยืนยันรับมัดจำไปแล้ว', 409);
   const notice = latestIssuedDepositNotice(ticket.id);
-  const amount = notice?.totalPayable ?? moneyValue(payableAmount(ticket) * 0.5); // VAT-inclusive
+  let amount = notice?.totalPayable ?? null; // VAT-inclusive
+  let note = 'ยืนยันรับมัดจำ';
+  // TicketService#confirmDepositPaid: any received amount above 0 (Ploy 12-01); with no notice it must be typed
+  if (receivedAmount != null) {
+    const received = round2(Number(receivedAmount));
+    if (!(received > 0)) fail('ยอดที่รับจริงต้องมากกว่า 0', 400);
+    note = mockDepositConfirmNote(received, amount);
+    amount = received;
+  } else if (amount == null) fail('ต้องระบุยอดที่รับจริง', 400);
   if (amount <= 0) fail('ไม่พบยอดมัดจำสำหรับบันทึกรับชำระ', 409);
   recordPaymentForTicket(ticket, user, {
     kind: 'DEPOSIT',
     amount,
-    note: 'ยืนยันรับมัดจำ',
+    note,
     depositNoticeId: notice?.id ?? null,
     confirmPossibleDuplicate: options.confirmPossibleDuplicate === true,
   });
   return delay({ ticket: buildTicketDetail(ticket) });
+}
+
+// TicketService#depositConfirmNote: the note also marks the receipt mockEditableDepositReceipt finds.
+function mockDepositConfirmNote(received, noticeTotal) {
+  const m = (v) => v.toLocaleString('en-US', { minimumFractionDigits: 2 });
+  return noticeTotal == null || received === noticeTotal ? 'ยืนยันรับมัดจำ' : `ยืนยันรับมัดจำ (รับจริง ${m(received)} จากยอดแจ้ง ${m(noticeTotal)} บาท)`;
+}
+
+// TicketRepository#editableDepositReceipt: the latest typed ยืนยันรับมัดจำ receipt, none once a remaining invoice is issued.
+function mockEditableDepositReceipt(ticketId) {
+  if (mockRemainingInvoices.some((r) => r.ticketId === ticketId && r.status !== 'DRAFT')) return null;
+  return (db.paymentReceipts ?? [])
+    .filter((r) => r.ticketId === ticketId && r.kind === 'DEPOSIT' && r.source === 'MANUAL' && (r.note ?? '').startsWith('ยืนยันรับมัดจำ'))
+    .sort((a, b) => b.receiptId - a.receiptId)[0] ?? null;
+}
+
+// TicketService#editDepositAmount: account only, any amount above 0, until a remaining invoice is issued; the stage and
+// payment status never move back. (Expected-payment rows are not re-balanced here.)
+function mockEditDepositAmount(id, newAmount) {
+  const user = hasMoneyRecorder();
+  const ticket = findTicketRaw(Number(id));
+  requireMockMoneyScope(user, ticket);
+  requireActive(ticket);
+  const amount = round2(Number(newAmount));
+  if (!(amount > 0)) fail('ยอดที่รับจริงต้องมากกว่า 0', 400);
+  const receipt = mockEditableDepositReceipt(ticket.id);
+  if (!receipt) fail('แก้ยอดรับมัดจำไม่ได้แล้ว: ออกใบแจ้งหนี้ส่วนที่เหลือแล้ว หรือยังไม่ได้ยืนยันรับมัดจำ', 409);
+  const before = Number(receipt.amount);
+  if (amount === before) return;
+  const payable = payableAmount(ticket);
+  const newPaid = moneyValue(sumPaid(ticket.id) + amount - before);
+  if (newPaid < 0) fail('ยอดรับชำระสุทธิห้ามติดลบ', 400);
+  if (ticket.paymentStatus === 'FULLY_PAID' && amount < before && newPaid < payable) {
+    fail(`งานนี้ชำระครบแล้ว ลดยอดมัดจำจนยอดรับไม่ครบไม่ได้ (ยอดที่ต้องชำระ ${payable.toLocaleString('en-US', { minimumFractionDigits: 2 })} บาท)`, 409);
+  }
+  if (amount > before && newPaid - payable >= 1) {
+    fail(`ยอดนี้ทำให้รับชำระเกินยอดที่ต้องชำระ (${payable.toLocaleString('en-US', { minimumFractionDigits: 2 })} บาท)`, 400);
+  }
+  const notice = mockDepositNotices.find((d) => d.id === receipt.depositNoticeId);
+  receipt.amount = amount;
+  receipt.note = mockDepositConfirmNote(amount, notice?.totalPayable ?? null);
+  const m = (v) => v.toLocaleString('en-US', { minimumFractionDigits: 2 });
+  pushEvent(ticket, user, 'PAYMENT_RECORDED', ticket.status, ticket.status, `แก้ยอดรับมัดจำจาก ${m(before)} เป็น ${m(amount)} บาท`);
+  reconcilePaymentStatus(ticket, user);
 }
 
 // Owner ruling 2026-11-07 (mirrors TicketService#canConfirmFinalPaymentNow): closed until DELIVERY_SCHEDULING+.
@@ -9680,12 +10939,10 @@ function mockPastProcurement(ticket) {
 }
 
 async function mockConfirmFinalPayment(id, options = {}) {
-  // account only — no CEO fallback. Mirrors TicketService's PAYMENT_RECORD_ROLES
-  // (confirmFinalPayment is a payment-recording entry point too, whether or not it ends up calling
-  // recordPaymentInternal).
-  const user = hasRole('account');
+  // A money recorder (auth/MoneyRecorder), no CEO fallback.
+  const user = hasMoneyRecorder();
   const ticket = findTicketRaw(Number(id));
-  requireMockAccountScope(user, ticket);
+  requireMockMoneyScope(user, ticket);
   requireActive(ticket);
   const allowed = (['AWAITING_FINAL_PAYMENT', 'DEPOSIT_PAID'].includes(ticket.paymentStatus)
     || (depositBypassesNotice(ticket) && (ticket.paymentStatus == null || ticket.paymentStatus === 'CUSTOMER_CONFIRMED')))
@@ -9759,14 +11016,13 @@ function buildTicketActions(user, ticket) {
     // never advertised, so the UI never shows a button that would 404 on click. Pricing/quotation
     // runs through the PricingRequest chain instead (api.pricingRequests.*).
     if (owner && ticket.status === 'quotation_issued' && (ticket.paymentStatus == null || ticket.paymentStatus === 'CUSTOMER_CONFIRMED')) add('CONFIRM_CUSTOMER', 'payment', 'ลูกค้ายืนยัน');
-    if (owner && ticket.status === 'quotation_issued' && ticket.paymentStatus === 'CUSTOMER_CONFIRMED' && !depositBypassesNotice(ticket)) add('ISSUE_DEPOSIT_NOTICE', 'doc', 'ออกใบแจ้งมัดจำ');
-    // account only -- no CEO fallback for DEPOSIT_PAID (DEPOSIT_CONFIRM_ROLES) or
-    // RECORD_PAYMENT/FINAL_PAYMENT (PAYMENT_RECORD_ROLES): recording ANY payment is account-only.
+    if (owner && ticket.status === 'quotation_issued' && ticket.paymentStatus != null) add('ISSUE_DEPOSIT_NOTICE', 'doc', 'ออกใบแจ้งมัดจำ');
+    // Money recorders only (account or Sales Support, never the CEO): DEPOSIT_PAID, RECORD_PAYMENT, FINAL_PAYMENT.
     // SET_BILLING below is the one payment-adjacent action that keeps the CEO fallback
     // (['account','ceo']) -- it sets billing/due dates, it never records money.
-    if (user.role === 'account' && ticket.paymentStatus === 'DEPOSIT_NOTICE_ISSUED') add('DEPOSIT_PAID', 'payment', 'รับมัดจำ');
+    if (isMockMoneyRecorder(user) && (ticket.paymentStatus === 'DEPOSIT_NOTICE_ISSUED' || (ticket.paymentStatus === 'CUSTOMER_CONFIRMED' && !depositBypassesNotice(ticket)))) add('DEPOSIT_PAID', 'payment', 'รับมัดจำ');
     const paymentFields = derivePaymentFields(ticket);
-    if (user.role === 'account' && paymentFields.amountPayable > 0 && paymentFields.paymentStage !== 'FULLY_PAID') {
+    if (isMockMoneyRecorder(user) && paymentFields.amountPayable > 0 && paymentFields.paymentStage !== 'FULLY_PAID') {
       add('RECORD_PAYMENT', 'payment', 'บันทึกรับชำระเงิน', { requiredFields: ['kind', 'amount'] });
     }
     if (['account', 'ceo'].includes(user.role)) add('SET_BILLING', 'payment', 'ตั้งค่าการวางบิล', { requiredFields: ['dueDate'] });
@@ -9794,15 +11050,14 @@ function buildTicketActions(user, ticket) {
     // as requireOwningRepOrCeo (backing recordDelivery/completeDelivery's mutation gate) already
     // reflects; keeping it here would make the mock MORE permissive than the real
     // TicketService#canWriteDelivery, the one direction CLAUDE.md calls dangerous.
-    if ((user.role === 'ceo' || owner) && hasRemainingDelivery(ticket) && deliveryAvailable(ticket)) {
+    if ((user.role === 'ceo' || owner) && hasRemainingDelivery(ticket)) {
       add('RECORD_PARTIAL_DELIVERY', 'fulfillment', 'บันทึกการส่งสินค้า', { requiredFields: ['source', 'lines'] });
       add('COMPLETE_DELIVERY', 'fulfillment', 'ส่งมอบครบ');
     }
     const finalPaymentAllowed = (['AWAITING_FINAL_PAYMENT', 'DEPOSIT_PAID'].includes(ticket.paymentStatus)
       || (depositBypassesNotice(ticket) && (ticket.paymentStatus == null || ticket.paymentStatus === 'CUSTOMER_CONFIRMED')))
       && mockPastProcurement(ticket);
-    // account only -- see the PAYMENT_RECORD_ROLES comment above RECORD_PAYMENT.
-    if (user.role === 'account' && finalPaymentAllowed) add('FINAL_PAYMENT', 'payment', 'รับเงินครบ');
+    if (isMockMoneyRecorder(user) && finalPaymentAllowed) add('FINAL_PAYMENT', 'payment', 'รับเงินครบ');
     // Three-party close: account confirms, CEO verifies. Sales is not involved.
     let closeReady = true;
     try { requireClosePrerequisites(ticket); } catch { closeReady = false; }
@@ -9819,8 +11074,7 @@ function buildTicketActions(user, ticket) {
     if (owner && ['draft', 'submitted', 'in_review', 'price_proposed'].includes(ticket.status)) add('EDIT_ITEMS', 'operational', 'แก้ไขรายการ');
     // TicketService.actions: reserveStock's own gate, offered only before the deal is on the import axis.
     // CEO-only (production): the owning rep now goes through the "จัดซื้อสินค้า" dialog instead.
-    if (user.role === 'ceo' && (ticket.lifecycle ?? 'ACTIVE') === 'ACTIVE' && ticket.fulfillmentStatus == null
-      && dealStageIndex(ticket.salesStage) >= dealStageIndex('ORDER_RECEIVED')) {
+    if (user.role === 'ceo' && (ticket.lifecycle ?? 'ACTIVE') === 'ACTIVE' && ticket.fulfillmentStatus == null) {
       add('RESERVE_STOCK', 'operational', 'ระบุสินค้าจากสต็อก');
     }
     // Mirrors TicketService.addStageActions: derived from the decisions, so the mock can never
@@ -9856,6 +11110,28 @@ function buildTicketActions(user, ticket) {
     if ((owner || user.role === 'sales_manager') && depositWaivableNow) {
       add('WAIVE_DEPOSIT', 'policy', 'นโยบายมัดจำ', { requiredFields: ['policy', 'reason'] });
     }
+    const waiverPending = ticket.depositWaiver?.status === 'PENDING';
+    if ((owner || user.role === 'sales_manager') && depositWaivableNow && ticket.depositPolicy === 'REQUIRED'
+      && !waiverPending && mockWaiverQuotationOut(ticket)) {
+      add('REQUEST_DEPOSIT_WAIVER', 'policy', 'ขอไม่เก็บมัดจำ', { requiredFields: ['reason'] });
+    }
+    if (['sales_manager', 'ceo'].includes(user.role) && waiverPending) {
+      add('DECIDE_DEPOSIT_WAIVER', 'policy', 'อนุมัติไม่เก็บมัดจำ', { requiredFields: ['approve'] });
+    }
+    const correction = ticket.stageCorrection;
+    if ((owner || user.role === 'sales_manager') && correction?.status !== 'PENDING') {
+      add('REQUEST_STAGE_CORRECTION', 'policy', 'ปรับสถานะให้ตรงกับความจริง', { requiredFields: ['kase', 'reason'] });
+    }
+    if (['sales_manager', 'ceo'].includes(user.role) && correction?.status === 'PENDING') {
+      add('DECIDE_STAGE_CORRECTION', 'policy', 'อนุมัติปรับสถานะ', { requiredFields: ['approve'] });
+    }
+    if (['sales_manager', 'ceo'].includes(user.role) && mockRevertibleCorrection(ticket)) {
+      add('REVERT_STAGE_CORRECTION', 'policy', 'ย้อนการปรับสถานะ', { requiredFields: ['reason'] });
+    }
+    if (dealOwner && ticket.paymentStatus != null && !ticket.fulfillmentStatus
+      && !mockImportRequests.some((r) => r.ticketId === ticket.id && r.status !== 'SUPERSEDED')) {
+      add('GOODS_WITHOUT_ORDER', 'operational', 'สินค้าถึงแล้ว ไม่ต้องสั่งซื้อ', { requiredFields: ['reason'] });
+    }
   } else if (['ON_HOLD', 'DORMANT'].includes(ticket.lifecycle) && dealOwner) {
     add('RESUME', 'lifecycle', 'ดำเนินการต่อ');
     if (ticket.lifecycle === 'ON_HOLD') add('MARK_DORMANT', 'lifecycle', 'พัก dormant');
@@ -9880,6 +11156,13 @@ function buildTicketActions(user, ticket) {
 // two money stages. Mirrors FinanceDealService#availableActions.
 function mockFinanceAvailableActions(user, ticket) {
   const all = buildTicketActions(user, ticket).availableActions;
+  if (isMockSupportRecorder(user)) {
+    // Sales Support works the money only: no close, stage move or invoice.
+    return all.filter((a) => ['DEPOSIT_PAID', 'RECORD_PAYMENT', 'FINAL_PAYMENT'].includes(a.action))
+      .map((a) => ({ action: a.action, label: a.label, targetStage: null, requiredFields: a.requiredFields ?? [] }))
+      .concat((ticket.lifecycle ?? 'ACTIVE') === 'ACTIVE' && mockEditableDepositReceipt(ticket.id)
+        ? [{ action: 'EDIT_DEPOSIT_AMOUNT', label: 'แก้ยอดรับมัดจำ', targetStage: null, requiredFields: [] }] : []);
+  }
   const MONEY = ['DEPOSIT_PAID', 'RECORD_PAYMENT', 'FINAL_PAYMENT', 'CONFIRM_CLOSE', 'REVOKE_CLOSE_CONFIRM'];
   // Mirrors FinanceDealService.availableActions: only money stages AHEAD of the deal.
   const moneyStage = (a) => a.action === 'ADVANCE_STAGE' && ['DEPOSIT_RECEIVED', 'CLOSED_PAID'].includes(a.targetStage)
@@ -9891,6 +11174,9 @@ function mockFinanceAvailableActions(user, ticket) {
     // RECORD_INVOICE is not a ticket action: FinanceDealService appends it when actor is account AND the deal is
     // CLOSED_PAID AND no live SALE commission exists (the write itself is the existing POST
     // /api/commissions/from-deal).
+    .concat(user.role === 'account' && (ticket.lifecycle ?? 'ACTIVE') === 'ACTIVE' && mockEditableDepositReceipt(ticket.id)
+      ? [{ action: 'EDIT_DEPOSIT_AMOUNT', label: 'แก้ยอดรับมัดจำ', targetStage: null, requiredFields: [] }]
+      : [])
     .concat(user.role === 'account' && ticket.salesStage === 'CLOSED_PAID' && !hasRecordedCommission(ticket)
       ? [{ action: 'RECORD_INVOICE', label: 'บันทึกใบกำกับ', targetStage: null, requiredFields: [] }]
       : []);
@@ -9919,12 +11205,112 @@ function mockFinanceCommissionInvoice(ticket) {
 }
 
 // FinanceDealService#requireFinanceAccess: role (403), existence (404), then account's row scope (403).
-function requireMockFinanceAccess(id) {
+// Payment slips (spec 0006): shapes only, mirrors PaymentSlipService. The real rules (a slip is required, roles) are Java's.
+const mockCreditNotes = [];
+// A credit note total already includes VAT: gross up the amount before credits, then take it off.
+const mockPayableInclVat = (ticket) => {
+  const credits = mockCreditNotes.filter((n) => n.ticketId === ticket.id && n.status === 'ISSUED')
+    .reduce((sum, n) => sum + Number(n.totalAmount), 0);
+  return moneyValue(Math.max(0, documentAmount(ticket) * 1.07 - credits));
+};
+// CreditNoteService#refundable: received over the net payable.
+const mockRefundable = (ticketId) => {
+  const ticket = db.tickets.find((t) => t.id === ticketId);
+  return ticket ? moneyValue(Math.max(0, sumPaid(ticketId) - mockPayableInclVat(ticket))) : 0;
+};
+// CreditNoteService#vatRate: none when the deal's quotation is English.
+const mockCreditVatPercent = (ticketId) => (mockApprovedQuotationsOf(ticketId)
+  .some((a) => mockDealQuotations.find((q) => q.id === a.id)?.documentLanguage === 'EN') ? 0 : 7);
+const mockSlips = [];
+
+function requireMockSalesDocuments() {
   const user = requireSession();
-  if (!['account', 'ceo'].includes(user.role)) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
+  const grant = ['sales', 'sales_manager'].includes(user.role) && holdsAllSalesDocumentsGrant(user);
+  if (!['account', 'ceo'].includes(user.role) && !grant) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
+  return user;
+}
+
+// Date range + contains-match over customer, job code and document number, newest first, capped at 500 (the backend's LIMIT).
+// Demo-only unpaid AI / IV lines for mock mode (made up): an overdue IV, a not yet due IV, an IV on a job with no payment term and an
+// unpaid deposit AI (never due). dateDays: the AI / IV date from today; dueIn: days to the due date, null = none.
+const MOCK_MONEY_UNPAID_DEMO = [
+  { docType: 'IV', docNumber: 'IV2699090', ticketId: 12, dateDays: -9, dueIn: -3, amount: 107000, irNumber: 'IR26895', irCount: 1, fileId: 990001 },
+  { docType: 'IV', docNumber: 'IV2699094', ticketId: 13, dateDays: -4, dueIn: 5, amount: 54200, irNumber: 'IR26903', irCount: 2 },
+  { docType: 'IV', docNumber: 'IV2699096', ticketId: 14, dateDays: -1, dueIn: null, amount: 18190, irNumber: null, irCount: 0 },
+  { docType: 'AI', docNumber: 'AI2699016', ticketId: 21, dateDays: -5, dueIn: null, amount: 12500, irNumber: 'IR26905', irCount: 1, noticeKind: 'deposit', fileId: 990002 },
+];
+
+function mockSalesDocumentRows(rows, { from, to, q }, dateKey, numberKey) {
+  const needle = (q ?? '').trim().toLowerCase();
+  return rows
+    .filter((r) => (!from || (r[dateKey] ?? '') >= from) && (!to || (r[dateKey] ?? '') <= to))
+    .filter((r) => !needle || [r.customerName, r.ticketCode, r[numberKey], r.docNumber].some((v) => String(v ?? '').toLowerCase().includes(needle)))
+    .sort((a, b) => String(b[dateKey] ?? '').localeCompare(String(a[dateKey] ?? '')))
+    .slice(0, 500);
+}
+
+function mockPushSlip(ticket, user, { amount, transferDate, note, fileName, mimeType, sourceInvoiceNumber = null }) {
+  const slip = {
+    id: mockSlips.length + 1, ticketId: ticket.id, ticketCode: ticket.code, customerName: ticket.customerName ?? null,
+    projectName: ticket.projectName ?? null, amount, transferDate, note: note || null, status: 'PENDING',
+    submittedById: user.employeeId ?? user.id, submittedByName: user.name ?? null, submittedAt: new Date().toISOString(),
+    returnReason: null, receiptId: null, attachmentId: 0, fileName, mimeType,
+    sourceInvoiceNumber, submittedAmount: null, receiptAmount: null, edits: [],
+  };
+  mockSlips.push(slip);
+  return slip;
+}
+
+// PaymentSlipRepository#changeAmount: the slip's shown amount moves and the change is logged; the receipt is never touched.
+function mockChangeSlipAmount(slip, amount, user, source, keepSubmitted = false) {
+  if (slip.amount === amount) return false;
+  if (keepSubmitted && slip.submittedAmount == null) slip.submittedAmount = slip.amount;
+  slip.edits.push({
+    editedById: user.employeeId ?? user.id, editedByName: user.name ?? null, editedAt: new Date().toISOString(),
+    oldAmount: slip.amount, newAmount: amount, source,
+  });
+  slip.amount = amount;
+  return true;
+}
+
+// FinanceDealService#followReceipt: a confirmed slip shows what was received; what sales typed stays in submittedAmount.
+function mockFollowReceipt(slip, user, source) {
+  const receipt = (db.paymentReceipts ?? []).find((r) => r.receiptId === slip.receiptId);
+  if (receipt) mockChangeSlipAmount(slip, Number(receipt.amount), user, source, true);
+}
+
+// PaymentSlipService#editAmount's reader: the receipt amount is read live, so a slip edit that no longer matches shows.
+function mockSlipView(slip) {
+  const receipt = slip.receiptId == null ? null : (db.paymentReceipts ?? []).find((r) => r.receiptId === slip.receiptId);
+  return { ...slip, receiptAmount: receipt ? Number(receipt.amount) : null };
+}
+
+function mockUseSlip(slipId, user) {
+  const slip = mockSlips.find((s) => s.id === Number(slipId));
+  if (!slip) return;
+  slip.status = 'CONFIRMED';
+  const latest = (db.paymentReceipts ?? []).filter((r) => r.ticketId === slip.ticketId && r.source === 'MANUAL')
+    .sort((a, b) => b.receiptId - a.receiptId)[0];
+  if (latest) {
+    slip.receiptId = latest.receiptId;
+    mockFollowReceipt(slip, user, 'CONFIRM');
+  }
+}
+
+function mockSetSlip(id, status, returnReason = null) {
+  requireSession();
+  const slip = mockSlips.find((s) => s.id === Number(id));
+  if (!slip) fail('ไม่พบสลิป', 404);
+  Object.assign(slip, { status, returnReason });
+  return delay({ slip });
+}
+
+function requireMockFinanceAccess(id, money = false) {
+  const user = requireSession();
+  if (!['account', 'ceo'].includes(user.role) && !(money && isMockSupportRecorder(user))) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
   const raw = db.tickets.find((t) => t.id === Number(id));
   if (!raw) fail('ไม่พบงานนี้', 404);
-  requireMockAccountScope(user, raw);
+  requireMockMoneyScope(user, raw);
   return { user, raw };
 }
 
@@ -9932,10 +11318,62 @@ function requireMockFinanceAccess(id) {
 // EMPTY action list and no commission invoice. Every POST keeps requireMockFinanceAccess, so a reader is refused them all.
 function requireMockFinanceRead(id) {
   const user = requireSession();
-  if (['account', 'ceo'].includes(user.role) || !isMockOversightReader(user)) return { ...requireMockFinanceAccess(id), readOnly: false };
+  if (['account', 'ceo'].includes(user.role) || isMockSupportRecorder(user) || !isMockOversightReader(user)) {
+    return { ...requireMockFinanceAccess(id, true), readOnly: false };
+  }
   const raw = db.tickets.find((t) => t.id === Number(id));
   if (!raw) fail('ไม่พบงานนี้', 404);
   return { user, raw, readOnly: true };
+}
+
+// FinanceDealService#documentNames (spec 0014): the name on each document, marked when it is not the job's customer.
+// FinanceDealRepository#findPayableQuotation: which quotations count (below), then its ORDER BY: ACCEPTED, then
+// APPROVED, then the rest; a BUYER before an OWNER; the latest accepted, then the latest issued, then the highest id.
+function mockPayableQuotationOf(ticketId) {
+  const rank = (value, order) => { const i = order.indexOf(value); return i < 0 ? order.length : i; };
+  const time = (value) => (value ? Date.parse(value) : -Infinity);
+  // the stored rows, any origin: the backend filters on status alone, and ranks on recipientType, acceptedAt and
+  // issuedAt, which mockApprovedQuotationsOf's projection drops (PR #1473 review)
+  // TicketRepository.ANSWERED_QUOTATION_SQL OR ISSUED/SENT: an APPROVED direct quotation counts only when the order was
+  // confirmed from it (the backend's DEAL_PROMOTED_FROM_QUOTATION event; the mock keeps it as orderConfirmedQuotationId)
+  const confirmedId = findTicketRaw(ticketId)?.orderConfirmedQuotationId ?? null;
+  const payable = (q) => q.docStatus === 'ACCEPTED' || ['ISSUED', 'SENT'].includes(q.docStatus)
+    || (q.docStatus === 'APPROVED' && (q.origin ?? 'DEAL_DIRECT') === 'DEAL_DIRECT' && q.id === confirmedId);
+  return mockDealQuotations.filter((q) => q.ticketId === ticketId && payable(q)).sort((a, b) =>
+    rank(a.docStatus, ['ACCEPTED', 'APPROVED']) - rank(b.docStatus, ['ACCEPTED', 'APPROVED'])
+    || rank(a.recipientType, ['BUYER', 'OWNER']) - rank(b.recipientType, ['BUYER', 'OWNER'])
+    || time(b.acceptedAt) - time(a.acceptedAt)
+    || time(b.issuedAt) - time(a.issuedAt)
+    || b.id - a.id)[0] ?? null; // the name list reads only its id and number
+}
+
+function mockFinanceDocumentNames(ticket, quotation) {
+  const names = [];
+  const collapsed = (name) => String(name ?? '').trim().replace(/\s+/g, ' ');
+  const add = (kind, label, name, customerId) => {
+    if (!collapsed(name)) return;
+    const differsFromDeal = customerId != null && ticket.customerId != null
+      ? customerId !== ticket.customerId : collapsed(name) !== collapsed(ticket.customerName);
+    names.push({ kind, label, name, differsFromDeal });
+  };
+  const partyOf = (number) => mockQuotationPartyCustomerId(mockApprovedQuotationsOf(ticket.id).find((q) => q.number === number)?.id);
+  if (quotation) {
+    const partyId = mockQuotationPartyCustomerId(quotation.id);
+    add('QUOTATION', quotation.number, mockCustomers.find((c) => c.id === partyId)?.name ?? ticket.customerName, partyId);
+  }
+  for (const [kind, docs] of [['DEPOSIT_NOTICE', mockDepositNotices], ['REMAINING_INVOICE', mockRemainingInvoices]]) {
+    docs.filter((d) => d.ticketId === ticket.id && d.status === 'ISSUED')
+      .forEach((d) => add(kind, d.docNumber, d.customerName, d.addresseeCustomerId ?? partyOf(d.reference)));
+  }
+  mockDeliveryRequests.filter((r) => r.ticketId === ticket.id && r.status !== 'DRAFT')
+    .sort((a, b) => a.roundNo - b.roundNo)
+    .forEach((r) => {
+      const buyer = mockRoundBuyer(r, ticket);
+      const frozen = r.status === 'INVOICED' && r.frozenBuyer;
+      const derivedId = frozen ? null : mockQuotationPartyCustomerId(r.quotationId) ?? ticket.customerId;
+      add('DELIVERY_ROUND', r.invoice?.number ?? `คำขอส่งของ ครั้งที่ ${r.roundNo}`, buyer.name, r.invoiceCustomerId ?? derivedId);
+    });
+  return names;
 }
 
 // The finance view of one deal -- an explicit allowlist (no pricing requests, costs, tracking, events).
@@ -9945,7 +11383,7 @@ function buildFinanceDeal(raw, user, { readOnly = false } = {}) {
   const currentKey = FINANCE_STAGE_TO_MILESTONE[s.salesStage] ?? null;
   const track = FINANCE_MONEY_TRACK.map((m) => ({
     ...m,
-    skipped: m.index === 2 && depositBypassesNotice(ticket),
+    skipped: m.index === 2 && m.key !== currentKey && depositBypassesNotice(ticket),
     current: m.key === currentKey,
   }));
   const quotations = buildTicketDetail(ticket).quotations ?? [];
@@ -9956,7 +11394,7 @@ function buildFinanceDeal(raw, user, { readOnly = false } = {}) {
     id: a.id, fileName: a.fileName, attachType: a.attachType, uploadedAt: a.uploadedAt ?? null,
     fileSize: a.fileSize ?? null, downloadPath: `/api/attachments/${a.id}/file`,
   });
-  const payableInclVat = s.amountPayable == null ? null : moneyValue(Number(s.amountPayable) * 1.07);
+  const payableInclVat = s.amountPayable == null ? null : mockPayableInclVat(raw);
   const deal = {
     id: s.id, code: s.code, title: s.title, salesStage: s.salesStage, lifecycle: s.lifecycle, status: s.status,
     moneyMilestone: track.find((m) => m.current) ?? null,
@@ -10003,7 +11441,7 @@ function buildFinanceDeal(raw, user, { readOnly = false } = {}) {
         .map((d) => ({
           id: d.id, docNumber: d.docNumber ?? null, version: d.version ?? 1, status: d.status,
           issueDate: d.issueDate ?? null, depositAmount: d.depositAmount ?? null, totalPayable: d.totalPayable ?? null, totalPayableVatBasis: 'INCLUDING_VAT',
-          downloadPath: `/api/deposit-notices/${d.id}/file`,
+          downloadPath: `/api/deposit-notices/${d.id}/file`, customerName: d.customerName ?? null,
         })),
       remainingInvoices: mockRemainingInvoices
         .filter((r) => r.ticketId === ticket.id && r.status !== 'DRAFT')
@@ -10021,7 +11459,10 @@ function buildFinanceDeal(raw, user, { readOnly = false } = {}) {
       .filter((e) => e.kind === 'COMMENTED')
       .map((e) => ({ id: e.id, authorName: e.actorName, createdAt: e.createdAt, message: e.message })),
   availableActions: readOnly ? [] : mockFinanceAvailableActions(user, ticket),
-  commissionInvoice: readOnly ? null : mockFinanceCommissionInvoice(ticket),
+  commissionInvoice: readOnly || isMockSupportRecorder(user) ? null : mockFinanceCommissionInvoice(ticket),
+  // A direct quotation lives in mockDealQuotations, not ticket.quotations: fall back to the one
+  // FinanceDealRepository.findPayableQuotation picks (PR #1473 review).
+  documentNames: mockFinanceDocumentNames(ticket, quotation ?? mockPayableQuotationOf(ticket.id)),
 };
   return deal;
 }
@@ -10672,6 +12113,119 @@ function mockCashForMonth(ownerId, yearMonth) {
   };
 }
 
+/**
+ * Mirrors WeeklyReportService (salesboard/): the month's ledger by week (CashRepository's received money plus the OPEN
+ * expected payments, a slip carried into the current week), one row per order ticket, and the per-rep counts. The estimate
+ * (D13) is a simplified twin: no notice or shipment dates here, so an undated job at DELIVERED / PROCUREMENT /
+ * DELIVERY_SCHEDULING is estimated into the current week and ORDER_RECEIVED gets none. SHAPE
+ * and the scope rules only: the mock has no money cutoff (moneyFrom null) and no stage-move or quotation events, so
+ * stageMoves and quotationsIssued read 0; WeeklyReportIntegrationTest is the evidence for the numbers.
+ */
+function mockWeeklyReport(user, { week, ownerId }) {
+  let scopeOwner = null;
+  if (user.role === 'sales') {
+    if (ownerId != null && Number(ownerId) !== user.id) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
+    scopeOwner = user.id;
+  } else if (['sales_manager', 'ceo'].includes(user.role)) {
+    if (ownerId != null) {
+      if (!db.users.some((u) => u.id === Number(ownerId))) fail('ไม่พบพนักงานขายนี้', 404);
+      scopeOwner = Number(ownerId);
+    }
+  } else fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
+
+  const today = mockTodayIso();
+  const weekStart = mockWeekStartIso(week || today);
+  const weekEnd = mockAddDaysIso(weekStart, 6);
+  const currentWeek = mockWeekStartIso(today);
+  const inWeek = (iso) => Boolean(iso) && iso.slice(0, 10) >= weekStart && iso.slice(0, 10) <= weekEnd;
+  const ticketOf = (id) => db.tickets.find((t) => t.id === id);
+  const inScope = (t) => t && (scopeOwner == null || t.createdById === scopeOwner);
+
+  // Ledger: received per week from the cash read; the OPEN buckets by D5 (past weeks none, slips into the current week).
+  const month = mockAddDaysIso(weekStart, 3).slice(0, 7);
+  const cash = mockCashForMonth(scopeOwner, month);
+  const weeks = cash.weeks.map((w) => ({
+    weekStart: w.weekStart, received: w.received, deliveredAwaiting: 0, deliveriesScheduled: 0, depositsExpected: 0,
+    slipped: 0, estimated: 0, isCurrent: w.weekStart === currentWeek, isPast: w.weekStart < currentWeek,
+  }));
+  for (const p of mockExpectedPayments) {
+    const t = ticketOf(p.ticketId);
+    if (p.status !== 'OPEN' || !inScope(t) || (t.lifecycle ?? 'ACTIVE') !== 'ACTIVE') continue;
+    const slip = p.expectedWeek < currentWeek;
+    const w = weeks.find((x) => x.weekStart === (slip ? currentWeek : p.expectedWeek));
+    const key = p.kind === 'DEPOSIT' ? 'depositsExpected'
+      : t.salesStage === 'DELIVERED' ? 'deliveredAwaiting'
+        : p.kind === 'ON_DELIVERY' && ['DELIVERY_SCHEDULING', 'PROCUREMENT'].includes(t.salesStage) ? 'deliveriesScheduled' : null;
+    if (!w || !key) continue;
+    const amount = round2(Number(p.amount) - Number(p.receivedAmount ?? 0));
+    w[key] = round2(w[key] + amount);
+    if (slip) w.slipped = round2(w.slipped + amount);
+  }
+  // Orders: every ticket past ORDER_RECEIVED that is open, or closed with money in this month.
+  const orderFrom = dealStageIndex('ORDER_RECEIVED');
+  const allOrders = db.tickets
+    .filter((t) => dealStageIndex(t.salesStage) >= orderFrom && (t.lifecycle ?? 'ACTIVE') === 'ACTIVE'
+      && (t.salesStage !== 'CLOSED_PAID' || receiptsForTicket(t.id).some((r) => mockBangkokDateOf(r.receivedAt).startsWith(month))))
+    .map((t) => {
+      const value = moneyValue(derivePaymentFields(t).amountPayable);
+      const received = sumPaid(t.id);
+      const next = mockExpectedPaymentsOf(t.id).find((p) => p.status === 'OPEN');
+      const nextPayment = next ? { id: next.id, kind: next.kind, amount: round2(next.amount - (next.receivedAmount ?? 0)), week: next.expectedWeek } : null;
+      const kind = { DELIVERED: 'BALANCE', PROCUREMENT: 'ON_DELIVERY', DELIVERY_SCHEDULING: 'ON_DELIVERY' }[t.salesStage];
+      const left = round2(value - received);
+      const estimate = !mockExpectedPayments.some((p) => p.ticketId === t.id && ['OPEN', 'RECEIVED'].includes(p.status)) && kind && left > 0
+        ? { kind, amount: left, week: currentWeek } : null;
+      const weekOf = estimate && weeks.find((x) => x.weekStart === currentWeek);
+      if (weekOf && inScope(t)) {
+        const key = kind === 'BALANCE' ? 'deliveredAwaiting' : 'deliveriesScheduled';
+        weekOf[key] = round2(weekOf[key] + left);
+        weekOf.estimated = round2(weekOf.estimated + left);
+      }
+      return {
+        ticketId: t.id, code: t.code, title: t.title, customerName: t.customerName ?? null,
+        projectName: t.projectId ? (mockProjects.find((p) => p.id === t.projectId)?.name ?? null) : null,
+        ownerId: t.createdById, ownerName: t.createdByName ?? null, salesStage: t.salesStage,
+        orderConfirmedAt: t.orderConfirmedAt ?? t.updatedAt ?? t.createdAt ?? null,
+        value, received, outstanding: moneyValue(Math.max(0, value - received)),
+        nextPayment, estimate, slipped: nextPayment != null && nextPayment.week < weekStart,
+      };
+    });
+  const sum = (key) => round2(weeks.reduce((x, w) => x + w[key], 0));
+  const ledger = {
+    month, weeks, received: cash.received, deliveredAwaiting: sum('deliveredAwaiting'),
+    deliveriesScheduled: sum('deliveriesScheduled'), depositsExpected: sum('depositsExpected'), estimated: sum('estimated'),
+  };
+  ledger.total = round2(ledger.received + ledger.deliveredAwaiting + ledger.deliveriesScheduled + ledger.depositsExpected);
+
+  const reps = (scopeOwner != null ? db.users.filter((u) => u.id === scopeOwner) : db.users.filter((u) => u.role === 'sales'))
+    .map((u) => {
+      const mine = db.tickets.filter((t) => t.createdById === u.id);
+      const orders = allOrders.filter((o) => o.ownerId === u.id);
+      const visits = mockVisits.filter((v) => v.ownerId === u.id && inWeek(v.plannedDate));
+      // WeeklyReportService: due = an earlier day, or today at a set time that has passed.
+      const nowHm = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Bangkok', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date());
+      const due = visits.filter((v) => v.status !== 'PLANNED' || v.plannedDate < today || (v.plannedDate === today && v.plannedTime && String(v.plannedTime).slice(0, 5) <= nowHm));
+      const entries = mockDealActivities.filter((a) => a.createdById === u.id);
+      return {
+        ownerId: u.id, name: u.name, newDeals: mine.filter((t) => inWeek(t.createdAt)).length, stageMoves: 0, quotationsIssued: 0,
+        ordersConfirmed: orders.filter((o) => inWeek(o.orderConfirmedAt)).length, lost: mine.filter((t) => inWeek(t.lostAt)).length,
+        visitsDone: visits.filter((v) => v.status === 'DONE').length, visitsPlanned: visits.filter((v) => v.status !== 'CANCELLED').length,
+        visitsDue: due.length, visitsDueWithResult: due.filter((v) => v.status !== 'PLANNED').length,
+        ordersOpen: orders.length, ordersWithDate: orders.filter((o) => o.nextPayment || o.estimate).length,
+        entriesToday: entries.filter((a) => a.activityDate === today).length,
+        lastEntryAt: entries.map((a) => a.createdAt).sort().at(-1) ?? null,
+      };
+    });
+  const todayList = scopeOwner === user.id
+    ? mockDealActivities.filter((a) => a.createdById === user.id && a.activityDate === today)
+      .map((a) => ({ at: a.createdAt, kind: a.kind, label: a.note ?? a.kind, ticketId: a.ticketId, ticketTitle: ticketOf(a.ticketId)?.title ?? null }))
+    : [];
+  return {
+    weekStart, weekEnd, moneyFrom: null, scope: scopeOwner == null ? 'TEAM' : 'OWN', ledger,
+    orders: allOrders.filter((o) => scopeOwner == null || o.ownerId === scopeOwner), reps, today: todayList,
+  };
+}
+
 // ── Express receipts upload (mirrors ReceiptImportService / ReceiptMatcher / ReceiptFileParser, V213) ──
 // The mock reads .csv only (no xlsx parser in the browser bundle — see mockDocPlaceholderBlob's note on SheetJS);
 // .xlsx is refused with a mock-mode message. Matching mirrors ReceiptMatcher's three rules and "ambiguous → unmatched".
@@ -10865,22 +12419,6 @@ function mockPlaceSourcedReceipt(ticketId, { amount, ref, docDate, source, custo
   return receiptId;
 }
 
-const mockExpectedSnapshot = (ticketId) => new Map(mockExpectedPayments
-  .filter((p) => p.ticketId === Number(ticketId) && p.status !== 'CANCELLED')
-  .map((p) => [p.id, { received: p.receivedAmount ?? 0, status: p.status }]));
-
-/** TicketRepository.expectedDeltasJson: what a receipt did to the expected payments, [{id, added, closed}]. */
-function mockExpectedDeltas(before, after) {
-  const out = [];
-  after.forEach((now, id) => {
-    const was = before.get(id);
-    const closed = now.status === 'RECEIVED' && (!was || was.status !== 'RECEIVED');
-    const added = round2(now.received - (was?.received ?? 0));
-    if (added !== 0 || closed) out.push({ id, added, closed });
-  });
-  return out.length ? out : null;
-}
-
 /**
  * TicketService#removeTaxInvoiceReceipt (the only receipt delete): queued Express rows keep their place with the
  * suggestion cleared; the expected payments move back by exactly the stored deltas (never below 0, closed rows reopen,
@@ -11015,6 +12553,29 @@ function mockRankFollowUp(active, returning, limit) {
   return [...mockRankQuiet(returning), ...mockRankQuiet(active.filter((d) => d.quiet)).slice(0, limit)];
 }
 
+// Lived-in seed (mockSeedFill.js): shipment rounds, warehouse outbound, current-month commissions, persona self-service rows.
+// Runs after every store above is declared and before `api` serves its first call.
+{
+  rebaseDealDates({
+    tickets: db.tickets, today: bangkokTodayIso(), activities: mockDealActivities, receipts: db.paymentReceipts ?? [],
+    deliveries: db.deliveryRecords ?? [], notices: mockDepositNotices,
+    pricing: [...mockPricingRequests, ...mockFactoryQuotes, ...mockPricingCostings, ...mockPricingDecisions, ...mockCustomerQuotations],
+  });
+  const seeded = seedMockFill({
+    db, today: bangkokTodayIso(), findTicketRaw, payableAmount, factories: mockPriceImportFactories,
+    importRequests: mockImportRequests, shipmentRounds: mockShipmentRounds, deliveryRequests: mockDeliveryRequests, trips: mockTrips,
+    receiptImports: mockReceiptImports, receiptImportRows: mockReceiptImportRows,
+  });
+  mockImportRequestSeq = seeded.importRequestSeq;
+  mockShipmentRoundSeq = seeded.shipmentRoundSeq;
+  mockShipmentLotSeq = seeded.shipmentLotSeq;
+  mockShipmentDocSeq = seeded.shipmentDocSeq;
+  mockNoProjectDocSeq = seeded.noProjectDocSeq;
+  mockDeliveryRequestSeq = seeded.deliveryRequestSeq;
+  mockReceiptImportSeq = seeded.receiptImportSeq;
+  mockReceiptRowSeq = seeded.receiptRowSeq;
+}
+
 export const api = {
   // Mirrors AuthController + AuthService (auth/).
   auth: {
@@ -11111,14 +12672,6 @@ export const api = {
     },
   },
   // Mirrors EmployeeController + EmployeeService (employee/).
-  // Mirrors ActivityLogController / ActivityLogService.
-  //
-  // NOT supported in mock mode, deliberately. The rows this serves are written by
-  // ActivityLogFilter in front of every real /api/ request, and there is no request
-  // pipeline here to produce them — a fabricated fixture would make the page look
-  // populated while proving nothing about the real query, the real ORDER BY, or the
-  // real admin gate. CLAUDE.md's "fixture supplies what production lacks" shape.
-  // The gate itself is authoritative only in the Java service; see ActivityLogAuthzIntegrationTest.
   // View-as is OFF here, like the backend's default config (no owner code): the gate refuses
   // everyone. stop has no gate server-side, so it just answers with the current user.
   viewAs: {
@@ -11146,22 +12699,68 @@ export const api = {
       fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
     },
   },
-  activityLog: {
-    async list(params = {}) {
-      void params;
-      throw new Error('activityLog.list is not supported in mock mode - run against the real backend');
+  weeklyDigest: {
+    async test(payload = {}) {
+      void payload;
+      throw new Error('weeklyDigest.test is not supported in mock mode - run against the real backend');
     },
+  },
+  // Mirrors GrantAdminController/GrantAdminService: is_admin only (`user.admin`, never the CEO role), nobody edits their own
+  // rights, a revoke closes the row AND clears the old flag on the user, one transaction per call (so a set shares one instant).
+  adminGrants: {
+    async people(params = {}) {
+      requireAdmin();
+      const q = String(params.q ?? '').trim().toLowerCase();
+      const rows = db.employees
+        .map((employee) => ({ employee, held: mockHeld(employee.id) }))
+        .filter(({ employee, held }) => (q ? String(employee.nameTh ?? '').toLowerCase().includes(q) : held.length > 0))
+        .slice(0, 50)
+        .map(({ employee, held }) => ({ employeeId: employee.id, name: employee.nameTh, position: employee.positionTh ?? null, capabilities: held }));
+      return delay(rows);
+    },
+    async detail(employeeId) {
+      requireAdmin();
+      return delay(mockGrantDetail(Number(employeeId)));
+    },
+    async grant(employeeId, payload = {}) {
+      const actor = requireAdmin();
+      const id = Number(employeeId);
+      if (actor.employeeId === id) fail('แก้สิทธิ์ของตัวเองไม่ได้', 403);
+      const wanted = [...(payload.capabilities ?? []), ...(payload.set === 'SALES_OPERATIONS' ? MOCK_SALES_OPERATIONS : [])];
+      if (!wanted.length || wanted.some((c) => !MOCK_CAPABILITIES.includes(c))) fail('เลือกสิทธิ์อย่างน้อยหนึ่งรายการ', 400);
+      const detail = mockGrantDetail(id);
+      const at = new Date().toISOString();
+      wanted.filter((c) => !mockHeld(id).includes(c)).forEach((c) => {
+        mockGrantRows.push({ employeeId: id, capability: c, grantedAt: at, grantedByName: actor.name, note: payload.note?.trim() || null, revokedAt: null });
+      });
+      return delay(mockGrantDetail(detail.employeeId));
+    },
+    async revoke(employeeId, capability) {
+      const actor = requireAdmin();
+      const id = Number(employeeId);
+      if (actor.employeeId === id) fail('แก้สิทธิ์ของตัวเองไม่ได้', 403);
+      const targets = capability === 'SALES_OPERATIONS' ? MOCK_SALES_OPERATIONS : [capability];
+      if (targets.some((c) => !MOCK_CAPABILITIES.includes(c))) fail('ไม่รู้จักสิทธิ์นี้', 400);
+      const at = new Date().toISOString();
+      targets.forEach((c) => {
+        mockGrantRows.filter((row) => row.employeeId === id && row.capability === c && !row.revokedAt)
+          .forEach((row) => Object.assign(row, { revokedAt: at, revokedByName: actor.name }));
+        const user = db.users.find((u) => u.employeeId === id);
+        if (user) user[MOCK_CAPABILITY_FLAGS[c]] = false;
+      });
+      return delay(mockGrantDetail(id));
+    },
+  },
+  // Mirrors ActivityLogController: bare row arrays, canned for the chosen range (see mockSeedFill.js). The gate is
+  // ActivityLogService.requireAdmin: the per-person admin capability (`user.admin`), not a role.
+  activityLog: {
     async audit(params = {}) {
-      void params;
-      throw new Error('activityLog.audit is not supported in mock mode - run against the real backend');
+      requireAdmin();
+      return delay(mockActivityLog(db.employees, params).audit);
     },
     async events(params = {}) {
-      void params;
-      throw new Error('activityLog.events is not supported in mock mode - run against the real backend');
-    },
-    async summary(params = {}) {
-      void params;
-      throw new Error('activityLog.summary is not supported in mock mode - run against the real backend');
+      requireAdmin();
+      return delay(mockActivityLog(db.employees, params).events);
     },
   },
   employees: {
@@ -11340,6 +12939,16 @@ export const api = {
       if (user.role === 'import') list = list.filter(importListScopeIncludes);
       if (user.role === 'account') list = list.filter(accountListScopeIncludes);
       if (params.status) list = list.filter((t) => t.status === params.status);
+      // Mirrors TicketController's q (top-bar search): contains, case-insensitive, over the deal's code, title, customer, project
+      // and the numbers of its documents. Runs after the role scope above, so it only narrows what the caller may list.
+      const q = String(params.q ?? '').trim().slice(0, 100).toLowerCase();
+      if (q) {
+        const hit = (v) => typeof v === 'string' && v.toLowerCase().includes(q);
+        list = list.filter((t) => [t.code, t.title, t.customerName, t.importedQuotationNo, mockProjects.find((p) => p.id === t.projectId)?.name,
+          ...(t.quotations ?? []).map((x) => x.number),
+          ...mockDepositNotices.filter((n) => n.ticketId === t.id).flatMap((n) => [n.docNumber, n.aiNumber]),
+          ...db.paymentReceipts.filter((r) => r.ticketId === t.id).map((r) => r.receiptRef)].some(hit));
+      }
       // Step 9 addition: additive filter on the deal pipeline stage (e.g. CLOSED_PAID) — mirrors TicketController's
       // new `salesStage` query param, used by the commission "Linked Deal" picker.
       if (params.salesStage) list = list.filter((t) => t.salesStage === params.salesStage);
@@ -11494,6 +13103,19 @@ export const api = {
       return delay({ items: receiptsForTicket(id) });
     },
 
+    async saveDepositNoticeAi(id, body) {
+      const doc = mockDepositNotices.find((d) => d.id === Number(id));
+      const otherJobs = mockSaveNoticeAi('DEPOSIT', doc, body);
+      return delay({ depositNotice: structuredClone(doc), otherJobs });
+    },
+    async saveRemainingInvoiceAi(id, body) {
+      const doc = mockRemainingInvoices.find((d) => d.id === Number(id));
+      const otherJobs = mockSaveNoticeAi('REMAINING', doc, body);
+      return delay({ remainingInvoice: structuredClone(doc), otherJobs });
+    },
+    async setReceiptExpressDone(receiptId) { return delay(structuredClone(mockSetExpressDone(receiptId, true))); },
+    async clearReceiptExpressDone(receiptId) { return delay(structuredClone(mockSetExpressDone(receiptId, false))); },
+
     // Mirrors IncomingService: the deal's read gate, every lot of its ISSUED IRs with the round's status, never a price.
     async incoming(id) {
       if (requireTicketViewer(id).user.role === 'import') fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
@@ -11521,6 +13143,53 @@ export const api = {
       });
     },
 
+    // GET /api/tickets/{id}/path (JobPathService): the same eighteen steps, derived from the deal stage only (the mock
+    // has no deposit slips or rounds to read). Reader filtering mirrors the service: owner/oversight see all, import
+    // and warehouse see their lane and its neighbours. The Java service is the authority.
+    async path(id) {
+      const user = requireSession();
+      const ticket = findTicketRaw(Number(id));
+      const laneRole = { import: 'import', account: 'account', warehouse: 'warehouse' }[user.role] ?? null;
+      if (!laneRole && user.role === 'sales' && !actsAsOwner(ticket, user)) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
+      const FLOOR = { ORDER_RECEIVED: 4, DEPOSIT_RECEIVED: 8, PROCUREMENT: 8, DELIVERY_SCHEDULING: 9, DELIVERED: 14, CLOSED_PAID: 18 };
+      const floor = FLOOR[ticket.salesStage] ?? 1;
+      const live = !['CLOSED_LOST', 'CANCELLED'].includes(ticket.lifecycle);
+      const defs = MOCK_JOB_PATH;
+      // Spec 0024: the stage no longer proves the deposit steps while the payment track says the deposit is not in.
+      const depositNotIn = ['CUSTOMER_CONFIRMED', 'DEPOSIT_NOTICE_ISSUED'].includes(ticket.paymentStatus)
+        && !['NOT_REQUIRED', 'WAIVED', 'CREDIT_CUSTOMER'].includes(ticket.depositPolicy)
+        && !(db.paymentReceipts ?? []).some((r) => r.ticketId === ticket.id && r.kind === 'DEPOSIT');
+      const isDone = (no) => no <= floor && !(depositNotIn && no >= 5 && no <= 8);
+      const doneUpTo = defs.filter((_, i) => isDone(i + 1)).length;
+      const currentIdx = defs.findIndex((_, i) => !isDone(i + 1));
+      const current = live && currentIdx >= 0 ? currentIdx + 1 : 0;
+      let steps = defs.map((d, i) => {
+        const no = i + 1;
+        const state = isDone(no) ? 'DONE' : no === current ? 'CURRENT' : 'WAITING';
+        // Mirrors JobPathBuilder: step 9 current with no goods source chosen is the rep's move (request #133).
+        const pickSource = d.key === 'sourcing' && state === 'CURRENT' && ticket.fulfillmentStatus == null && ticket.procurementDecidedAt == null && !ticket.prePortal
+          && !['ON_HOLD', 'DORMANT'].includes(ticket.lifecycle);
+        return {
+          key: d.key, no, phase: d.phase, phaseLabel: `เฟส ${d.phase} ${MOCK_JOB_PHASES[d.phase]}`, label: d.label, lane: pickSource ? 'sales' : d.lane, state,
+          doneAt: state === 'DONE' ? ticket.createdAt : null, doneByName: state === 'DONE' ? 'เซลล์ ตัวอย่าง' : null,
+          blockedBy: pickSource ? 'ยังไม่ได้เลือกที่มาสินค้า กด "จัดซื้อสินค้า"' : state === 'CURRENT' ? d.blocked : null,
+          link: laneRole === 'import' ? `/import/deals/${id}` : laneRole === 'account' ? `/finance/deals/${id}` : laneRole ? '/fulfilment' : `/tickets/${id}${d.tab === 'overview' ? '' : `?tab=${d.tab}`}`,
+        };
+      });
+      const awaiting = (list) => list.some((d) => d.ticketId === Number(id) && d.aiAwaitingMoney);
+      if (mockDepositNotices.some((d) => d.ticketId === Number(id) && d.status === 'ISSUED' && d.aiNumber)) {
+        steps = steps.map((s) => (s.key === 'deposit-ai' ? { ...s, state: 'DONE', doneAt: ticket.createdAt, doneByName: 'เซลล์ ตัวอย่าง' } : s));
+      }
+      steps = steps.map((s) => ((live && s.key === 'deposit-ai' && awaiting(mockDepositNotices)) || (live && s.key === 'remaining-invoice' && awaiting(mockRemainingInvoices))
+        ? { ...s, blockedBy: 'ออก AI แล้ว รอรับเงิน' } : s));
+      if (laneRole) {
+        const keep = new Set();
+        steps.forEach((s, i) => { if (s.lane === laneRole) { keep.add(i - 1); keep.add(i); keep.add(i + 1); } });
+        steps = steps.filter((_, i) => keep.has(i));
+      }
+      return delay({ ticketId: Number(id), total: defs.length, done: doneUpTo, current, steps });
+    },
+
     async listDeliveries(id) {
       requireTicketViewer(id);
       return delay({ items: deliveryRecordsForTicket(id) });
@@ -11537,6 +13206,7 @@ export const api = {
       if (user.role !== 'ceo') fail('ระบุสินค้าจากสต็อกผ่านปุ่ม "จัดซื้อสินค้า" เท่านั้น', 403);
       const ticket = findTicketRaw(Number(id));
       requireActive(ticket);
+      mockAutoConfirmOrder(ticket, user);
       reserveStockForTicket(ticket, user, payload ?? {});
       return delay({ ticket: buildTicketDetail(ticket) });
     },
@@ -11548,7 +13218,7 @@ export const api = {
       const { user, ticket } = requireTicketViewer(id);
       const legacy = isLegacyStockSource(ticket);
       const decidedAt = ticket.procurementDecidedAt ?? null;
-      const owns = user.role === 'sales' && isOwnerOrKeyer(ticket, user.id); // canDeclareStockCoverage: no grant
+      const owns = isSalesOwner(ticket, user); // canDeclareStockCoverage: the deal's rep, or Sales Support on any deal
       return delay({
         legacy,
         editable: legacy && !decidedAt && procurementDecisionOpen(ticket) && (user.role === 'ceo' || owns),
@@ -11561,13 +13231,11 @@ export const api = {
 
     async decideProcurementSource(id, payload) {
       const ticket = findTicketRaw(Number(id));
-      // TicketService#canDeclareStockCoverage: CEO, or a sales-role owner/keyer; the all-documents grant does not reach it
+      // TicketService#canDeclareStockCoverage: CEO, or the owner/keyer as a sales rep or an all-documents grant holder
       const user = requireSession();
-      if (user.role !== 'ceo' && !(user.role === 'sales' && isOwnerOrKeyer(ticket, user.id))) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
+      if (user.role !== 'ceo' && !isSalesOwner(ticket, user)) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
       requireActive(ticket);
-      if (dealStageIndex(ticket.salesStage) < dealStageIndex('ORDER_RECEIVED')) {
-        fail('เลือกที่มาสินค้าได้หลังจากยืนยันคำสั่งซื้อของลูกค้าแล้วเท่านั้น (ตั้งแต่ขั้นตอน ORDER_RECEIVED)', 409);
-      }
+      mockAutoConfirmOrder(ticket, user);
       if (ticket.fulfillmentStatus != null) fail('เลือกที่มาสินค้าของงานนี้แล้ว แก้ไขไม่ได้', 409);
       const lines = payload?.lines ?? [];
       const ids = lines.map((l) => Number(l.itemId));
@@ -11648,12 +13316,12 @@ export const api = {
       mockRederiveTicketIrs(ticket, user);
       return delay({ ticket: buildTicketDetail(ticket) });
     },
-    // Mirrors TicketService#warehouseRemaining: per line, what the warehouse may still deliver (the shared allowance less delivered).
+    // Mirrors TicketService#warehouseRemaining: per line, what may still be delivered (deliverable less delivered).
     async deliveryAllowance(id) {
       requireSession();
       const ticket = findTicketRaw(Number(id));
       return delay({ lines: (ticket.items ?? []).map((item) => ({
-        itemId: item.id, remaining: Math.max(0, Math.round((mockWarehouseAllowance(ticket, item) - Number(item.qtyDelivered ?? 0)) * 100) / 100),
+        itemId: item.id, remaining: Math.max(0, moneyValue(Number(item.qty ?? 0) - Number(item.qtyNotDelivered ?? 0) - Number(item.qtyDelivered ?? 0))),
       })) });
     },
 
@@ -11944,7 +13612,7 @@ export const api = {
       ticket.updatedAt = new Date().toISOString().slice(0, 10);
       const note = (payload.note || '').trim();
       pushEvent(ticket, user, 'CANCELLED', prev, 'cancelled',
-        note ? `ยกเลิกดีล (${payload.reason}) — ${note}` : `ยกเลิกดีล (${payload.reason})`);
+        note ? `ยกเลิกงาน (${payload.reason}) — ${note}` : `ยกเลิกงาน (${payload.reason})`);
       return delay({ ticket: buildTicketDetail(ticket) });
     },
 
@@ -11962,6 +13630,10 @@ export const api = {
       }
       const { user, ticket } = requireTicketViewer(id, { allowReader: false });
       pushEvent(ticket, user, 'COMMENTED', null, null, payload.message);
+      if (payload.toImport && user.role !== 'import' && importListScopeIncludes(ticket)) {
+        db.users.filter((u) => u.role === 'import' && u.active && u.id !== user.id).forEach((u) => addNotification(u.id, ticket.id, ticket.code,
+          'IMPORT_MESSAGE', `${user.name} ส่งข้อความถึงฝ่ายนำเข้า\n${payload.message.trim()}`, `/import/deals/${ticket.id}`));
+      }
       return delay({ ticket: projectTicketDetailForRole(buildTicketDetail(ticket), user.role) });
     },
 
@@ -12005,7 +13677,7 @@ export const api = {
     // those are real-service-only concerns (see DepositNoticeServiceTest).
     // `quotationId` is accepted (arity parity with hrApi.js) but not acted on — the mock has no
     // concept of multiple qualifying quotations.
-    async remainingInvoiceOptions(id, quotationId) { // eslint-disable-line no-unused-vars
+    async remainingInvoiceOptions(id, quotationId, deliveryRequestId = null, draftId = null) { // eslint-disable-line no-unused-vars
       const { ticket } = requireDepositNoticeViewer(id);
       if (ticket.status !== 'quotation_issued') fail('ต้องออกใบเสนอราคาแล้วก่อนจึงจะดำเนินการขั้นตอนนี้ได้', 409);
       const today = new Date();
@@ -12039,6 +13711,16 @@ export const api = {
           quotationOptions: [],
           defaultQuotationId: null,
           blockingReason: null,
+          // DepositNoticeService: the deposit was taken before the portal and no receipt is recorded yet.
+          outsideDepositMissing: mockDepositTakenOutside(ticket) && !(sumPaid(id) > 0),
+          ...(() => {
+            const own = mockRemainingInvoices.find((r) => r.id === draftId);
+            const lines = mockPartialLines(ticket.id, mockRemainingInvoiceSnapshot(ticket).items,
+              own ? [own.id, own.revisesId].filter((x) => x != null) : []);
+            if (deliveryRequestId == null) return { lines };
+            const rp = mockRoundPicks(ticket, lines, deliveryRequestId);
+            return { lines: lines.map((l) => ({ ...l, roundQty: rp.qty[l.seq] ?? 0 })), unmatchedRoundLines: rp.unmatched };
+          })(),
         },
       });
     },
@@ -12269,6 +13951,123 @@ export const api = {
       return delay({ ticket: buildTicketDetail(ticket) });
     },
 
+    // ── Stage correction by approval (spec 0009; mock mirrors shapes only; the Java service decides) ──
+    async getStageCorrection(id) {
+      const ticket = findTicketRaw(Number(id));
+      return delay({ request: ticket.stageCorrection ?? null, revertible: mockRevertibleCorrection(ticket) });
+    },
+    async requestStageCorrection(id, payload) {
+      const ticket = findTicketRaw(Number(id));
+      requireActive(ticket);
+      const user = requireDepositPolicyOwner(ticket);
+      if (!(payload.reason || '').trim()) fail('ต้องระบุเหตุผล', 400);
+      const toStage = MOCK_CORRECTION_STAGE[payload.kase] ?? (payload.kase === 'D' ? ticket.salesStage : null);
+      if (!toStage) fail('ไม่รองรับกรณีที่เลือก', 400);
+      let toOwner = null;
+      if (payload.kase === 'D') {
+        toOwner = mockEligibleQuotationDisplayNameUsers().find((u) => u.id === Number(payload.newOwnerId));
+        if (!toOwner || toOwner.id === ticket.createdById) fail('กรุณาเลือกพนักงานขายตัวจริง (คนละคนกับเจ้าของงานปัจจุบัน)', 400);
+      } else if (dealStageIndex(toStage) <= dealStageIndex(ticket.salesStage)) {
+        fail('งานอยู่ในขั้นนั้นหรือเลยไปแล้ว', 409);
+      }
+      if (ticket.stageCorrection?.status === 'PENDING') fail('มีคำขอที่รออนุมัติอยู่แล้ว', 409);
+      ticket.stageCorrection = { id: Date.now(), status: 'PENDING', kase: payload.kase, fromStage: ticket.salesStage, toStage, fromOwnerId: ticket.createdById, fromOwnerName: ticket.createdByName, toOwnerId: toOwner?.id ?? null, toOwnerName: toOwner?.name ?? null, reason: payload.reason.trim(), requestedBy: user.employeeId ?? user.id, requestedByName: user.name, requestedAt: new Date().toISOString(), decidedByName: null, decidedAt: null, decisionNote: null };
+      return delay({ ticket: buildTicketDetail(ticket) });
+    },
+    async decideStageCorrection(id, payload) {
+      const ticket = findTicketRaw(Number(id));
+      requireActive(ticket);
+      const user = requireSession();
+      if (!['sales_manager', 'ceo'].includes(user.role)) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
+      const request = ticket.stageCorrection;
+      if (request?.status !== 'PENDING' || request.id !== payload.requestId) fail('คำขอเปลี่ยนไปแล้ว กรุณาตรวจสอบคำขอล่าสุด', 409);
+      if (!payload.approve && !(payload.note || '').trim()) fail('ต้องระบุเหตุผล', 400);
+      if (payload.approve) {
+        if (request.fromStage !== ticket.salesStage || request.fromOwnerId !== ticket.createdById) fail('งานเปลี่ยนไปหลังส่งคำขอ กรุณาให้ส่งคำขอใหม่', 409);
+        if (request.toOwnerId) {
+          pushMockOwnerChange(ticket, user, request.toOwnerName, `อนุมัติปรับสถานะ (เคส ${request.kase})`);
+          ticket.createdById = request.toOwnerId;
+          ticket.createdByName = request.toOwnerName;
+        } else {
+          pushEvent(ticket, user, 'STAGE_CHANGED', ticket.salesStage, request.toStage, `อนุมัติปรับสถานะ (เคส ${request.kase})`);
+          ticket.salesStage = request.toStage;
+          ticket.stageUpdatedAt = new Date().toISOString();
+        }
+        ticket.approvedCorrection = request;
+      }
+      Object.assign(request, { status: payload.approve ? 'APPROVED' : 'REJECTED', decidedByName: user.name, decidedAt: new Date().toISOString(), decisionNote: payload.note || null });
+      return delay({ ticket: buildTicketDetail(ticket) });
+    },
+    async revertStageCorrection(id, payload) {
+      const ticket = findTicketRaw(Number(id));
+      requireActive(ticket);
+      const user = requireSession();
+      if (!['sales_manager', 'ceo'].includes(user.role)) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
+      if (!(payload.reason || '').trim()) fail('ต้องระบุเหตุผล', 400);
+      const approved = ticket.approvedCorrection;
+      if (approved?.status === 'APPROVED' && mockCommissionBlocksRevert(ticket, approved)) fail('ย้อนกลับไม่ได้: งานนี้มีรายการคอมมิชชันแล้ว', 409);
+      const request = mockRevertibleCorrection(ticket);
+      if (request?.id !== payload.requestId) fail('ย้อนกลับไม่ได้: คำขอเปลี่ยนไปแล้ว หรืองานเดินต่อไปแล้ว', 409);
+      if (request.toOwnerId) {
+        pushMockOwnerChange(ticket, user, request.fromOwnerName, `ย้อนการปรับสถานะ (เคส ${request.kase})`);
+        ticket.createdById = request.fromOwnerId;
+        ticket.createdByName = request.fromOwnerName;
+      } else {
+        pushEvent(ticket, user, 'STAGE_CHANGED', ticket.salesStage, request.fromStage, `ย้อนการปรับสถานะ (เคส ${request.kase})`);
+        ticket.salesStage = request.fromStage;
+        ticket.stageUpdatedAt = new Date().toISOString();
+      }
+      Object.assign(request, { status: 'REVERTED', decidedByName: user.name, decidedAt: new Date().toISOString(), decisionNote: payload.reason.trim() });
+      return delay({ ticket: buildTicketDetail(ticket) });
+    },
+
+    // ── No deposit by approval + goods without an order (mock mirrors shapes only; the Java service decides) ──
+    async getDepositWaiver(id) {
+      return delay({ request: findTicketRaw(Number(id)).depositWaiver ?? null });
+    },
+    async requestDepositWaiver(id, payload) {
+      const ticket = findTicketRaw(Number(id));
+      requireActive(ticket);
+      const user = requireDepositPolicyOwner(ticket);
+      if (!(payload.reason || '').trim()) fail('ต้องระบุเหตุผล', 400);
+      if (ticket.depositWaiver?.status === 'PENDING') fail('มีคำขอที่รออนุมัติอยู่แล้ว', 409);
+      ticket.depositWaiver = { id: Date.now(), status: 'PENDING', reason: payload.reason.trim(), requestedBy: user.employeeId ?? user.id, requestedByName: user.name, requestedAt: new Date().toISOString(), decidedByName: null, decidedAt: null, decisionNote: null };
+      return delay({ ticket: buildTicketDetail(ticket) });
+    },
+    async decideDepositWaiver(id, payload) {
+      const ticket = findTicketRaw(Number(id));
+      requireActive(ticket);
+      const user = requireSession();
+      if (!['sales_manager', 'ceo'].includes(user.role)) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
+      if (ticket.depositWaiver?.status !== 'PENDING') fail('ไม่มีคำขอที่รออนุมัติ', 409);
+      if (ticket.depositWaiver.id !== payload.requestId) fail('คำขอเปลี่ยนไปแล้ว กรุณาตรวจสอบคำขอล่าสุดก่อนตัดสิน', 409);
+      if (payload.approve && ticket.paymentStatus != null && ticket.paymentStatus !== 'CUSTOMER_CONFIRMED') {
+        fail('อนุมัติไม่ได้: มีการออกใบแจ้งรับมัดจำแล้ว — การแก้ไขต้องออกเป็นใบลดหนี้', 409);
+      }
+      if (payload.approve && !mockWaiverQuotationOut(ticket)) fail('อนุมัติไม่ได้: งานนี้ไม่มีใบเสนอราคาที่ออกแล้ว', 409);
+      Object.assign(ticket.depositWaiver, { status: payload.approve ? 'APPROVED' : 'REJECTED', decidedByName: user.name, decidedAt: new Date().toISOString(), decisionNote: payload.note || null });
+      if (payload.approve) {
+        ticket.depositPolicy = 'WAIVED';
+        if (ticket.paymentStatus === 'CUSTOMER_CONFIRMED') autoAdvanceStage(ticket, 'DELIVERY_SCHEDULING', user);
+      }
+      return delay({ ticket: buildTicketDetail(ticket) });
+    },
+    async receiveGoodsWithoutOrder(id, payload) {
+      const ticket = findTicketRaw(Number(id));
+      requireActive(ticket);
+      if (!(payload.reason || '').trim()) fail('ต้องระบุเหตุผล', 400);
+      if (mockImportRequests.some((r) => r.ticketId === ticket.id && r.status !== 'SUPERSEDED')) fail('ข้ามไปรอส่งไม่ได้: งานนี้มีคำขอซื้อ (นำเข้า) แล้ว', 409);
+      if (ticket.fulfillmentStatus || ticket.paymentStatus == null) {
+        fail('ข้ามไปรอส่งไม่ได้: ต้องยืนยันคำสั่งซื้อแล้ว และยังไม่มีคำขอซื้อหรือสถานะนำเข้าของงานนี้', 409);
+      }
+      ticket.noOrderReceipt = true;
+      ticket.fulfillmentStatus = 'GOODS_RECEIVED';
+      pushEvent(ticket, requireSession(), 'GOODS_RECEIVED', ticket.status, ticket.status, payload.reason.trim());
+      if (ticket.paymentStatus === 'DEPOSIT_PAID') ticket.paymentStatus = 'AWAITING_FINAL_PAYMENT';
+      autoAdvanceStage(ticket, 'DELIVERY_SCHEDULING', requireSession());
+      return delay({ ticket: buildTicketDetail(ticket) });
+    },
+
     // ── Deal tracking + activity ──
     // Mirrors TicketController's addActivity/activities/updateTracking and TicketService's
     // requireDealOwnership gate (reuses mockCanDealOwnership — the same check backing
@@ -12463,6 +14262,11 @@ export const api = {
         }
       }
       const now = new Date().toISOString();
+      // sales.bid_outcome (V257): what the undo restores.
+      const before = {
+        billTo: { customerId: ticket.customerId, customerName: ticket.customerName, contactId: ticket.contactId, title: ticket.title },
+        parties: mockPartiesOf(ticket.id).map((p) => ({ id: p.id, status: p.status, notAwardedReason: p.notAwardedReason ?? null, headline: p.headline })),
+      };
       if (primary) {
         const customer = mockCustomers.find((c) => c.id === primary.customerId);
         ticket.customerId = primary.customerId;
@@ -12473,7 +14277,8 @@ export const api = {
         primary.updatedAt = now;
         applyMockOrderConfirmation(ticket, mockPartyLatestQuotation(primary), user);
       }
-      const childTicketIds = awarded.filter((p) => p !== primary).map((party) => mockForkChildDeal(ticket, party, user).id);
+      const splits = awarded.filter((p) => p !== primary).map((party) => ({ partyId: party.id, childId: mockForkChildDeal(ticket, party, user).id }));
+      const childTicketIds = splits.map((s) => s.childId);
       if (othersOutcome === 'NOT_AWARDED') {
         mockPartiesOf(ticket.id)
           .filter((p) => p.role === 'BUYER' && !awarded.includes(p) && DEAL_PARTY_BIDDING_STATUSES.includes(p.status))
@@ -12481,7 +14286,65 @@ export const api = {
       }
       pushEvent(ticket, user, 'BID_OUTCOME_RECORDED', ticket.status, ticket.status,
         `บันทึกผลประมูล: ได้งาน ${awarded.map(mockPartyName).join(', ')}`);
+      ticket.bidOutcomes = [...(ticket.bidOutcomes ?? []), { id: ticket.events.at(-1).id, confirmedOrder: Boolean(primary), splits, before }];
       return delay({ result: { primaryTicketId: ticket.id, childTicketIds, ticket: buildTicketDetail(ticket).summary } });
+    },
+
+    // POST /api/tickets/{id}/bid-outcome/undo: DealPartyService#undoBidOutcome (recorded results only; the rebuild of a
+    // result with no snapshot is server-side).
+    async undoBidOutcome(ticketId, payload = {}) {
+      const ticket = findTicketRaw(Number(ticketId));
+      const user = requireDealPartyWriter(ticket);
+      const result = () => delay({ ticket: buildTicketDetail(ticket).summary });
+      const all = ticket.bidOutcomes ?? [];
+      if (payload.outcomeId != null && all.some((o) => o.id === Number(payload.outcomeId) && o.undone)) return result();
+      const outcome = mockOpenBidOutcome(ticket);
+      if (!outcome) {
+        if (payload.outcomeId == null && all.some((o) => o.undone)) return result();
+        fail('งานนี้ไม่มีผลประมูลให้ยกเลิก', 409);
+      }
+      if (payload.outcomeId != null && Number(payload.outcomeId) !== outcome.id) {
+        fail('ยกเลิกได้เฉพาะผลประมูลล่าสุด กรุณาโหลดข้อมูลใหม่', 409);
+      }
+      const refusal = mockBidUndoRefusal(ticket, outcome);
+      if (refusal) fail(refusal, 409);
+      const children = outcome.splits.map((split) => mockCancelSplitChild(ticket, split, user, 'ยกเลิกผลประมูล'));
+      if (outcome.confirmedOrder) {
+        mockRevertConfirmation(ticket);
+        Object.assign(ticket, outcome.before.billTo);
+      }
+      outcome.before.parties.forEach(mockRestoreParty);
+      outcome.undone = true;
+      const reason = String(payload.reason ?? '').trim();
+      pushEvent(ticket, user, 'BID_OUTCOME_UNDONE', null, null,
+        `ยกเลิกผลประมูล${children.length ? ` · ยกเลิกงาน ${children.join(', ')}` : ''}${reason ? ` · เหตุผล: ${reason}` : ''}`);
+      return result();
+    },
+
+    // POST /api/tickets/{childId}/bid-outcome/winner/undo: DealPartyService#undoSplitWinner.
+    async undoSplitWinner(childId, payload = {}) {
+      const child = findTicketRaw(Number(childId));
+      const isSplit = child.childKind === 'BID_SPLIT' && child.parentTicketId != null;
+      const main = isSplit ? findTicketRaw(child.parentTicketId) : child;
+      const user = requireDealPartyWriter(main);
+      if (!isSplit) fail('งานนี้ไม่ได้แยกออกมาจากผลประมูล', 409);
+      const result = () => delay({ ticket: buildTicketDetail(main).summary });
+      const open = mockOpenSplit(child);
+      if (!open) return result();
+      const refusal = mockWinnerUndoRefusal(main, child);
+      if (refusal) fail(refusal, 409);
+      const { outcome, split } = open;
+      const code = mockCancelSplitChild(main, split, user, 'ยกเลิกผลของรายนี้');
+      const was = outcome.before.parties.find((p) => p.id === split.partyId);
+      // The primary keeps the headline.
+      if (was) mockRestoreParty({ ...was, headline: was.headline && !mockPartiesOf(main.id).some((p) => p.headline) });
+      outcome.splits = outcome.splits.filter((s) => s !== split);
+      outcome.before.parties = outcome.before.parties.filter((p) => p !== was);
+      if (outcome.splits.length === 0 && !outcome.confirmedOrder) outcome.undone = true;
+      const reason = String(payload.reason ?? '').trim();
+      pushEvent(main, user, 'BID_WINNER_UNDONE', null, null,
+        `ยกเลิกผลของรายนี้: ${mockPartyName(mockDealParties.find((p) => p.id === split.partyId))} · ยกเลิกงาน ${code}${reason ? ` · เหตุผล: ${reason}` : ''}`);
+      return result();
     },
 
     // POST /api/tickets/{id}/add-on-orders: DealPartyService#createAddOnOrder (404, then 403, then 409).
@@ -12491,7 +14354,8 @@ export const api = {
       if (!(isOwnerOrKeyer(source, user.id) || holdsAllSalesDocumentsGrant(user))) {
         fail('ไม่มีสิทธิ์เปิดออเดอร์เพิ่มในงานนี้', 403);
       }
-      requireActive(source);
+      // AddOnPricingRequestService passes fromFinished: a COMPLETED job may also start one on that path.
+      if (!(mockAddOnFromFinished && (source.lifecycle ?? 'ACTIVE') === 'COMPLETED')) requireActive(source);
       const root = source.childKind === 'ADD_ON' && source.parentTicketId != null ? findTicketRaw(source.parentTicketId) : source;
       const n = db.tickets.filter((t) => t.parentTicketId === root.id && t.childKind === 'ADD_ON').length + 2;
       const nextId = Math.max(...db.tickets.map((t) => t.id)) + 1;
@@ -12501,7 +14365,7 @@ export const api = {
         id: nextId, code: `${root.code}-${n}`,
         parentTicketId: root.id, childKind: 'ADD_ON',
         keyedById: user.id, keyedByName: user.name,
-        status: 'draft', paymentStatus: null, fulfillmentStatus: null,
+        status: 'draft', paymentStatus: null, fulfillmentStatus: null, depositWaiver: null, noOrderReceipt: false,
         lifecycle: 'ACTIVE', lostReason: null, lostAt: null,
         quotationOnly: true, orderConfirmedQuotationId: null, closeConfirmedAt: null, closeConfirmedByName: null,
         // The customer is already buying: the order starts where a buyer quotation is drafted (QUOTE_BUYER is on every
@@ -12801,7 +14665,7 @@ export const api = {
         systemNote = `โควตาคงเหลือ ${remainingBefore} วัน ไม่พอสำหรับคำขอ ${totalDays} วัน กรุณาติดต่อ HR เพื่อปรับโควตาหรือดำเนินการลาไม่รับค่าจ้าง`;
       } else if (leaveType.code === 'SICK' && !hasAttachment) {
         systemNote = 'ลาป่วยต้องแนบใบรับรองแพทย์ กรุณาแนบเอกสารหรือติดต่อ HR';
-      } else if (noticeDays > 0 && payload.startDate < noticeCutoff && payload.startDate >= today) {
+      } else if (noticeDays > 0 && payload.startDate <= noticeCutoff && payload.startDate >= today) {
         systemNote = `ต้องยื่นคำขอลาล่วงหน้าอย่างน้อย ${noticeDays} วัน กรุณาติดต่อหัวหน้าหรือ HR หากเป็นเหตุเร่งด่วน`;
       }
       // Leave requires approval: mirrors LeaveService#submit -- a rule-passing request lands
@@ -13878,6 +15742,8 @@ export const api = {
   // /{id}/item-weights, and the monthly-summary / payroll-ready DTOs including their team-override fields --
   // shape only, never the maths.
   commissions: {
+    // Mirrors CommissionController#invoiceFile / CommissionService#invoiceFile (SALES_MANAGER, CEO): a URL only, no file.
+    invoiceFileUrl: (id) => `#mock-commission-invoice-${id}`,
     // Mirrors CommissionController#list PreAuthorize exactly: SALES, SALES_MANAGER, CEO only. Neither ACCOUNT nor
     // HR may call this — account only ever gets createFromDeal, hr reads via payrollReady instead.
     async list(params = {}) {
@@ -14454,8 +16320,8 @@ export const api = {
           reps.set(item.salesRepId, { salesRepId: item.salesRepId, salesRepName: item.salesRepName });
         }
       });
-      const { commissionableBase, tierCommission, incentiveAmount, stockBonusAmount } = MOCK_PAYROLL_READY_TIER_FIXTURE;
       const salesReps = [...reps.values()].map((rep) => {
+        const { commissionableBase, tierCommission, incentiveAmount, stockBonusAmount } = mockRepMonthSummary(rep.salesRepId, month, true);
         const manualAmount = manualTotals.get(rep.salesRepId)?.amount || 0;
         manualTotals.delete(rep.salesRepId);
         return {
@@ -14531,7 +16397,7 @@ export const api = {
           && isManualCommissionKind(item.kind)
           && item.status === 'APPROVED')
         .reduce((sum, item) => sum + Number(item.manualAmount || 0), 0));
-      const { commissionableBase, tierCommission, incentiveAmount } = MOCK_MONTHLY_SUMMARY_FIXTURE;
+      const { commissionableBase, tierCommission, incentiveAmount } = mockRepMonthSummary(salesRepId, month);
       return delay({
         summary: {
           payrollMonth: `${month}-01`,
@@ -14566,6 +16432,31 @@ export const api = {
   // db.deductionObligationRemittances' comment), so every progress read below reports totalRemitted
   // = 0 -- an honest reflection of "mock mode never runs real payroll", not a bug to fix.
 
+  // Mirrors SalaryDocumentController: the month list is made up, and no PDF is rendered here.
+  salaryDocuments: {
+    async myMonths() {
+      const user = requireSession();
+      return mockPaidMonths(user.employeeId, null);
+    },
+    async employeeMonths(employeeId) {
+      hasRole('hr', 'ceo');
+      return mockPaidMonths(Number(employeeId), {
+        nameTh: 'นางสาวตัวอย่าง ผู้ลงนาม', titleTh: 'ผู้จัดการฝ่ายบุคคล', signatureDataUrl: null,
+      });
+    },
+    async downloadMyCertificate(periodId, lang) {
+      requireSession();
+      fail(`ดาวน์โหลดหนังสือรับรองเงินเดือนไม่รองรับในโหมดทดลองใช้งาน (mock mode) งวด ${periodId} ${lang}`, 501);
+    },
+    async downloadEmployeePayslip(employeeId, periodId) {
+      hasRole('hr', 'ceo');
+      fail(`ดาวน์โหลดสลิปเงินเดือนไม่รองรับในโหมดทดลองใช้งาน (mock mode) พนักงาน ${employeeId} งวด ${periodId}`, 501);
+    },
+    async downloadEmployeeCertificate(employeeId, periodId, lang) {
+      hasRole('hr', 'ceo');
+      fail(`ดาวน์โหลดหนังสือรับรองเงินเดือนไม่รองรับในโหมดทดลองใช้งาน (mock mode) พนักงาน ${employeeId} งวด ${periodId} ${lang}`, 501);
+    },
+  },
   // `current` returns a fabricated mock period so the draft path (getInputDraft/saveInputDraft
   // below -- genuine in-memory implementations, unlike preview/process) is reachable under
   // VITE_USE_MOCKS=true: PayrollPage's canSaveDraft requires a real period (see mockPayrollLine's
@@ -15267,10 +17158,10 @@ export const api = {
   // Mirrors HolidayController (attendance/schedule/) -- hr.holiday admin CRUD, HR/CEO only. AUTHZ IS NOT
   // AUTHORITATIVE HERE -- see CLAUDE.md "Mock API contract".
   holidays: {
+    // Reads the fixed bank-holiday calendar above (writes stay refused), so the admin tab shows the year's holidays.
     async list(params) {
-      void params;
       hasRole('hr', 'ceo');
-      return delay({ holidays: [] });
+      return delay({ holidays: mockHolidayRows(MOCK_HOLIDAY_DATES, params?.from, params?.to) });
     },
     async create(payload) {
       void payload;
@@ -15564,9 +17455,9 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
   // Mirrors ImportDealService / ImportDealDtos — GET /api/import/deals/{id}, the import-only per-deal view.
   importDeals: {
     async get(ticketId) {
-      const user = isMockOversightReader(requireSession()) ? requireSession() : hasRole('import', 'ceo');
+      const user = isMockOversightReader(requireSession()) ? requireSession() : requireImportSteps();
       const raw = db.tickets.find((t) => t.id === Number(ticketId));
-      if (user.role === 'import' && !(raw && importListScopeIncludes(raw))) {
+      if (user.role === 'import' && !(raw && (importListScopeIncludes(raw) || mockLinesToOrder(raw).some(({ item }) => item.irCode?.askedAt)))) {
         fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
       }
       if (!raw) fail('ไม่พบงานนี้', 404);
@@ -15664,7 +17555,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       if (row.status !== 'ISSUED') fail('คำขอนี้ถูกยกเลิกไปแล้ว', 409);
       mockEnsureMigratedRounds();
       if (mockShipmentRounds.some((r) => r.lots.some((l) => l.importRequestId === row.id))) {
-        fail('คำขอนี้อยู่ในรอบขนส่งแล้ว ให้ฝ่ายนำเข้าเอาออกจากรอบก่อนจึงยกเลิกได้', 409);
+        fail('คำขอนี้อยู่ในรอบนำเข้าแล้ว ให้ฝ่ายนำเข้าเอาออกจากรอบนำเข้าก่อนจึงยกเลิกได้', 409);
       }
       row.status = 'SUPERSEDED';
       row.supersededById = null;
@@ -15696,7 +17587,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
           requesterName: ticket ? null : ir.requestedByName, factoryName: ir.factoryName, docNumber: ir.docNumber,
           importRequestId: ir.id, wantedBy: ticket ? (mayOpen ? ir.requiredByNote : null) : ir.wantedBy,
           repId: ticket ? ticket.createdById : ir.requesterId, repName: ticket ? ticket.createdByName ?? ticket.ownerName ?? null : ir.requestedByName,
-          canOpenDeal: mayOpen,
+          keyedById: ticket ? ticket.keyedById ?? null : null, canOpenDeal: mayOpen,
         };
         lots.filter((l) => !(l.step === 'RECEIVED' && l.receivedOn && l.receivedOn < cutoff)).forEach((l) => rows.push({
           ...base, waiting: false, product: l.product, unit: l.unit, qty: l.qty, lot: l, canWithdraw: false,
@@ -15711,11 +17602,175 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
 
   // Mirrors ShipmentRoundController: import's queue (rounds + issued IRs still waiting for a round) and round page.
   // Reads: import, ceo, sales_manager and read-all flag holders; writes and files: import and ceo only.
+  // Mirrors ImportTreasuryController / ImportTreasuryPolicy: import writes, ceo and account read, everyone else 403.
+  importTreasury: {
+    async fxRates(days = 30) {
+      mockImportTreasuryRead();
+      const today = [];
+      const series = [];
+      ['UOB', 'KBANK'].forEach((bank) => ['USD', 'EUR'].forEach((currency) => {
+        if (bank === 'KBANK' && mockFxTyped.every((t) => t.currency !== currency)) { series.push({ bank, currency, points: [] }); return; }
+        const t = mockFxPoint(bank, currency, 0);
+        const prev = mockFxPoint(bank, currency, 1);
+        today.push({ ...t, previousSellingTt: prev.sellingTt, change: Math.round((t.sellingTt - prev.sellingTt) * 10000) / 10000 });
+        series.push({ bank, currency, points: Array.from({ length: Number(days) }, (_, i) => {
+          const p = mockFxPoint(bank, currency, Number(days) - 1 - i);
+          return { date: p.rateDate, sellingTt: p.sellingTt };
+        }) });
+      }));
+      return delay({ today, series, lastFailure: { KBANK: null, UOB: null }, autoBanks: ['UOB'] });
+    },
+    async saveFxRate({ bank, currency, buyingTt, sellingTt }) {
+      mockImportTreasuryWrite();
+      const buy = Number(buyingTt); const sell = Number(sellingTt);
+      if (buy < 10 || buy > 100 || sell < 10 || sell > 100 || buy > sell) fail('ค่าเรทไม่สมเหตุสมผล กรุณาตรวจสอบอีกครั้ง', 422);
+      const rate = { bank, currency, rateDate: bangkokTodayIso(), buyingTt: buy, sellingTt: sell, source: 'TYPED', readAt: new Date().toISOString() };
+      const i = mockFxTyped.findIndex((t) => t.bank === bank && t.currency === currency);
+      if (i >= 0) mockFxTyped.splice(i, 1);
+      mockFxTyped.push(rate);
+      const prev = mockFxPoint(bank, currency, 1);
+      return delay({ rate: { ...rate, previousSellingTt: prev.sellingTt, change: Math.round((sell - prev.sellingTt) * 10000) / 10000 } });
+    },
+    async readFxRatesNow() {
+      mockImportTreasuryWrite();
+      return delay({ results: [{ bank: 'UOB', ok: true, error: null }] });
+    },
+    async summary() {
+      mockImportTreasuryRead();
+      const soon = mockSupplierInvoices.filter((r) => r.status === 'OPEN' && mockDaysBetween(bangkokTodayIso(), r.dueDate) <= 7);
+      const totals = [...new Set(soon.map((r) => r.currency))].map((currency) => ({
+        currency, amount: soon.filter((r) => r.currency === currency).reduce((n, r) => n + r.amount, 0),
+      }));
+      const all = mockSupplierInvoices.filter((r) => r.status === 'OPEN').sort((a, b) => a.dueDate.localeCompare(b.dueDate));
+      return delay({ factoryPayments: {
+        count: soon.length, overdueCount: soon.filter((r) => r.dueDate < bangkokTodayIso()).length,
+        nextDueDate: all[0]?.dueDate ?? null, totals,
+      },
+      fxRates: { rates: ['USD', 'EUR'].map((currency) => {
+        const t = mockFxPoint('UOB', currency, 0);
+        return { bank: 'UOB', currency, sellingTt: t.sellingTt, change: Math.round((t.sellingTt - mockFxPoint('UOB', currency, 1).sellingTt) * 10000) / 10000, rateDate: t.rateDate };
+      }) } });
+    },
+    async setCreditDays(factoryId, creditDays) {
+      mockImportTreasuryWrite();
+      const f = mockFactoryConfigs.find((x) => x.id === Number(factoryId));
+      if (!f) fail('ไม่พบโรงงานนี้', 404);
+      if (creditDays !== null && (!Number.isInteger(creditDays) || creditDays < 0 || creditDays > 365)) fail('จำนวนวันเครดิตต้องอยู่ระหว่าง 0 ถึง 365');
+      mockCreditDays[f.id] = creditDays;
+      return delay({ factory: { id: f.id, name: f.factoryName, creditDays } });
+    },
+    async supplierInvoices(status = 'OPEN') {
+      mockImportTreasuryRead();
+      const rows = mockSupplierInvoices.filter((r) => (status === 'ALL' ? true : status === 'PAID' ? r.status === 'PAID' : r.status === 'OPEN'));
+      return delay({ items: rows.map(mockInvoiceDto).sort((a, b) => a.dueDate.localeCompare(b.dueDate)) });
+    },
+    async createSupplierInvoice(fields) {
+      const user = mockImportTreasuryWrite();
+      const factoryId = Number(fields.factoryId);
+      if (!mockFactoryConfigs.some((f) => f.id === factoryId)) fail('ไม่พบโรงงานนี้', 404);
+      if (mockSupplierInvoices.some((r) => r.factoryId === factoryId && r.invoiceNo === fields.invoiceNo && r.status !== 'CANCELLED')) {
+        fail('เลขที่ใบแจ้งหนี้นี้มีอยู่แล้วของโรงงานนี้', 409);
+      }
+      const credit = mockCreditDays[factoryId] ?? null;
+      let dueDate = fields.dueDate || null;
+      if (!dueDate) {
+        if (credit == null) fail('โรงงานนี้ยังไม่มีวันเครดิต กรุณากรอกวันครบกำหนดจ่าย');
+        const d = new Date(`${fields.invoiceDate}T00:00:00Z`); d.setUTCDate(d.getUTCDate() + credit); dueDate = d.toISOString().slice(0, 10);
+      }
+      const row = {
+        id: mockSupplierInvoiceSeq++, factoryId, invoiceNo: fields.invoiceNo, invoiceDate: fields.invoiceDate, amount: Number(fields.amount),
+        currency: fields.currency, dueDate, shipmentRoundId: fields.shipmentRoundId ? Number(fields.shipmentRoundId) : null, shipmentRoundLabel: null,
+        hasFile: Boolean(fields.file), fileName: fields.file?.name ?? null, note: fields.note || null, status: 'OPEN', paidOn: null, paidByName: null,
+        paidMarkedAt: null, cancelledAt: null, cancelledByName: null, cancelReason: null, createdByName: user.name, createdAt: new Date().toISOString(),
+      };
+      mockSupplierInvoices.push(row);
+      return delay({ invoice: mockInvoiceDto(row) });
+    },
+    async updateSupplierInvoice(id, body) {
+      mockImportTreasuryWrite();
+      const row = mockFindInvoice(id, true);
+      if (mockSupplierInvoices.some((r) => r.id !== row.id && r.factoryId === row.factoryId && r.invoiceNo === body.invoiceNo && r.status !== 'CANCELLED')) {
+        fail('เลขที่ใบแจ้งหนี้นี้มีอยู่แล้วของโรงงานนี้', 409);
+      }
+      Object.assign(row, { invoiceNo: body.invoiceNo, invoiceDate: body.invoiceDate, amount: Number(body.amount), currency: body.currency,
+        dueDate: body.dueDate || row.dueDate, note: body.note || null, shipmentRoundId: body.shipmentRoundId ? Number(body.shipmentRoundId) : null });
+      return delay({ invoice: mockInvoiceDto(row) });
+    },
+    async markSupplierInvoicePaid(id, paidOn) {
+      const user = mockImportTreasuryWrite();
+      const row = mockFindInvoice(id, true);
+      Object.assign(row, { status: 'PAID', paidOn, paidByName: user.name, paidMarkedAt: new Date().toISOString() });
+      return delay({ invoice: mockInvoiceDto(row) });
+    },
+    async undoSupplierInvoicePaid(id) {
+      mockImportTreasuryWrite();
+      const row = mockFindInvoice(id);
+      if (row.status !== 'PAID') fail('ใบแจ้งหนี้นี้ยังไม่ได้ทำเครื่องหมายว่าจ่าย', 409);
+      Object.assign(row, { status: 'OPEN', paidOn: null, paidByName: null, paidMarkedAt: null });
+      return delay({ invoice: mockInvoiceDto(row) });
+    },
+    async cancelSupplierInvoice(id, reason) {
+      const user = mockImportTreasuryWrite();
+      const row = mockFindInvoice(id, true);
+      if (!String(reason ?? '').trim()) fail('กรุณาระบุเหตุผลที่ยกเลิก');
+      Object.assign(row, { status: 'CANCELLED', cancelReason: reason.trim(), cancelledByName: user.name, cancelledAt: new Date().toISOString() });
+      return delay({ invoice: mockInvoiceDto(row) });
+    },
+    async downloadSupplierInvoiceFile(id) {
+      mockImportTreasuryRead();
+      mockFindInvoice(id);
+      return new Blob(['mock supplier invoice'], { type: 'text/plain' });
+    },
+    async factories() {
+      mockImportTreasuryRead();
+      const live = mockFactoryFiles.filter((f) => !f.removedAt).sort((a, b) => b.id - a.id);
+      return delay({
+        items: [...mockFactoryConfigs].sort((a, b) => a.factoryName.localeCompare(b.factoryName)).map((f) => ({
+          id: f.id, name: f.factoryName, country: f.country, creditDays: mockCreditDays[f.id] ?? null,
+          priceList: live.find((x) => x.factoryId === f.id && x.kind === 'PRICE_LIST') ?? null,
+          conditions: live.find((x) => x.factoryId === f.id && x.kind === 'CONDITIONS') ?? null,
+        })),
+      });
+    },
+    async factoryFiles(factoryId) {
+      mockImportTreasuryRead();
+      return delay({ items: mockFactoryFiles.filter((f) => f.factoryId === Number(factoryId) && !f.removedAt).sort((a, b) => b.id - a.id) });
+    },
+    async uploadFactoryFile(factoryId, { kind, file, note, validFrom }) {
+      const user = mockImportTreasuryWrite();
+      if (!mockFactoryConfigs.some((f) => f.id === Number(factoryId))) fail('ไม่พบโรงงานนี้', 404);
+      if (!['PRICE_LIST', 'CONDITIONS'].includes(kind)) fail('ประเภทไฟล์ไม่ถูกต้อง (ไฟล์ราคา หรือ เงื่อนไขการขาย)');
+      const ext = (file?.name ?? '').split('.').pop().toLowerCase();
+      if (!['pdf', 'xlsx', 'xls', 'docx', 'jpg', 'jpeg', 'png', 'gif', 'webp'].includes(ext)) {
+        fail('รองรับเฉพาะไฟล์ PDF, Excel (.xlsx, .xls), Word (.docx) หรือรูปภาพ');
+      }
+      const row = {
+        id: mockFactoryFileSeq++, factoryId: Number(factoryId), kind, fileName: file.name, mimeType: file.type || null,
+        fileSize: file.size ?? null, note: note || null, validFrom: validFrom || null, uploadedById: user.id,
+        uploadedByName: user.name, uploadedAt: new Date().toISOString(), removedAt: null,
+      };
+      mockFactoryFiles.push(row);
+      return delay({ file: row });
+    },
+    async removeFactoryFile(fileId) {
+      mockImportTreasuryWrite();
+      const row = mockFactoryFiles.find((f) => f.id === Number(fileId) && !f.removedAt);
+      if (!row) fail('ไม่พบไฟล์นี้', 404);
+      row.removedAt = new Date().toISOString();
+      return delay(null);
+    },
+    async downloadFactoryFile(fileId) {
+      mockImportTreasuryRead();
+      if (!mockFactoryFiles.some((f) => f.id === Number(fileId) && !f.removedAt)) fail('ไม่พบไฟล์นี้', 404);
+      return new Blob(['mock factory file'], { type: 'text/plain' });
+    },
+  },
   shipmentRounds: {
     async list() {
       const user = requireSession();
-      const mayRead = ['import', 'ceo', 'sales_manager'].includes(user.role)
-        || (user.readAllSales === true && user.role !== 'account');
+      const mayRead = ['import', 'ceo', 'sales_manager'].includes(user.role) || runsImportSteps(user)
+        || (user.readAllSales === true && user.role !== 'account')
+        || (user.role === 'warehouse' && mockIsTripPlanner(user));
       if (!mayRead) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
       mockEnsureMigratedRounds();
       const waiting = mockImportRequests.filter((r) => r.status === 'ISSUED' && mockIrActive(r)).flatMap((ir) => {
@@ -15739,8 +17794,9 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
     },
     async get(id) {
       const user = requireSession();
-      const mayRead = ['import', 'ceo', 'sales_manager'].includes(user.role)
-        || (user.readAllSales === true && user.role !== 'account');
+      const mayRead = ['import', 'ceo', 'sales_manager'].includes(user.role) || runsImportSteps(user)
+        || (user.readAllSales === true && user.role !== 'account')
+        || (user.role === 'warehouse' && mockIsTripPlanner(user));
       if (!mayRead) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
       return delay({ round: mockShipmentDto(mockFindShipment(id)) });
     },
@@ -15753,12 +17809,12 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       const dates = request?.stepDates ?? {};
       for (const [step, date] of Object.entries(dates)) {
         if (!MOCK_IMPORT_REQUEST_STEPS.includes(step) || !date
-          || mockImportRequestStepIndex(step) > mockImportRequestStepIndex(round.importStep)) fail('แก้วันที่ได้เฉพาะขั้นตอนที่รอบนี้ผ่านมาแล้ว', 400);
+          || mockImportRequestStepIndex(step) > mockImportRequestStepIndex(round.importStep)) fail('แก้วันที่ได้เฉพาะขั้นตอนที่รอบนำเข้านี้ผ่านมาแล้ว', 400);
         if (date > mockTodayIso()) fail('วันที่ของขั้นตอนต้องไม่เป็นวันที่ในอนาคต', 400);
       }
-      if ((request?.lotReceipts ?? []).length > 0 && round.importStep !== 'RECEIVED') fail('แก้จำนวนที่ถึงโกดังได้เมื่อรอบถึงโกดังแล้วเท่านั้น', 409);
+      if ((request?.lotReceipts ?? []).length > 0 && round.importStep !== 'RECEIVED') fail('แก้จำนวนที่ถึงโกดังได้เมื่อรอบนำเข้าถึงโกดังแล้วเท่านั้น', 409);
       // null is a real token: a round nobody has saved yet, so a second reader's first save is stale too
-      if (request?.expectedUpdatedAt !== undefined && request.expectedUpdatedAt !== (round.updatedAt ?? null)) fail('มีผู้อื่นแก้ข้อมูลรอบนี้ กรุณาโหลดใหม่', 409);
+      if (request?.expectedUpdatedAt !== undefined && request.expectedUpdatedAt !== (round.updatedAt ?? null)) fail('มีผู้อื่นแก้ข้อมูลรอบนำเข้านี้ กรุณาโหลดใหม่', 409);
       mockApplyReceipts(round, request?.lotReceipts);
       if ((request?.lotReceipts ?? []).length > 0) { // a receipt raised above 0 may complete a deal: the normal rollup runs (ACTIVE deals)
         [...new Set(round.lots.map((l) => l.importRequestId))].forEach((irId) => {
@@ -15785,10 +17841,10 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       const round = mockFindShipment(id);
       const target = request?.targetStep;
       if (!MOCK_IMPORT_REQUEST_STEPS.includes(target)) fail(`ขั้นตอนไม่ถูกต้อง: ${target}`, 400);
-      if (!MOCK_IMPORT_REQUEST_STEPS.includes(request.expectedStep)) fail('ต้องระบุขั้นตอนปัจจุบันของรอบ (expectedStep)', 400);
+      if (!MOCK_IMPORT_REQUEST_STEPS.includes(request.expectedStep)) fail('ต้องระบุขั้นตอนปัจจุบันของรอบนำเข้า (expectedStep)', 400);
       if (request.expectedStep !== round.importStep) fail('ขั้นตอนถูกเปลี่ยนแปลงโดยผู้ใช้อื่น กรุณาโหลดหน้าใหม่', 409);
       if (mockImportRequestStepIndex(target) <= mockImportRequestStepIndex(round.importStep)) {
-        fail('เลื่อนขั้นตอนได้เฉพาะไปข้างหน้าเท่านั้น — แก้ไขข้อมูลของรอบได้ที่ แก้ไข', 409);
+        fail('เลื่อนขั้นตอนได้เฉพาะไปข้างหน้าเท่านั้น — แก้ไขข้อมูลของรอบนำเข้าได้ที่ แก้ไข', 409);
       }
       const eventDate = request.eventDate || mockTodayIso();
       if (eventDate > mockTodayIso()) fail('วันที่ของขั้นตอนต้องไม่เป็นวันที่ในอนาคต', 400);
@@ -15847,7 +17903,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       if (!request.advanceId || request.advanceId !== round.undo.advanceId) fail('การเลื่อนขั้นตอนนี้ถูกเปลี่ยนไปแล้ว จึงเลิกทำไม่ได้', 409);
       if (round.importStep !== expected) fail('ขั้นตอนถูกเปลี่ยนไปแล้ว จึงเลิกทำไม่ได้', 409);
       if (round.undo.byId !== user.id) fail('เลิกทำได้เฉพาะผู้ที่เลื่อนขั้นตอนนี้', 403);
-      if (round.importStep === 'RECEIVED') fail('รับสินค้าเข้าคลังแล้ว เลิกทำไม่ได้ — แก้ไขข้อมูลของรอบที่ แก้ไข', 409);
+      if (round.importStep === 'RECEIVED') fail('รับสินค้าเข้าคลังแล้ว เลิกทำไม่ได้ — แก้ไขข้อมูลของรอบนำเข้าที่ แก้ไข', 409);
       if (Date.now() - round.undo.advancedAt > 30_000) fail('เลยเวลาเลิกทำแล้ว (30 วินาที)', 409);
       const { snapshot } = round.undo;
       round.documents = round.documents.filter((d) => !d.createdByAdvance);
@@ -15867,7 +17923,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       if (!request?.factoryId || !(request.lots ?? []).length || request.lots.includes(null)) fail('เลือกโรงงานและใบขอซื้ออย่างน้อย 1 ใบ', 400);
       if (request.transportMode && !['SEA', 'AIR', 'LAND'].includes(request.transportMode)) fail('ประเภทการขนส่งไม่ถูกต้อง', 400);
       const sample = mockImportRequests.find((r) => r.status === 'ISSUED' && r.factoryId === request.factoryId);
-      if (!sample) fail('ไม่พบใบขอซื้อของโรงงานนี้ที่จัดรอบได้', 409);
+      if (!sample) fail('ไม่พบใบขอซื้อของโรงงานนี้ที่จัดรอบนำเข้าได้', 409);
       const round = {
         id: 0, factoryId: request.factoryId, factoryName: sample.factoryName, source: 'PORTAL', importStep: 'CONTACTED',
         contactedOn: mockTodayIso(), orderedOn: null, pickedUpOn: null, inTransitOn: null,
@@ -15896,7 +17952,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       const round = mockFindShipment(id);
       mockRequireNotLeft(round);
       const lot = round.lots.find((l) => l.lotId === Number(lotId));
-      if (!lot) fail('ไม่พบล็อตในรอบนี้', 404);
+      if (!lot) fail('ไม่พบล็อตในรอบนำเข้านี้', 404);
       const qty = Math.round(Number(request?.qty) * 100) / 100;
       if (!(qty > 0)) fail('จำนวนต้องมากกว่า 0', 400);
       const ir = mockImportRequests.find((r) => r.id === lot.importRequestId);
@@ -15911,7 +17967,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       const round = mockFindShipment(id);
       mockRequireNotLeft(round);
       const lot = round.lots.find((l) => l.lotId === Number(lotId));
-      if (!lot) fail('ไม่พบล็อตในรอบนี้', 404);
+      if (!lot) fail('ไม่พบล็อตในรอบนำเข้านี้', 404);
       const last = round.lots.length === 1;
       if (last) mockRequireDeletable(round);
       const irIds = round.lots.map((l) => l.importRequestId);
@@ -15926,8 +17982,8 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       const user = mockShipmentWrite();
       const round = mockFindShipment(id);
       const lot = round.lots.find((l) => l.lotId === Number(lotId));
-      if (!lot) fail('ไม่พบล็อตในรอบนี้', 404);
-      if (round.importStep !== 'RECEIVED' || lot.receivedQty == null || lot.receivedQty !== 0) fail('คืนเข้ารอจัดรอบได้เฉพาะล็อตที่บันทึกว่าถึงโกดัง 0 ในรอบที่ถึงโกดังแล้ว', 409);
+      if (!lot) fail('ไม่พบล็อตในรอบนำเข้านี้', 404);
+      if (round.importStep !== 'RECEIVED' || lot.receivedQty == null || lot.receivedQty !== 0) fail('คืนเข้ารอจัดรอบนำเข้าได้เฉพาะล็อตที่บันทึกว่าถึงโกดัง 0 ในรอบนำเข้าที่ถึงโกดังแล้ว', 409);
       const irIds = round.lots.map((l) => l.importRequestId);
       const last = round.lots.length === 1;
       const irLine = mockImportRequests.find((r) => r.id === lot.importRequestId)?.items.find((it) => it.id === lot.itemId);
@@ -15944,12 +18000,12 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       const user = mockShipmentWrite();
       const src = mockFindShipment(id);
       const dst = mockFindShipment(request?.toRoundId);
-      if (src === dst) fail('เลือกรอบปลายทาง', 400);
+      if (src === dst) fail('เลือกรอบนำเข้าปลายทาง', 400);
       mockRequireNotLeft(src);
       mockRequireNotLeft(dst);
-      if (!src.factoryId || src.factoryId !== dst.factoryId) fail('ย้ายล็อตได้เฉพาะระหว่างรอบของโรงงานเดียวกัน', 409);
+      if (!src.factoryId || src.factoryId !== dst.factoryId) fail('ย้ายล็อตได้เฉพาะระหว่างรอบนำเข้าของโรงงานเดียวกัน', 409);
       const lot = src.lots.find((l) => l.lotId === Number(lotId));
-      if (!lot) fail('ไม่พบล็อตในรอบนี้', 404);
+      if (!lot) fail('ไม่พบล็อตในรอบนำเข้านี้', 404);
       if (!mockIrActive(mockImportRequests.find((r) => r.id === lot.importRequestId))) {
         fail('งานของใบขอซื้อนี้ไม่ได้อยู่ในสถานะใช้งาน ย้ายล็อตไม่ได้', 409);
       }
@@ -15964,7 +18020,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       return delay({ round: last ? null : mockShipmentDto(src) });
     },
     async addDocument(id, input) {
-      const user = mockShipmentWrite();
+      const user = hasRole('import', 'ceo');
       const round = mockFindShipment(id);
       if (!MOCK_DOCUMENT_KINDS.includes(input?.kind)) fail('ประเภทเอกสารไม่ถูกต้อง', 400);
       const docNo = input.docNo?.trim() || null;
@@ -15977,8 +18033,28 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       });
       return delay({ round: mockShipmentDto(round) });
     },
+    // ShipmentRoundService#addExtraLine / #deleteExtraLine: free text on the round, none of any deal's business.
+    async addExtraLine(id, input) {
+      hasRole('import', 'ceo');
+      const round = mockFindShipment(id);
+      if (round.importStep === 'RECEIVED') fail('รอบนำเข้านี้ถึงโกดังแล้ว เพิ่มหรือลบรายการสินค้าไม่ได้', 409);
+      const description = input?.description?.trim();
+      const unit = input?.unit?.trim();
+      if (!description || !unit) fail('ต้องระบุรายการสินค้าและหน่วย', 400);
+      if (!(Number(input.qty) > 0)) fail('จำนวนต้องมากกว่า 0', 400);
+      round.extraLines = [...(round.extraLines ?? []), { id: mockExtraLineSeq++, description, qty: Number(input.qty), unit }];
+      return delay({ round: mockShipmentDto(round) });
+    },
+    async removeExtraLine(id, lineId) {
+      hasRole('import', 'ceo');
+      const round = mockFindShipment(id);
+      if (round.importStep === 'RECEIVED') fail('รอบนำเข้านี้ถึงโกดังแล้ว เพิ่มหรือลบรายการสินค้าไม่ได้', 409);
+      if (!(round.extraLines ?? []).some((l) => l.id === Number(lineId))) fail('ไม่พบรายการสินค้า', 404);
+      round.extraLines = round.extraLines.filter((l) => l.id !== Number(lineId));
+      return delay({ round: mockShipmentDto(round) });
+    },
     async updateDocument(id, docId, input) {
-      mockShipmentWrite();
+      hasRole('import', 'ceo');
       const round = mockFindShipment(id);
       const doc = round.documents.find((d) => d.id === Number(docId));
       if (!doc) fail('ไม่พบเอกสาร', 404);
@@ -15990,7 +18066,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       return delay({ round: mockShipmentDto(round) });
     },
     async deleteDocument(id, docId) {
-      mockShipmentWrite();
+      hasRole('import', 'ceo');
       const round = mockFindShipment(id);
       if (!round.documents.some((d) => d.id === Number(docId))) fail('ไม่พบเอกสาร', 404);
       round.undo = null;
@@ -15998,7 +18074,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       return delay({ round: mockShipmentDto(round) });
     },
     async attachFile(id, docId, file) {
-      mockShipmentWrite();
+      hasRole('import', 'ceo');
       const round = mockFindShipment(id);
       const doc = round.documents.find((d) => d.id === Number(docId));
       if (!doc) fail('ไม่พบเอกสาร', 404);
@@ -16008,7 +18084,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       return delay({ round: mockShipmentDto(round) });
     },
     async removeFile(id, docId) {
-      mockShipmentWrite();
+      hasRole('import', 'ceo');
       const round = mockFindShipment(id);
       const doc = round.documents.find((d) => d.id === Number(docId));
       if (!doc?.fileName) fail('ไม่พบไฟล์', 404);
@@ -16018,17 +18094,84 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       return delay({ round: mockShipmentDto(round) });
     },
     async downloadFile(id, docId) {
-      mockShipmentWrite();
+      hasRole('import', 'ceo');
       const doc = mockFindShipment(id).documents.find((d) => d.id === Number(docId));
       if (!doc?.fileName) fail('ไม่พบไฟล์', 404);
       return new Blob(['mock factory document'], { type: 'text/plain' });
     },
   },
   storedImportRequests: {
+    // IrLineCodeService#correct (V293): in place, same number / step / rounds; the old code is kept with who and when.
+    async correctCode(lineId, rawCode) {
+      const user = requireSession();
+      const ir = mockImportRequests.find((r) => r.items.some((i) => String(i.id) === String(lineId)));
+      const ticket = ir?.ticketId == null ? null : findTicketRaw(ir.ticketId);
+      const runsImport = runsImportSteps(user);
+      if (!runsImport && !(ir?.status === 'DRAFT' && ticket && isSalesOwner(ticket, user))) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
+      if (!ir) fail('ไม่พบรายการนี้ในใบขอซื้อ', 404);
+      const code = mockCleanCode(rawCode);
+      if (ir.status === 'SUPERSEDED') fail('ใบขอซื้อฉบับนี้ถูกแทนที่แล้ว แก้ไขไม่ได้', 409);
+      const line = ir.items.find((i) => String(i.id) === String(lineId));
+      const now = new Date().toISOString();
+      const old = line.code;
+      const source = (ticket?.items ?? []).find((i) => i.id === line.ticketItemId);
+      if (old === code && !(source && mockCodeMissing(source))) return delay({ emailUpdated: true });
+      Object.assign(line, { code, previousCode: old, codeChangedByName: user.name, codeChangedAt: now });
+      if (source) source.irCode = { ...source.irCode, code, savedByName: user.name, savedAt: now };
+      if (ir.status !== 'ISSUED' || !ticket) return delay({ emailUpdated: true });
+      pushEvent(ticket, user, 'IMPORT_STEP_ADVANCED', null, null, `แก้รหัสสินค้าในใบขอซื้อ ${ir.docNumber}: ${old} → ${code}`);
+      if (ir.emailSentAt || !ir.emailBody) return delay({ emailUpdated: true });
+      const had = String(ir.emailBody ?? '').includes(old);
+      ir.emailBody = String(ir.emailBody ?? '').replaceAll(old, code);
+      return delay({ emailUpdated: had });
+    },
+    // IrLineCodeService#save: whoever may issue the IR; import inside its scope or when sales asked.
+    async saveLineCodes(ticketId, codes) {
+      const user = requireSession();
+      const ticket = findTicketRaw(Number(ticketId));
+      const lines = mockLinesToOrder(ticket).map((l) => l.item);
+      const asked = lines.some((i) => i.irCode?.askedAt);
+      const importSide = runsImportSteps(user) && (user.role !== 'import' || importListScopeIncludes(ticket) || asked);
+      if (!importSide && !isSalesOwner(ticket, user)) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
+      requireActive(ticket);
+      const wanted = (codes ?? []).map((c) => {
+        const item = lines.find((i) => String(i.id) === String(c.ticketItemId));
+        if (!item) fail('รายการเปลี่ยนไปแล้ว กรุณาเปิดหน้านี้ใหม่แล้วใส่รหัสอีกครั้ง', 409);
+        return { item, code: mockCleanCode(c.code) };
+      });
+      wanted.forEach(({ item, code }) => {
+        const asker = mockCodeMissing(item) ? item.irCode?.askedById : null;
+        item.irCode = { ...item.irCode, code, savedByName: user.name, savedAt: new Date().toISOString() };
+        if (asker != null && asker !== user.id) {
+          addNotification(asker, ticket.id, ticket.code, 'IMPORT_CODE_FILLED',
+            `${user.name} ใส่รหัสสินค้าที่ขอไว้แล้ว: ${mockLineName(item)} → ${code}`, `/tickets/${ticket.id}`);
+        }
+      });
+      return delay({ lineCodes: mockLineCodes(ticket) });
+    },
+    // IrLineCodeService#ask: only whoever may issue the IR; a second ask sends nothing.
+    async askLineCodes(ticketId, ticketItemIds) {
+      const ticket = findTicketRaw(Number(ticketId));
+      const user = requireOwningRepOrCeo(ticket);
+      requireActive(ticket);
+      const lines = mockLinesToOrder(ticket).map((l) => l.item);
+      const asked = [];
+      (ticketItemIds ?? []).forEach((id) => {
+        const item = lines.find((i) => String(i.id) === String(id));
+        if (!item) fail('รายการเปลี่ยนไปแล้ว กรุณาเปิดหน้านี้ใหม่', 409);
+        if (!mockCodeMissing(item) || item.irCode?.askedAt) return;
+        item.irCode = { ...item.irCode, askedById: user.id, askedByName: user.name, askedAt: new Date().toISOString() };
+        asked.push(mockLineName(item));
+      });
+      if (asked.length > 0) {
+        db.users.filter((u) => u.role === 'import').forEach((u) => addNotification(u.id, ticket.id, ticket.code, 'IMPORT_CODE_REQUESTED',
+          `${user.name} ขอรหัสสินค้า ${asked.length} รายการ: ${asked.join(', ')}`, `/import/deals/${ticket.id}`));
+      }
+      return delay({ lineCodes: mockLineCodes(ticket) });
+    },
     // IrLineLinkService#link: import/CEO give an unlinked IR line its deal line; a second identical call changes nothing.
     async linkLine(lineId, ticketItemId) {
-      const user = requireSession();
-      if (!['import', 'ceo'].includes(user.role)) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
+      const user = requireImportSteps();
       const ir = mockImportRequests.find((r) => r.items.some((i) => String(i.id) === String(lineId)));
       const line = ir?.items.find((i) => String(i.id) === String(lineId));
       if (!line || ir.ticketId == null) fail('ไม่พบรายการในใบขอซื้อของงาน', 404);
@@ -16047,22 +18190,12 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       return delay({ linked: true });
     },
     async createDrafts(ticketId, request) {
+      if (findTicketRaw(Number(ticketId)).noOrderReceipt) fail('งานนี้บันทึกว่าสินค้าถึงแล้วโดยไม่ต้องสั่งซื้อ จึงออกใบขอซื้อไม่ได้', 409);
       const ticket = findTicketRaw(Number(ticketId));
       const user = requireOwningRepOrCeo(ticket);
       requireActive(ticket);
       mockEnsureOrderConfirmed(ticket, null, user); // an old deal's order is confirmed by its first IR
-      if (dealStageIndex(ticket.salesStage) < dealStageIndex('ORDER_RECEIVED')) {
-        fail('สร้างใบขอซื้อได้หลังจากยืนยันคำสั่งซื้อแล้ว (ORDER_RECEIVED) เท่านั้น', 409);
-      }
-      // ImportRequestService.procurementSourceAwaitingRep: an old deal must press จัดซื้อสินค้า first.
-      if (ticket.legacyStockSource === true && !ticket.procurementDecidedAt && procurementDecisionOpen(ticket)) {
-        fail('กด "จัดซื้อสินค้า" เพื่อเลือกที่มาสินค้าก่อนออกใบขอซื้อ (IR)', 409);
-      }
-      // Payment gate FIRST (same predicate as issue() below), before any prompt-producing check.
-      if (!(['DEPOSIT_NOTICE_ISSUED', 'DEPOSIT_PAID', 'AWAITING_FINAL_PAYMENT', 'FULLY_PAID'].includes(ticket.paymentStatus)
-        || (depositBypassesNotice(ticket) && ticket.paymentStatus === 'CUSTOMER_CONFIRMED'))) {
-        fail('ออกใบขอซื้อ (IR) ได้เฉพาะเมื่อรับชำระมัดจำแล้ว (หรือได้รับการยกเว้นมัดจำ) เท่านั้น', 409);
-      }
+      mockAutoConfirmOrder(ticket, user);
       // Supplied per-factory lead times: 400 on a bad value, before anything is written.
       const suppliedLeadTimes = new Map();
       for (const lt of request?.leadTimes ?? []) {
@@ -16074,6 +18207,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       }
       const suppliedFor = (g) => suppliedLeadTimes.get(String(g.factoryName).trim().replace(/\s+/g, ' ').toLowerCase());
       mockApplyItemFactoryChoices(ticket, request);
+      mockRefuseMissingCodes(mockLinesToOrder(ticket).filter(({ item }) => mockCodeMissing(item)).map(({ item }) => mockLineName(item)));
       const groups = mockResolveFactoryGroups(ticket, request);
       if (groups.length === 0) {
         fail('งานนี้ไม่มีรายการที่ต้องออกใบขอซื้อ (ยังไม่มีรายการสินค้า หรือครอบคลุมจากสต็อกทั้งหมด)', 409);
@@ -16135,6 +18269,8 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       const ticket = findTicketRaw(Number(ticketId));
       const user = requireSession();
       requireStoredIrRead(ticket, user);
+      // The create confirms the order first and makes the lines, so there is nothing to name yet.
+      if (mockAwaitsConfirm(ticket)) return delay({ hasUncoveredFactories: true, uncoveredFactoryNames: [], splitPreview: null, lineCodes: mockLineCodes(ticket) });
       // Mirrors ImportRequestService#coverage: read-only; an unresolved/unknown factory
       // (the resolver refuses without a country for a new name) counts as uncovered; only a live row covers.
       let hasUncoveredFactories = true;
@@ -16147,7 +18283,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
         hasUncoveredFactories = uncovered.length > 0;
         uncoveredFactoryNames = uncovered.map((g) => g.factoryName);
       } catch { /* unresolved factory -> uncovered (no names in the mock) */ }
-      return delay({ hasUncoveredFactories, uncoveredFactoryNames, splitPreview: mockSplitPreview(ticket, user, itemFactories) });
+      return delay({ hasUncoveredFactories, uncoveredFactoryNames, splitPreview: mockSplitPreview(ticket, user, itemFactories), lineCodes: mockLineCodes(ticket) });
     },
     async get(id) {
       const row = findStoredImportRequestRaw(id);
@@ -16209,12 +18345,15 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       return delay({ importRequest: mockImportRequestDto(row) });
     },
     async issue(id, request) {
+      const draftTicketId = mockImportRequests.find((r) => r.id === Number(id))?.ticketId;
+      if (draftTicketId != null && findTicketRaw(draftTicketId).noOrderReceipt) fail('งานนี้บันทึกว่าสินค้าถึงแล้วโดยไม่ต้องสั่งซื้อ จึงออกใบขอซื้อไม่ได้', 409);
       const row = findStoredImportRequestRaw(id);
       const ticket = findTicketRaw(row.ticketId);
       const user = requireOwningRepOrCeo(ticket);
       requireActive(ticket);
       if (row.status !== 'DRAFT') fail('ใบขอซื้อฉบับนี้ออกเลขไปแล้ว', 409);
       if (row.items.length === 0) fail('ใบขอซื้อยังไม่มีรายการสินค้า', 409);
+      mockRefuseMissingCodes(mockImportRequestDto(row).items.filter((i) => i.codeMissing).map((i) => mockLineName(i)));
       // Mirrors ImportRequestService.issue: a draft naming a line that is now covered from stock is refused.
       if (row.items.some((it) => {
         const ti = (ticket.items ?? []).find((i) => Number(i.id) === Number(it.ticketItemId));
@@ -16225,30 +18364,15 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       if (row.leadTimeMinDays == null || row.leadTimeMaxDays == null) {
         fail(`กรุณาระบุระยะเวลานำเข้า (วัน) ของโรงงาน ${row.factoryName}`, 409);
       }
-      // Widened payment gate: the stored per-factory path accepts ANY status at or after
-      // deposit-ready, so a later factory or a revision is not blocked once the customer has paid
-      // further. A deal with no deposit at all is still refused.
-      //
-      // The bypass branch must NOT accept paymentStatus == null: that is MORE PERMISSIVE than the
-      // real gate — TicketService#requireImportRequestIssuable's comment is explicit that "null is
-      // no longer treated as 'deposit bypassed' here — null may only ever advance to
-      // CUSTOMER_CONFIRMED, so a bypass-policy deal must have actually reached CUSTOMER_CONFIRMED
-      // (via confirmCustomer) before an IR can issue." A mock more permissive than production is
-      // the dangerous direction (CLAUDE.md).
-      const depositReadyOrLater = ['DEPOSIT_NOTICE_ISSUED', 'DEPOSIT_PAID', 'AWAITING_FINAL_PAYMENT', 'FULLY_PAID'].includes(ticket.paymentStatus)
-        || (depositBypassesNotice(ticket) && ticket.paymentStatus === 'CUSTOMER_CONFIRMED');
-      // Gated on the deposit ALONE (mirrors TicketService#requireImportRequestIssuable).
-      if (!depositReadyOrLater) {
-        fail('ออกใบขอซื้อ (IR) ได้เฉพาะเมื่อรับชำระมัดจำแล้ว (หรือได้รับการยกเว้นมัดจำ) เท่านั้น', 409);
-      }
       const override = request?.docNumber?.trim() || null;
       if (override && mockImportRequests.some((r) => r.docNumber === override)) {
         fail(`เลขที่ใบขอซื้อ ${override} ถูกใช้แล้ว`, 409);
       }
       const today = new Date().toISOString().slice(0, 10);
-      const thaiYear = String(new Date().getFullYear() + 543).slice(-2);
-      const seqForYear = mockImportRequests.filter((r) => r.docNumber?.startsWith(`IR${thaiYear}`)).length + 1;
-      const docNumber = override || `IR${thaiYear}${String(seqForYear).padStart(3, '0')}`;
+      const yy = String(new Date().getFullYear()).slice(-2);
+      let seqForYear = mockImportRequests.filter((r) => r.docNumber?.startsWith(`IR${yy}`)).length;
+      let docNumber = override;
+      while (!docNumber || (!override && mockImportRequests.some((r) => r.docNumber === docNumber))) docNumber = `IR${yy}${String(++seqForYear).padStart(3, '0')}`;
 
       // The predecessor this issue supersedes (this row's OWN previous version, if any) carries its progress step
       // and first-issue date forward — mirrors lockIssuedPredecessor.
@@ -16328,7 +18452,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       return delay({ status: 'deleted' });
     },
     async advanceStep(id, request) {
-      const user = hasRole('import', 'ceo');
+      const user = requireImportSteps();
       const row = findStoredImportRequestRaw(id);
       const ticket = findTicketRaw(row.ticketId);
       requireActive(ticket);
@@ -16351,8 +18475,8 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       mockEnsureMigratedRounds();
       const itsRounds = mockShipmentRounds.filter((r) => r.lots.some((l) => l.importRequestId === row.id));
       const soleRound = mockSoleWholeRound(row, itsRounds);
-      if (itsRounds.length > 0 && !soleRound) fail('ใบขอซื้อนี้อยู่ในรอบขนส่งร่วมหรือแบ่งล็อต กรุณาเลื่อนขั้นตอนที่รอบขนส่ง', 409);
-      if (target === 'RECEIVED' && (!soleRound || soleRound.source === 'PORTAL')) fail('กรุณาเลื่อนไปถึงโกดังที่หน้ารอบขนส่ง', 409);
+      if (itsRounds.length > 0 && !soleRound) fail('ใบขอซื้อนี้อยู่ในรอบนำเข้าร่วมหรือแบ่งล็อต กรุณาเลื่อนขั้นตอนที่รอบนำเข้า', 409);
+      if (target === 'RECEIVED' && (!soleRound || soleRound.source === 'PORTAL')) fail('กรุณาเลื่อนไปถึงโกดังที่หน้ารอบนำเข้า', 409);
       const fromLabel = MOCK_IMPORT_REQUEST_STEP_LABELS_TH[row.importStep] ?? row.importStep ?? '—';
       const toLabel = MOCK_IMPORT_REQUEST_STEP_LABELS_TH[target] ?? target;
       // The round carries the step (the IR's own step is derived from it): moved, or created at the target.
@@ -16410,7 +18534,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
     // Mirrors ImportRequestService#undoStep (V216): advance's role gate, actor-only, the step it set, within 30 s,
     // one level, never RECEIVED. The undo is logged as IMPORT_STEP_ADVANCED with a เลิกทำ message.
     async undoStep(id, request) {
-      const user = hasRole('import', 'ceo');
+      const user = requireImportSteps();
       const expected = request?.expectedStep;
       if (!MOCK_IMPORT_REQUEST_STEPS.includes(expected)) fail('ต้องระบุขั้นตอนที่จะเลิกทำ', 400);
       const row = findStoredImportRequestRaw(id);
@@ -16441,7 +18565,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       return delay({ importRequest: mockImportRequestDto(row) });
     },
     async setLeadTime(id, request) {
-      const user = hasRole('import', 'ceo');
+      const user = requireImportSteps();
       void user;
       const row = findStoredImportRequestRaw(id);
       const ticket = findTicketRaw(row.ticketId);
@@ -16501,15 +18625,12 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       void copy;
       fail('สร้างไฟล์ใบขอซื้อไม่รองรับในโหมดทดสอบ (mock) — ต้องใช้เซิร์ฟเวอร์จริง', 501);
     },
-    // "กำหนดวันที่ต้องการของ" on the DEAL — sales(owner)/ceo, stage >= ORDER_RECEIVED.
+    // "กำหนดวันที่ต้องการของ" on the DEAL — sales(owner)/ceo, any stage.
     async setRequiredByNote(ticketId, request) {
       const ticket = findTicketRaw(Number(ticketId));
       const user = requireSession();
       if (user.role !== 'ceo' && !(user.role === 'sales' && isSalesOwner(ticket, user))) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403); // REQUIRED_BY_ROLES = {sales, ceo}
       requireActive(ticket);
-      if (dealStageIndex(ticket.salesStage) < dealStageIndex('ORDER_RECEIVED')) {
-        fail('ระบุกำหนดวันที่ต้องการของได้หลังจากยืนยันคำสั่งซื้อแล้ว', 409);
-      }
       ticket.requiredByNote = request?.requiredByNote?.trim() || null;
       return delay({ status: 'saved' });
     },
@@ -16547,6 +18668,16 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
     // PricingRequestCreateModal's fuzzy catalog fallback look safe under mocks while the real
     // `LIMIT :limit` could hand it a truncated, factory-alphabetical slice). Ordered the same way
     // CatalogRepository orders: f.name, then collection, then productCode.
+    async codes(q) {
+      requireSession();
+      const lower = String(q ?? '').trim().toLowerCase();
+      if (!lower) return delay({ items: [] });
+      return delay({
+        items: mockProductPrices
+          .filter((p) => p.productCode && [p.productCode, p.collection, p.productName, p.color, p.surface, p.factoryName].some((v) => (v ?? '').toLowerCase().includes(lower)))
+          .map((p) => ({ code: p.productCode, collection: p.collection, color: p.color, size: p.sizeRaw, factory: p.factoryName })),
+      });
+    },
     async prices(q, factoryId, limit) {
       requireSession();
       const lower = (q ?? '').toLowerCase();
@@ -16724,6 +18855,13 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       if (!['ceo', 'sales_manager'].includes(user.role)) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
       return delay(mockAnalyticsMetrics);
     },
+    // Mirrors SalesErpRepository (GET /api/sales-analytics/erp): a fixed synthetic response with the approved
+    // prototype's figures. The real figures are computed in SQL; the mock does not reimplement them.
+    async erp() {
+      const user = requireSession();
+      if (!['ceo', 'sales_manager'].includes(user.role)) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
+      return delay({ ...ERP_INSIGHT, asOf: new Date().toISOString() });
+    },
   },
 
   // Mirrors PeopleInsightsService with the synthetic PEOPLE_FIXTURE. The role gate (ceo/hr only: the mock has no team
@@ -16769,6 +18907,10 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
     },
     // Mirrors SalesBoardService.teamBoard: SalesBoardRepository.activeDealsAllReps (every rep's ACTIVE, non-CLOSED_PAID
     // deal, ORDER BY last_touched_at, ticket_id — mockBoardDeals already sorts so), sales_manager / ceo / read-all flag holder.
+    // Mirrors SalesBoardController#weeklyReport: sales own only, sales_manager / ceo the team or one `ownerId`'s report.
+    async weeklyReport({ week, ownerId } = {}) {
+      return delay(mockWeeklyReport(requireSession(), { week, ownerId }));
+    },
     async teamBoard() {
       const user = requireSession();
       if (!['sales_manager', 'ceo'].includes(user.role) && !holdsReadAllSalesGrant(user)) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
@@ -17434,6 +19576,215 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
   // Mirrors FinanceDealController + FinanceDealService (finance/): GET /api/finance/deals/{id} (incl.
   // money.amountPayableExVat, commissionInvoice and the RECORD_INVOICE action) and the money actions under it
   // (H1 lockdown), for `account` and `ceo` ONLY.
+  // Mirrors CreditNoteService (shapes only; the server decides who may and the amounts it accepts).
+  creditNotes: {
+    async list(ticketId) {
+      const user = requireSession();
+      return delay({
+        creditNotes: mockCreditNotes.filter((n) => n.ticketId === Number(ticketId)), invoices: [],
+        refundable: mockRefundable(Number(ticketId)),
+        vatPercent: mockCreditVatPercent(Number(ticketId)), canManage: user.role === 'account',
+      });
+    },
+    async create(ticketId, body) {
+      const user = requireSession();
+      const lines = body.lines.map((l) => ({ ...l, amount: Number(l.quantity) * Number(l.unitPrice) }));
+      const netAmount = lines.reduce((sum, l) => sum + l.amount, 0);
+      const vatAmount = Math.round(netAmount * mockCreditVatPercent(Number(ticketId))) / 100;
+      const creditNote = {
+        ...body, id: mockCreditNotes.length + 1, ticketId: Number(ticketId), docNumber: `CN6900${mockCreditNotes.length + 1}`,
+        status: 'ISSUED', lines, netAmount, vatAmount, totalAmount: netAmount + vatAmount, refundedAmount: 0,
+        createdByName: user.name ?? null, createdAt: new Date().toISOString(), cancelReason: null,
+      };
+      mockCreditNotes.push(creditNote);
+      return delay({ creditNote });
+    },
+    async cancel(id, reason) {
+      requireSession();
+      const creditNote = Object.assign(mockCreditNotes.find((n) => n.id === Number(id)), { status: 'CANCELLED', cancelReason: reason });
+      return delay({ creditNote });
+    },
+    async refund(id, { amount, refundedOn }) {
+      const user = requireSession();
+      const creditNote = mockCreditNotes.find((n) => n.id === Number(id));
+      creditNote.refundedAmount += Number(amount);
+      db.paymentReceipts.push({
+        receiptId: Math.max(0, ...db.paymentReceipts.map((r) => r.receiptId)) + 1, ticketId: creditNote.ticketId,
+        kind: 'ADJUSTMENT', amount: Number(amount), currency: 'THB',
+        receivedAt: refundedOn ? new Date(`${refundedOn}T12:00:00+07:00`).toISOString() : new Date().toISOString(),
+        recordedById: user.id, recordedByName: user.name, note: `คืนเงินตามใบลดหนี้ ${creditNote.docNumber}`,
+        depositNoticeId: null, receiptRef: null, createdAt: new Date().toISOString(), source: 'MANUAL', customerName: null,
+      });
+      return delay({ creditNote });
+    },
+    fileUrl: (id) => `/api/credit-notes/${id}/file`,
+  },
+  paymentSlips: {
+    async list({ ticketId, status } = {}) {
+      requireSession();
+      return delay({ slips: mockSlips.filter((s) => (ticketId == null || s.ticketId === Number(ticketId)) && (!status || s.status === status)).map(mockSlipView) });
+    },
+    async openDeals(q = '') {
+      requireSession();
+      const deals = db.tickets
+        .filter((t) => t.paymentStatus && t.paymentStatus !== 'FULLY_PAID' && `${t.code} ${t.customerName ?? ''}`.includes(q))
+        .slice(0, 20)
+        .map((t) => ({ ticketId: t.id, code: t.code, customerName: t.customerName ?? null, projectName: t.projectName ?? null, amountDue: null }));
+      return delay({ deals });
+    },
+    async missing() {
+      requireSession();
+      return delay({ receipts: [] });
+    },
+    async submit({ ticketId, file, amount, transferDate, note, invoiceNumber }) {
+      const user = requireSession();
+      const ticket = findTicketRaw(Number(ticketId));
+      const invoice = (invoiceNumber ?? '').trim();
+      // PaymentSlipService#submit: an invoice number must be a live invoice of this deal
+      if (invoice && !mockDeliveryRequests.some((r) => r.ticketId === ticket.id && r.invoice?.number === invoice)) fail('ไม่พบใบกำกับภาษีนี้ในงาน', 400);
+      const slip = mockPushSlip(ticket, user, { amount: Number(amount), transferDate, note, fileName: file?.name ?? 'slip.jpg', mimeType: file?.type ?? 'image/jpeg', sourceInvoiceNumber: invoice || null });
+      return delay({ slip });
+    },
+    fileUrl: (id, inline = false) => `/api/payment-slips/${id}/file${inline ? '?inline=true' : ''}`,
+    async sendBack(id, reason) { hasMoneyRecorder(); return mockSetSlip(id, 'RETURNED', reason); },
+    async withdraw(id) { return mockSetSlip(id, 'WITHDRAWN'); },
+    // PaymentSlipService#editAmount: the sender while PENDING / RETURNED / CONFIRMED, a money recorder once CONFIRMED.
+    async editAmount(id, amount) {
+      const user = requireSession();
+      const slip = mockSlips.find((s) => s.id === Number(id));
+      if (!slip) fail('ไม่พบสลิป', 404);
+      const sender = slip.submittedById === (user.employeeId ?? user.id);
+      const recorder = isMockMoneyRecorder(user);
+      if (!sender && !recorder) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
+      const open = ['PENDING', 'RETURNED'].includes(slip.status);
+      if (slip.status !== 'CONFIRMED' && !(open && sender)) {
+        fail(open ? 'สลิปนี้ยังรอยืนยัน ให้ผู้ส่งแก้ยอด หรือยืนยันตามยอดที่รับจริง' : 'แก้ยอดสลิปนี้ไม่ได้แล้ว กรุณาโหลดใหม่', 409);
+      }
+      const value = round2(Number(amount));
+      if (!(value > 0)) fail('กรอกยอดเงินในสลิปให้ถูกต้อง', 400);
+      if (!mockChangeSlipAmount(slip, value, user, sender ? 'SENDER' : 'RECORDER')) fail('ยอดเท่าเดิม ไม่มีอะไรต้องแก้', 400);
+      return delay({ slip: mockSlipView(slip) });
+    },
+    async link(id, receiptId) {
+      hasMoneyRecorder();
+      void receiptId;
+      return mockSetSlip(id, 'CONFIRMED');
+    },
+  },
+  // Mirrors SalesDocumentsController + SalesDocumentsService (salesdocuments/): read only, account, ceo, and the
+  // MANAGE_ALL_SALES_DOCUMENTS holder in a sales role. Money state mirrors SalesDocumentsRepository#taxInvoices.
+  salesDocuments: {
+    async taxInvoices({ from, to, q } = {}) {
+      requireMockSalesDocuments();
+      const rows = mockDeliveryRequests.filter((r) => r.invoice?.number).map((r) => {
+        const ticket = db.tickets.find((t) => t.id === r.ticketId);
+        const slip = [...mockSlips].reverse().find((s) => s.ticketId === r.ticketId && s.sourceInvoiceNumber === r.invoice.number && s.status !== 'WITHDRAWN');
+        const state = r.invoice.receiptId != null || slip?.status === 'CONFIRMED' ? 'PAID'
+          : slip?.status === 'PENDING' ? 'SLIP_WAITING' : slip?.status === 'RETURNED' ? 'SLIP_SENT'
+            : r.invoice.paymentState === 'AFTER_DELIVERY' ? 'PAY_AFTER_DELIVERY' : r.invoice.paymentState === 'BILLING' ? 'BILLING' : null;
+        return {
+          kind: 'IV', number: r.invoice.number, ticketId: r.ticketId, ticketCode: ticket?.code ?? '', customerName: ticket?.customerName ?? null,
+          roundNo: r.roundNo ?? null, date: r.invoice.date ?? null, amount: r.invoice.total ?? null, moneyState: state, fileId: r.invoice.attachmentId ?? null,
+          ownerId: ticket?.createdById ?? null, ownerName: ticket?.createdByName ?? null,
+        };
+      });
+      // AI rows (S9): an ISSUED notice or remaining invoice holding an AI number; aiAwaitingMoney is the same flag the lists use.
+      [...mockDepositNotices.map((d) => [d, d.totalPayable]), ...mockRemainingInvoices.map((d) => [d, d.grandTotal])]
+        .filter(([d]) => d.aiNumber && d.status === 'ISSUED').forEach(([d, amount]) => {
+          const ticket = db.tickets.find((t) => t.id === d.ticketId);
+          rows.push({
+            kind: 'AI', number: d.aiNumber, ticketId: d.ticketId, ticketCode: ticket?.code ?? '', customerName: d.customerName ?? ticket?.customerName ?? null,
+            roundNo: null, date: d.aiDate ?? null, amount: amount ?? null, moneyState: d.aiAwaitingMoney ? 'AI_WAITING' : 'PAID', fileId: d.aiAttachmentId ?? null,
+            ownerId: ticket?.createdById ?? null, ownerName: ticket?.createdByName ?? null,
+          });
+        });
+      return delay({ rows: mockSalesDocumentRows(rows, { from, to, q }, 'date', 'number') });
+    },
+    // Mirrors SalesDocumentsRepository#money (request #136; the receipt rows are its RECEIPT_SELECT): every receipt plus every AI / IV recorded but not paid, with the same
+    // status, count and order rules. The due date is derivePaymentFields (this mock's stand-in for TicketRepository#paymentDueStates);
+    // a deposit AI never has one. MOCK_MONEY_UNPAID_DEMO adds the unpaid kinds the seed alone lacks.
+    async money({ from, to, q, docType, status } = {}) {
+      requireMockSalesDocuments();
+      const today = mockTodayIso();
+      const ticketOf = (id) => db.tickets.find((t) => t.id === id);
+      const irOf = (id) => mockImportRequests.filter((r) => r.ticketId === id && r.status === 'ISSUED' && r.docNumber).map((r) => r.docNumber);
+      const base = { receiptKind: null, receivedAt: null, dueDate: null, overdue: false, moneyState: null, receiptId: null, docCode: null, expressDoneAt: null, expressDoneByName: null, fileId: null,
+        docDate: null, noticeKind: null, noticeId: null, aiNumber: null, aiDate: null, aiAttachmentId: null, quotationId: null, outsidePortal: false };
+      const line = (ticketId, extra) => {
+        const ir = irOf(ticketId);
+        return { ...base, ticketId, ticketCode: ticketOf(ticketId)?.code ?? '', customerName: ticketOf(ticketId)?.customerName ?? null, irNumber: ir[0] ?? null, irCount: ir.length, ...extra };
+      };
+      const receipts = (db.paymentReceipts ?? []).filter((r) => ['DEPOSIT', 'BALANCE'].includes(r.kind) && (r.currency ?? 'THB') === 'THB').map((r) => {
+        // RECEIPT_SELECT: DEPOSIT takes the deal's ISSUED notice, BALANCE the paid round's IV and that round's ISSUED remaining invoice.
+        const round = r.kind === 'BALANCE' ? mockDeliveryRequests.find((d) => d.invoice?.receiptId === r.receiptId
+          || mockSlips.some((s) => s.receiptId === r.receiptId && s.status === 'CONFIRMED' && s.ticketId === d.ticketId && s.sourceInvoiceNumber === d.invoice?.number)) : null;
+        const notice = r.kind === 'DEPOSIT'
+          ? [...mockDepositNotices].filter((d) => d.ticketId === r.ticketId && d.status === 'ISSUED')
+            .sort((a, b) => (b.id === r.depositNoticeId) - (a.id === r.depositNoticeId) || (b.version ?? 0) - (a.version ?? 0) || b.id - a.id)[0]
+          : [...mockRemainingInvoices].reverse().find((d) => d.ticketId === r.ticketId && d.status === 'ISSUED' && (d.deliveryRequestId ?? null) === (round?.id ?? null));
+        const iv = round?.invoice?.number ? round.invoice : null;
+        const ai = notice?.aiNumber ?? null;
+        const number = iv ? iv.number : ai;
+        const governing = number ? null : mockGoverningQuotationForDepositNotice(r.ticketId);
+        // RECEIPT_SELECT outside_deposit: a deposit with no notice on a job whose deposit was taken before the portal.
+        const outsidePortal = r.kind === 'DEPOSIT' && !notice && mockDepositTakenOutside(ticketOf(r.ticketId));
+        return line(r.ticketId, {
+          rowType: 'RECEIPT', outsidePortal, status: number || r.expressDoneAt || outsidePortal ? 'COMPLETE' : 'AWAITING_NUMBER', docType: iv ? 'IV' : ai ? 'AI' : 'QT',
+          docNumber: number ?? governing?.quotation.number ?? null, quotationId: governing?.quotation.id ?? null, quotationLegacy: governing ? governing.legacy : null,
+          fileId: iv?.attachmentId ?? null, receiptKind: r.kind, amount: r.amount,
+          date: String(r.receivedAt).slice(0, 10), receivedAt: r.receivedAt, receiptId: r.receiptId, docCode: r.receiptRef ?? null,
+          expressDoneAt: r.expressDoneAt ?? null, expressDoneByName: r.expressDoneByName ?? null,
+          docDate: iv ? (iv.date ?? null) : (ai ? (notice.aiDate ?? null) : null),
+          noticeKind: notice ? (r.kind === 'DEPOSIT' ? 'deposit' : 'remaining') : null, noticeId: notice?.id ?? null,
+          aiNumber: ai, aiDate: notice?.aiDate ?? null, aiAttachmentId: notice?.aiAttachmentId ?? null,
+        });
+      });
+      const unpaid = (await api.salesDocuments.taxInvoices({})).rows.filter((r) => r.moneyState !== 'PAID').map((r) => {
+        const deposit = r.kind === 'AI' && mockDepositNotices.some((d) => d.aiNumber === r.number);
+        const due = deposit ? null : derivePaymentFields(ticketOf(r.ticketId));
+        return line(r.ticketId, {
+          rowType: 'DOCUMENT', status: 'AWAITING_MONEY', docType: r.kind, docNumber: r.number, amount: r.amount, date: r.date, moneyState: r.moneyState, fileId: r.fileId,
+          dueDate: due?.paymentDueDate ?? null, overdue: Boolean(due?.overdue),
+          noticeKind: r.kind === 'AI' ? (deposit ? 'deposit' : 'remaining') : null,
+        });
+      });
+      const demo = MOCK_MONEY_UNPAID_DEMO.map((d) => {
+        const dueDate = d.dueIn == null ? null : mockAddDaysIso(today, d.dueIn);
+        return line(d.ticketId, {
+          rowType: 'DOCUMENT', status: 'AWAITING_MONEY', docType: d.docType, docNumber: d.docNumber, amount: d.amount, date: mockAddDaysIso(today, d.dateDays),
+          dueDate, overdue: dueDate != null && today > dueDate, irNumber: d.irNumber, irCount: d.irCount, noticeKind: d.noticeKind ?? null, fileId: d.fileId ?? null,
+        });
+      });
+      const needle = (q ?? '').trim().toLowerCase();
+      const rows = [...receipts, ...unpaid, ...demo]
+        .filter((r) => (!from || (r.date ?? '') >= from) && (!to || (r.date ?? '') <= to) && (!docType || r.docType === docType))
+        .filter((r) => !needle || [r.customerName, r.ticketCode, r.docNumber, r.docCode, ...irOf(r.ticketId), r.irNumber].some((v) => String(v ?? '').toLowerCase().includes(needle)));
+      const waiting = rows.filter((r) => r.status === 'AWAITING_MONEY');
+      const todays = receipts.filter((r) => r.date === today);
+      const counts = {
+        all: rows.length, awaitingNumber: rows.filter((r) => r.status === 'AWAITING_NUMBER').length, awaitingMoney: waiting.length,
+        complete: rows.filter((r) => r.status === 'COMPLETE').length, overdue: waiting.filter((r) => r.overdue).length,
+        notDue: waiting.filter((r) => r.dueDate && !r.overdue).length, noDueDate: waiting.filter((r) => !r.dueDate).length,
+        todayCount: todays.length, todayTotal: todays.reduce((sum, r) => sum + Number(r.amount), 0),
+      };
+      const order = ['AWAITING_NUMBER', 'AWAITING_MONEY', 'COMPLETE'];
+      const group = (r) => (r.status !== 'AWAITING_MONEY' ? 0 : r.overdue ? 0 : r.dueDate ? 1 : 2);
+      const sorted = rows.filter((r) => !status || r.status === status).sort((a, b) => (order.indexOf(a.status) - order.indexOf(b.status))
+        || (group(a) - group(b))
+        || (a.status === 'AWAITING_MONEY' && a.dueDate && b.dueDate ? a.dueDate.localeCompare(b.dueDate) : 0)
+        || String(b.date ?? '').localeCompare(String(a.date ?? '')));
+      return delay({ rows: sorted.slice(0, 500), counts });
+    },
+    // SalesDocumentsService#moneyExport: the same filters, every row. A tab-separated stand-in (downloads as .txt) with the real header row.
+    async exportMoney(params = {}) {
+      const { rows } = await api.salesDocuments.money(params);
+      const be = (iso) => (iso ? `${Number(iso.slice(8, 10))}/${Number(iso.slice(5, 7))}/${Number(iso.slice(0, 4)) + 543}` : '');
+      const head = ['วันที่รับเงิน/ครบกำหนด', 'ลูกค้า', 'เลขที่งาน', 'เอกสารต้นทาง', 'เลขที่ IR', 'สถานะ', 'ยอดรวม VAT', 'ทำใน Express แล้ว'];
+      const body = rows.map((r) => [be(r.dueDate ?? r.date), r.customerName ?? '', r.ticketCode, `${r.docType} ${r.docNumber ?? ''}`.trim(), r.irNumber ?? '', r.status,
+        Number(r.amount).toFixed(2), r.status === 'COMPLETE' ? 'ใช่' : '']);
+      return { blob: new Blob([[head, ...body].map((row) => row.join('\t')).join('\n')], { type: 'text/plain' }) };
+    },
+  },
   finance: {
     async getDeal(id) {
       const { user, raw, readOnly } = requireMockFinanceRead(id);
@@ -17446,21 +19797,37 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       return delay({ deal: buildFinanceDeal(raw, user) });
     },
 
-    async confirmDepositPaid(id, options = {}) {
-      const { user, raw } = requireMockFinanceAccess(id);
-      await mockConfirmDepositPaid(id, options);
+    async confirmDepositPaid(id, options = {}, body) {
+      const { user, raw } = requireMockFinanceAccess(id, true);
+      requireMockSlip(user, id, body?.slipId);
+      await mockConfirmDepositPaid(id, options, body?.amount);
+      mockUseSlip(body?.slipId, user);
       return delay({ deal: buildFinanceDeal(raw, user) });
     },
 
-    async confirmFinalPayment(id, options = {}) {
-      const { user, raw } = requireMockFinanceAccess(id);
+    async editDepositAmount(id, body) {
+      const { user, raw } = requireMockFinanceAccess(id, true);
+      mockEditDepositAmount(id, body?.amount);
+      // Even when the receipt was already right: saving the amount again brings a slip left on the wrong figure back.
+      const receipt = mockEditableDepositReceipt(raw.id);
+      mockSlips.filter((s) => receipt && s.receiptId === receipt.receiptId && s.status === 'CONFIRMED')
+        .forEach((s) => mockFollowReceipt(s, user, 'DEPOSIT_EDIT'));
+      return delay({ deal: buildFinanceDeal(raw, user) });
+    },
+
+    async confirmFinalPayment(id, options = {}, body) {
+      const { user, raw } = requireMockFinanceAccess(id, true);
+      requireMockSlip(user, id, body?.slipId);
       await mockConfirmFinalPayment(id, options);
+      mockUseSlip(body?.slipId, user);
       return delay({ deal: buildFinanceDeal(raw, user) });
     },
 
     async recordPayment(id, payload) {
-      const { user, raw } = requireMockFinanceAccess(id);
+      const { user, raw } = requireMockFinanceAccess(id, true);
+      if (String(payload?.kind ?? '').toUpperCase() !== 'ADJUSTMENT') requireMockSlip(user, id, payload?.slipId);
       await mockRecordPayment(id, payload);
+      mockUseSlip(payload?.slipId, user);
       return delay({ deal: buildFinanceDeal(raw, user) });
     },
 
@@ -17488,8 +19855,525 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
     },
   },
 
+  // Mirrors DeliveryTripController + DeliveryTripService (deliverytrip/). No bells or email in the mock.
+  // GoodsIssueService (spec 0027): ใบจ่ายสินค้า, the warehouse manager's paper. A document only: it never touches goods, stage or the queue.
+  goodsIssues: {
+    async list(params = {}) {
+      const user = requireSession();
+      if (user.role === 'import') fail('ไม่มีสิทธิ์เข้าถึงใบจ่ายสินค้า', 403);
+      const all = user.role === 'warehouse' || ['ceo', 'sales_manager', 'account'].includes(user.role);
+      if (!all && user.role !== 'sales') fail('ไม่มีสิทธิ์เข้าถึงใบจ่ายสินค้า', 403);
+      const q = String(params.q ?? '').trim().toLowerCase();
+      const size = Math.min(Number(params.size) || 50, 100);
+      const page = Math.max(0, Number(params.page) || 0);
+      const matched = mockGoodsIssues().filter((g) => (all || (g.ticketId != null && findTicketRaw(g.ticketId)?.createdById === user.id))
+        && (!params.status || g.status === params.status) && (!params.requestId || g.deliveryRequestId === Number(params.requestId))
+        && (!params.from || g.issuedOn >= params.from) && (!params.to || g.issuedOn <= params.to)
+        && (!q || [g.docNumber, g.customerName, g.invoiceNumber, g.ticketCode].some((v) => String(v ?? '').toLowerCase().includes(q))))
+        .sort((a, b) => (a.docNumber < b.docNumber ? 1 : -1));
+      const items = matched.slice(page * size, page * size + size)
+        .map((g) => ({ id: g.id, docNumber: g.docNumber, status: g.status, issuedOn: g.issuedOn, customerName: g.customerName, ticketId: g.ticketId, ticketCode: g.ticketCode,
+          deliveryRequestId: g.deliveryRequestId, invoiceNumber: g.invoiceNumber, totalAmount: g.totalAmount, issuedByName: g.issuedByName }));
+      return delay({ items, total: matched.length, page, size });
+    },
+    // GoodsIssueRepository#jobs: any sent request that is not cancelled (delivered ones too), found by customer, job code, invoice or project.
+    async jobs(q = '') {
+      mockGoodsIssueIssuer(requireSession());
+      const term = String(q ?? '').trim().toLowerCase();
+      const jobs = [...mockDeliveryRequests].filter((r) => ['SENT', 'FORWARDED', 'INVOICED'].includes(r.status) && r.shipStatus !== 'CANCELLED')
+        .sort((a, b) => b.id - a.id).map((r) => {
+          const ticket = findTicketRaw(r.ticketId);
+          return { requestId: r.id, ticketId: r.ticketId, ticketCode: ticket.code, roundNo: r.roundNo, customerName: mockRoundBuyer(r, ticket).name ?? ticket.customerName ?? null,
+            invoiceNumber: r.invoice?.number ?? null, projectName: ticket.projectName ?? null, status: r.status };
+        })
+        .filter((j) => !term || [j.customerName, j.ticketCode, `${j.ticketCode}-${j.roundNo}`, j.invoiceNumber, j.projectName].some((v) => String(v ?? '').toLowerCase().includes(term)))
+        .slice(0, 30);
+      return delay({ jobs });
+    },
+    async get(id) {
+      const user = requireSession();
+      return delay({ goodsIssue: mockGoodsIssueFor(id, user) });
+    },
+    async prefill(rid) {
+      mockGoodsIssueIssuer(requireSession());
+      const round = mockRoundOf(rid);
+      const ticket = findTicketRaw(round.ticketId);
+      mockGoodsIssueUsable(round);
+      const buyer = mockRoundBuyer(round, ticket);
+      const contact = (round.deliveryContacts ?? [])[0];
+      return delay({
+        deliveryRequestId: rid, customerName: buyer.name, customerTaxId: round.invoiceCustomerTaxId ?? null, customerAddress: buyer.address,
+        contactName: contact ? [contact.name, contact.phone].filter(Boolean).join(' ') : null, projectRef: ticket.code, qtNumber: mockApprovedQuotationsOf(ticket.id).find((q) => q.id === round.quotationId)?.number ?? null,
+        salespersonName: ticket.createdByName ?? null, invoiceNumber: round.invoiceNumber ?? null, paymentTerms: 'UNSPECIFIED', creditDays: null, note: null,
+        lines: round.lines.map((l) => {
+          const item = (ticket.items ?? []).find((i) => i.id === l.itemId);
+          return { itemId: l.itemId, itemCode: item?.model ?? null, description: item ? mockItemDescription(item) : '', boxes: null, qtyOrdered: l.qty, qtyIssued: 0, unitPrice: item?.approvedPrice ?? null, packPrice: null, note: null };
+        }),
+      });
+    },
+    async issue(body) {
+      const user = requireSession();
+      mockGoodsIssueIssuer(user);
+      const round = body.deliveryRequestId != null ? mockRoundOf(body.deliveryRequestId) : null;
+      if (round) mockGoodsIssueUsable(round);
+      if (round && !String(body.customerName ?? '').trim()) fail('ใส่ชื่อลูกค้า');
+      const terms = body.paymentTerms ?? 'UNSPECIFIED';
+      if (terms === 'CREDIT' && !(Number(body.creditDays) >= 1 && Number(body.creditDays) <= 365)) fail('ใส่จำนวนวันเครดิต (1 ถึง 365 วัน)');
+      const lines = body.lines ?? [];
+      if (!lines.length) fail('ต้องมีสินค้าอย่างน้อย 1 รายการ');
+      const priced = lines.filter((l) => l.unitPrice != null && l.unitPrice !== '').length;
+      if (priced !== 0 && priced !== lines.length) fail('ใส่ราคา/หน่วยให้ครบทุกรายการ หรือเว้นว่างทั้งหมด');
+      let net = 0;
+      const clean = lines.map((l, i) => {
+        const where = `รายการที่ ${i + 1}: `;
+        if (!String(l.description ?? '').trim()) fail(`${where}ใส่รายละเอียดสินค้า`);
+        const ordered = Number(l.qtyOrdered);
+        if (!(ordered > 0)) fail(`${where}จำนวนสั่งต้องมากกว่า 0`);
+        const issued = Number(l.qtyIssued ?? 0);
+        if (issued < 0 || issued > ordered) fail(`${where}จำนวนจ่ายต้องไม่เกินจำนวนสั่ง`);
+        const price = l.unitPrice == null || l.unitPrice === '' ? null : Number(l.unitPrice);
+        if ([l.boxes, price, l.packPrice].some((v) => v != null && v !== '' && Number(v) < 0)) fail(`${where}ตัวเลขติดลบไม่ได้`);
+        // GoodsIssueService#checkNumber: what the columns hold, and the decimals the paper prints
+        [['จำนวนสั่ง', ordered, 99999.99, 2], ['จำนวนจ่าย', issued, 99999.99, 2], ['จำนวนกล่อง', l.boxes, 99999.99, 2], ['ราคา/หน่วย', price, 999999.9999, 4], ['ราคา/แพค', l.packPrice, 999999.9999, 2]]
+          .forEach(([label, v, max, dec]) => {
+            if (v == null || v === '') return;
+            if (Number(v) > max) fail(`${where}${label}ต้องไม่เกิน ${max}`);
+            if ((String(v).split('.')[1] ?? '').replace(/0+$/, '').length > dec) fail(`${where}${label}ใส่ทศนิยมได้ไม่เกิน ${dec} ตำแหน่ง`);
+          });
+        const amount = price == null ? 0 : moneyValue(price * (issued > 0 ? issued : ordered));
+        net = moneyValue(net + amount);
+        return { lineNo: i + 1, itemId: l.itemId ?? null, itemCode: l.itemCode || null, description: String(l.description).trim(), boxes: l.boxes === '' ? null : l.boxes ?? null, qtyOrdered: ordered, qtyIssued: issued, unitPrice: price, packPrice: l.packPrice === '' ? null : l.packPrice ?? null, amount, note: l.note || null };
+      });
+      const vat = moneyValue(net * 0.07);
+      const ym = bangkokTodayIso().slice(2, 4) + bangkokTodayIso().slice(5, 7);
+      const counters = (db.goodsIssueCounters ??= {});
+      counters[ym] = (counters[ym] ?? 0) + 1;
+      const ticket = round ? findTicketRaw(round.ticketId) : null;
+      const g = {
+        id: (db.goodsIssues ?? []).length + 1, docNumber: `GI-${ym}-${String(counters[ym]).padStart(4, '0')}`, status: 'ISSUED',
+        deliveryRequestId: round?.id ?? null, ticketId: ticket?.id ?? null, ticketCode: ticket?.code ?? null, issuedOn: bangkokTodayIso(),
+        customerName: body.customerName || null, customerTaxId: body.customerTaxId || null, customerAddress: body.customerAddress || null, contactName: body.contactName || null,
+        projectRef: body.projectRef || null, qtNumber: body.qtNumber || null, salespersonName: body.salespersonName || null, invoiceNumber: body.invoiceNumber || null,
+        paymentTerms: terms, creditDays: terms === 'CREDIT' ? Number(body.creditDays) : null, note: body.note || null, lines: clean,
+        netAmount: net, vatAmount: vat, totalAmount: moneyValue(net + vat), issuedByName: user.name, issuedAt: new Date().toISOString(), cancelledByName: null, cancelledAt: null, cancelReason: null,
+      };
+      (db.goodsIssues ??= []).push(g);
+      return delay({ goodsIssue: g });
+    },
+    async cancel(id, reason) {
+      const user = requireSession();
+      mockGoodsIssueIssuer(user);
+      const g = mockGoodsIssues().find((x) => x.id === Number(id));
+      if (!g) fail('ไม่พบใบจ่ายสินค้า', 404);
+      if (String(reason ?? '').trim().length < 5) fail('ใส่เหตุผลที่ยกเลิก อย่างน้อย 5 ตัวอักษร');
+      if (g.status === 'CANCELLED') fail('ใบจ่ายนี้ยกเลิกไปแล้ว', 409);
+      Object.assign(g, { status: 'CANCELLED', cancelledByName: user.name, cancelledAt: new Date().toISOString(), cancelReason: String(reason).trim() });
+      return delay({ goodsIssue: g });
+    },
+    async nextNumber() {
+      mockGoodsIssueIssuer(requireSession());
+      const ym = bangkokTodayIso().slice(2, 4) + bangkokTodayIso().slice(5, 7);
+      return delay({ yearMonth: ym, next: (db.goodsIssueCounters?.[ym] ?? 0) + 1 });
+    },
+    async setNextNumber(next) {
+      mockGoodsIssueIssuer(requireSession());
+      const ym = bangkokTodayIso().slice(2, 4) + bangkokTodayIso().slice(5, 7);
+      if (!(next >= 1 && next <= 9999)) fail('เลขที่ต้องอยู่ระหว่าง 1 ถึง 9999');
+      if (next - 1 < (db.goodsIssueCounters?.[ym] ?? 0)) fail('เลขนี้ถูกใช้ไปแล้วในเดือนนี้ ตั้งได้เฉพาะเลขที่สูงกว่าเดิม', 409);
+      (db.goodsIssueCounters ??= {})[ym] = next - 1;
+      return delay({ yearMonth: ym, next });
+    },
+    // The real one is a PDF or an xlsx; the mock returns the paper as plain text.
+    async file(id, format = 'pdf') {
+      const g = mockGoodsIssueFor(id, requireSession());
+      return delay({ blob: new Blob([`${g.docNumber}\n${g.customerName ?? ''}\n${g.lines.map((l) => `${l.description}\t${l.qtyIssued}/${l.qtyOrdered}\t${l.amount}`).join('\n')}`], { type: format === 'xlsx' ? 'text/plain' : 'text/plain' }) });
+    },
+  },
+  deliveryTrips: {
+    async home() {
+      mockRequireOutboundReader();
+      const today = bangkokTodayIso();
+      const planned = new Set(mockTrips.flatMap((t) => t.rows.filter((r) => r.state === 'PLANNED').map((r) => r.roundId)));
+      mockTrips.forEach((t) => t.rows.filter((r) => r.state === 'DELIVERED').forEach((r) => planned.add(r.roundId)));
+      const free = mockDeliveryRequests.filter((r) => !planned.has(r.id) && r.shipStatus !== 'CANCELLED').map((r) => mockTripRoundItem(r))
+        .sort((a, b) => (a.requestedDate ?? '9999').localeCompare(b.requestedDate ?? '9999'));
+      return delay({
+        today,
+        toCheck: free.filter((r) => r.status === 'SENT' || r.awaitingCheck),
+        toInvoice: free.filter((r) => r.status === 'FORWARDED' && !r.awaitingCheck),
+        waiting: free.filter((r) => r.status === 'INVOICED' && !r.awaitingCheck && r.remaining > 0 && !r.customerPickup),
+        pickups: free.filter((r) => r.status === 'INVOICED' && !r.awaitingCheck && r.remaining > 0 && r.customerPickup),
+        trips: mockTrips.filter((t) => t.status !== 'CANCELLED').map(mockTripDto),
+        routes: [...new Set(mockTrips.map((t) => t.route).filter(Boolean).reverse())].slice(0, 6),
+      });
+    },
+    // DeliveryTripService#outbound (request #141): the delivery desk. view ALL (default) | QUEUE | DELIVERED, q, from/to cut every row by its day, sort
+    // date | customer | doc | status (+ dir, default desc), paged (page 0-based, size default 50, 100 at most). Counts follow q and the dates, whatever view is shown.
+    async outbound(params = {}) {
+      return delay(mockDeskPage(params));
+    },
+    // DeliveryTripService#exportOutbound: the filtered rows of the desk. The mock returns a tab-separated stand-in; the real one is an xlsx.
+    async exportOutbound(params = {}) {
+      const { items } = mockDeskPage({ ...params, page: 0 }, true);
+      const head = ['วันที่ส่งสินค้า', 'ชื่อลูกค้าที่ออกใบกำกับภาษี', 'เลขที่ใบกำกับ / เอกสารอื่นๆ', 'สถานะของงาน', 'หมายเหตุ'];
+      const rows = items.map((i) => [i.day ?? '', i.round.customerName ?? '', i.round.invoiceNumber ?? 'รอออกเอกสาร - ใบกำกับภาษี', i.statusLabel, (i.round.note ?? '').replace(/\n/g, ' / ')]);
+      return { blob: new Blob([[head, ...rows].map((row) => row.join('\t')).join('\n')], { type: 'text/plain' }), rows: rows.length, truncated: false };
+    },
+    // DeliveryTripService#list: this week (every open trip and this week's finished ones), next week, or all (newest first); searched, 300 at most.
+    async list(params = {}) {
+      mockRequireOutboundReader();
+      const today = bangkokTodayIso();
+      const day = new Date(`${today}T00:00:00Z`);
+      const monday = new Date(day.getTime() - ((day.getUTCDay() + 6) % 7) * 86400000).toISOString().slice(0, 10);
+      const plus = (iso, n) => new Date(new Date(`${iso}T00:00:00Z`).getTime() + n * 86400000).toISOString().slice(0, 10);
+      const range = params.range || 'THIS_WEEK';
+      if (!['THIS_WEEK', 'NEXT_WEEK', 'ALL'].includes(range)) fail('เลือกช่วงเวลาของรอบการจัดส่ง');
+      const q = String(params.q ?? '').trim().toLowerCase();
+      const hit = (t) => !q || t.rows.some((r) => r.state !== 'REMOVED' && [mockRoundOf(r.roundId).invoice?.number, mockRoundBuyerName(mockRoundOf(r.roundId), findTicketRaw(mockRoundOf(r.roundId).ticketId)),
+        mockRoundOrderRef(findTicketRaw(mockRoundOf(r.roundId).ticketId)).displayCode, r.otherDocs].some((v) => String(v ?? '').toLowerCase().includes(q)))
+        || [t.driver, t.vehicleType, t.route].some((v) => String(v ?? '').toLowerCase().includes(q));
+      const inRange = (t) => (range === 'ALL' ? true : range === 'THIS_WEEK' ? t.status === 'OPEN' || (t.deliveryDate >= monday && t.deliveryDate <= plus(monday, 6))
+        : t.deliveryDate >= plus(monday, 7) && t.deliveryDate <= plus(monday, 13));
+      const found = mockTrips.filter((t) => t.status !== 'CANCELLED' && inRange(t) && hit(t))
+        .sort((a, b) => (range === 'ALL' ? -1 : 1) * (a.deliveryDate.localeCompare(b.deliveryDate) || (a.timeSlot ?? '').localeCompare(b.timeSlot ?? '') || a.id - b.id));
+      return delay({ today, trips: found.slice(0, 300).map(mockTripDto), truncated: found.length > 300 });
+    },
+    // DeliveryTripService#driverMatch: the manager's form shows whom a typed driver will notify.
+    async driverMatch(name) {
+      mockPlanner();
+      const hit = mockMatchDriver(name);
+      return delay({ name: hit ? (hit.nickname ? `${hit.name} (${hit.nickname})` : hit.name) : null });
+    },
+    async create(body) {
+      const user = mockPlanner();
+      if (!body.roundIds?.length) fail('เลือกออเดอร์อย่างน้อย 1 รายการ');
+      const trip = { id: mockTrips.length + 1, ...mockTripFields(body), status: 'OPEN', rows: [] };
+      body.roundIds.forEach((rid) => mockTripSetRow(trip, rid, 'PLANNED'));
+      mockTrips.push(trip);
+      body.roundIds.forEach((rid) => mockTripEvent(rid, 'TRIP_PLANNED', `จัดเข้ารอบรถ ${mockTripLabel(trip)}`, user));
+      mockTellSales(body.roundIds, 'กำหนดวันส่งสินค้าแล้ว', mockPlanText(trip), user);
+      mockTellDriver(trip, body.roundIds, user);
+      return delay(mockTripDto(trip));
+    },
+    // DeliveryTripService#update: any field change tells sales of every order still on the trip and goes into both histories.
+    async update(id, body) {
+      const trip = mockOpenTrip(id);
+      const user = requireSession();
+      const before = { ...trip };
+      const planned = trip.rows.filter((r) => r.state === 'PLANNED').map((r) => r.roundId);
+      const ids = body.roundIds ?? planned;
+      if (!ids.length && !trip.rows.some((r) => r.state === 'DELIVERED')) fail('รอบรถต้องมีออเดอร์อย่างน้อย 1 รายการ ถ้าไม่ส่งรอบนี้แล้วให้กด ยกเลิกรอบรถนี้');
+      Object.assign(trip, mockTripFields(body));
+      const removed = planned.filter((rid) => !ids.includes(rid));
+      const added = ids.filter((rid) => !planned.includes(rid));
+      const kept = ids.filter((rid) => planned.includes(rid));
+      removed.forEach((rid) => mockTripSetRow(trip, rid, 'REMOVED'));
+      added.forEach((rid) => mockTripSetRow(trip, rid, 'PLANNED'));
+      mockSettleTrip(trip);
+      const keys = [['deliveryDate', 'วันที่'], ['timeSlot', 'ช่วงเวลา'], ['vehicleType', 'ประเภทรถ'], ['driver', 'คนขับ'], ['route', 'สายส่ง'], ['vehicle', 'รถและคนขับ'], ['note', 'หมายเหตุ']];
+      const changed = keys.filter(([k]) => (before[k] ?? null) !== (trip[k] ?? null))
+        .map(([k, label]) => `${label} ${before[k] ?? 'ไม่ระบุ'} → ${trip[k] ?? 'ไม่ระบุ'}`).join(' · ') || null;
+      added.forEach((rid) => mockTripEvent(rid, 'TRIP_PLANNED', `จัดเข้ารอบรถ ${mockTripLabel(trip)}`, user));
+      removed.forEach((rid) => mockTripEvent(rid, 'TRIP_EDITED', `นำออกจากรอบรถ ${mockTripLabel(before)}`, user));
+      if (changed) kept.forEach((rid) => mockTripEvent(rid, 'TRIP_EDITED', `แก้ไขรอบรถ ${mockTripLabel(before)} · ${changed}`, user));
+      const driverUser = mockMatchDriver(trip.driver);
+      const wasUser = mockMatchDriver(before.driver);
+      const skip = (rids, title, detail) => mockTellSales(rids, title, detail, user, driverUser?.id);
+      if (added.length) skip(added, 'กำหนดวันส่งสินค้าแล้ว', mockPlanText(trip));
+      if (removed.length) skip(removed, 'รอจัดรอบรถใหม่', `นำออกจากรอบรถ ${mockTripLabel(before)}`);
+      if (changed) skip(kept, 'แก้ไขรอบรถ', `${changed} · ${mockPlanText(trip)}`);
+      // The driver hears once about the whole action; a replaced driver hears that the trip is no longer theirs.
+      if (wasUser && wasUser.id !== driverUser?.id) mockTellDriver(before, planned, user, 'เปลี่ยนคนขับ รอบรถนี้ไม่ใช่งานของคุณแล้ว', `คนขับเปลี่ยนเป็น ${trip.driver ?? 'ไม่ระบุ'} · ${mockPlanText(before)}`);
+      if (driverUser && driverUser.id !== wasUser?.id) mockTellDriver(trip, trip.rows.filter((r) => r.state === 'PLANNED').map((r) => r.roundId), user);
+      else if (driverUser && (changed || added.length || removed.length)) {
+        mockTellDriver(trip, trip.rows.filter((r) => r.state === 'PLANNED').map((r) => r.roundId), user, 'รอบรถที่คุณขับมีการแก้ไข',
+          [changed, added.length ? `เพิ่ม ${added.length} ออเดอร์` : null, removed.length ? `นำออก ${removed.length} ออเดอร์` : null].filter(Boolean).join(' · ') + ` · ${mockPlanText(trip)}`);
+      }
+      return delay(mockTripDto(trip));
+    },
+    // Any warehouse person (spec 0023 p8).
+    async delay(id, rid, delayed) {
+      const trip = mockOpenTrip(id, mockWarehouse);
+      const user = requireSession();
+      const row = trip.rows.find((r) => r.roundId === Number(rid));
+      if (!row) fail('ไม่พบออเดอร์นี้ในรอบรถ', 404);
+      if (delayed && row.state === 'PLANNED') {
+        mockTripSetRow(trip, Number(rid), 'DELAYED');
+        mockTripEvent(Number(rid), 'TRIP_DELAYED', `เลื่อนส่งจากรอบรถ ${mockTripLabel(trip)} รอจัดรอบรถใหม่`, user);
+        mockTellSales([Number(rid)], 'เลื่อนส่งสินค้า', `เลื่อนจากรอบรถ ${mockTripLabel(trip)} รอจัดรอบรถใหม่`, user, mockMatchDriver(trip.driver)?.id);
+        mockTellDriver(trip, [Number(rid)], user, 'เลื่อนส่งสินค้าในรอบรถที่คุณขับ', `เลื่อนส่ง รอจัดรอบรถใหม่ · ${mockPlanText(trip)}`);
+      } else if (!delayed && row.state === 'DELAYED') {
+        mockTripSetRow(trip, Number(rid), 'PLANNED');
+        mockTripEvent(Number(rid), 'TRIP_PLANNED', `กลับเข้ารอบรถ ${mockTripLabel(trip)}`, user);
+        mockTellSales([Number(rid)], 'กำหนดวันส่งสินค้าแล้ว', mockPlanText(trip), user, mockMatchDriver(trip.driver)?.id);
+        mockTellDriver(trip, [Number(rid)], user, 'มีงานส่งสินค้าให้คุณขับ', `กลับเข้ารอบรถ · ${mockPlanText(trip)}`);
+      }
+      return delay(mockTripDto(trip));
+    },
+    async cancel(id) {
+      const trip = mockOpenTrip(id);
+      const user = requireSession();
+      if (trip.rows.some((r) => r.state === 'DELIVERED')) fail('รอบรถนี้มีออเดอร์ที่ส่งแล้ว จึงยกเลิกไม่ได้', 409);
+      const planned = trip.rows.filter((r) => r.state === 'PLANNED').map((r) => r.roundId);
+      planned.forEach((rid) => mockTripSetRow(trip, rid, 'REMOVED'));
+      trip.status = 'CANCELLED';
+      planned.forEach((rid) => mockTripEvent(rid, 'TRIP_CANCELLED', `ยกเลิกรอบรถ ${mockTripLabel(trip)} รอจัดรอบรถใหม่`, user));
+      mockTellSales(planned, 'ยกเลิกรอบรถ', `ยกเลิกรอบรถ ${mockTripLabel(trip)} รอจัดรอบรถใหม่`, user, mockMatchDriver(trip.driver)?.id);
+      mockTellDriver(trip, planned, user, 'ยกเลิกรอบรถที่คุณขับ', `ยกเลิกรอบรถ ${mockTripLabel(trip)} · ${mockPlanText(trip)}`, false);
+      return delay(mockTripDto(trip));
+    },
+    // DeliveryTripService#schedule (spec 0023): the manager's delivery form for one INVOICED round.
+    async schedule(body = {}) {
+      const user = mockPlanner();
+      const round = mockRoundOf(body.roundId);
+      if (!body.deliveryDate) fail('ระบุวันที่จัดส่ง');
+      if (body.deliveryDate < bangkokTodayIso()) fail('วันที่ส่งต้องไม่เป็นวันในอดีต');
+      if (!MOCK_TRIP_SLOTS.includes(body.timeSlot)) fail('เลือกช่วงเวลา เช้า หรือ บ่าย');
+      if (!MOCK_VEHICLE_TYPES.includes(body.vehicleType)) fail('เลือกประเภทรถ');
+      const driver = String(body.driver ?? '').trim() || null;
+      if (round.status !== 'INVOICED') fail('จัดรอบรถได้เฉพาะคำขอที่ออกใบกำกับแล้ว', 409);
+      if (round.invoicedOutside && !round.warehouseCheckedAt) fail('ตรวจเอกสารของคำขอนี้ก่อน จึงจะบันทึกการส่งของได้', 409);
+      if (round.shipStatus === 'CANCELLED') fail('คำขอนี้ยกเลิกแล้ว จัดรอบรถไม่ได้', 409);
+      const ticket = findTicketRaw(round.ticketId);
+      // DeliveryRequestService#markByRound: the remark of a damage or "other" status is not a driver note and goes.
+      if (['DAMAGED', 'OTHER'].includes(round.shipStatus)) round.shipRemark = null;
+      round.customerPickup = false;
+      if (round.shipStatus !== 'BY_ROUND') {
+        round.shipStatus = 'BY_ROUND';
+        (round.events ??= []).push({ kind: 'STATUS_SET', shipStatus: 'BY_ROUND', reason: null, actorId: user.id, actorName: user.name, createdAt: new Date().toISOString() });
+        pushEvent(ticket, user, 'DELIVERY_STATUS_CHANGED', null, null, `คำขอส่งของ ครั้งที่ ${round.roundNo} · สถานะการส่งของ: ตามรอบรถ`);
+      }
+      // DeliveryRequestService#correctDelivery (p5): null keeps, blank clears; written to the request with a history line.
+      const fixes = [];
+      const contacts = (round.deliveryContacts ?? []).map((c) => ({ ...c }));
+      const cleanField = (v) => (v == null ? undefined : String(v).trim() || null);
+      const cName = cleanField(body.contactName);
+      const cPhone = cleanField(body.contactPhone);
+      if (cName !== undefined || cPhone !== undefined) {
+        const first = contacts[0] ?? { name: null, phone: null, role: null };
+        const next = { ...first, ...(cName !== undefined ? { name: cName } : {}), ...(cPhone !== undefined ? { phone: cPhone } : {}) };
+        if ((first.name ?? null) !== (next.name ?? null) || (first.phone ?? null) !== (next.phone ?? null)) {
+          if (cName !== undefined && cName !== (first.name ?? null)) delete next.contactId;
+          contacts[0] = next;
+          round.deliveryContacts = contacts.filter((c) => c.name || c.phone);
+          fixes.push(`ผู้ติดต่อ ${[next.name, next.phone].filter(Boolean).join(' ') || 'ไม่ระบุ'}`);
+        }
+      }
+      const cAddr = cleanField(body.deliveryAddress);
+      if (cAddr !== undefined && cAddr !== (round.deliveryAddress ?? null)) { round.deliveryAddress = cAddr; round.deliveryAddressSource = 'TYPED'; fixes.push('สถานที่ส่ง'); }
+      const cMap = cleanField(body.deliveryMapUrl);
+      if (cMap) {
+        let ok = false;
+        try { ok = /^https?:$/.test(new URL(cMap).protocol); } catch { ok = false; }
+        if (!ok) fail('ลิงก์แผนที่ต้องขึ้นต้นด้วย http:// หรือ https://');
+      }
+      if (cMap !== undefined && cMap !== (round.deliveryMapUrl ?? null)) { round.deliveryMapUrl = cMap; fixes.push('ลิงก์แผนที่'); }
+      if (fixes.length) mockTripEvent(round.id, 'TRIP_EDITED', `คลังแก้ข้อมูลการจัดส่ง · ${fixes.join(' · ')}`, user);
+
+      const current = mockTrips.find((t) => t.status === 'OPEN' && t.rows.some((r) => r.roundId === round.id && r.state === 'PLANNED'));
+      // A trip with the same driver is preferred over one with none (DeliveryTripRepository#matchingOpenTrip).
+      const matches = mockTrips.filter((t) => t.status === 'OPEN' && t.deliveryDate === body.deliveryDate && t.timeSlot === body.timeSlot
+        && t.vehicleType === body.vehicleType && (!t.driver || !driver || t.driver.toLowerCase() === driver.toLowerCase()));
+      const target = (driver && matches.find((t) => t.driver && t.driver.toLowerCase() === driver.toLowerCase())) || matches.find((t) => !t.driver) || matches[0];
+      const already = Boolean(current) && current === target;
+      let docs = null;
+      let left = null;
+      if (current && !already) {
+        left = { ...current };
+        docs = current.rows.find((r) => r.roundId === round.id && r.state === 'PLANNED')?.otherDocs ?? null;
+        mockTripSetRow(current, round.id, 'REMOVED');
+        mockTripEvent(round.id, 'TRIP_EDITED', `ย้ายออกจากรอบรถ ${mockTripLabel(current)}`, user);
+        mockSettleTrip(current);
+      }
+      // A delayed row of this request on an older trip is retired and its เอกสารอื่น ๆ carried over.
+      mockTrips.filter((t) => t.status === 'OPEN' && t !== target).forEach((t) => t.rows.filter((r) => r.roundId === round.id && r.state === 'DELAYED').forEach((r) => {
+        docs = docs ?? r.otherDocs ?? null;
+        r.state = 'REMOVED';
+        mockSettleTrip(t);
+      }));
+      const trip = target ?? { id: mockTrips.length + 1, deliveryDate: body.deliveryDate, route: null, timeSlot: body.timeSlot, vehicle: null, note: null, vehicleType: body.vehicleType, driver, status: 'OPEN', rows: [] };
+      if (!target) mockTrips.push(trip);
+      const before = { ...trip };
+      const filled = Boolean(target) && Boolean(driver) && !trip.driver;
+      if (filled) trip.driver = driver;
+      if (!already) {
+        mockTripSetRow(trip, round.id, 'PLANNED');
+        if (docs) trip.rows.find((r) => r.roundId === round.id && r.state === 'PLANNED').otherDocs = docs;
+        mockTripEvent(round.id, 'TRIP_PLANNED', `จัดเข้ารอบรถ ${mockTripLabel(trip)}`, user);
+        const place = mockStopPlace(round);
+        mockTellSales([round.id], 'กำหนดวันส่งสินค้าแล้ว', [mockPlanText(trip), place].filter(Boolean).join(' · '), user, mockMatchDriver(trip.driver)?.id);
+      }
+      const driverUser = mockMatchDriver(trip.driver);
+      if (filled) {
+        const others = trip.rows.filter((r) => r.state === 'PLANNED' && r.roundId !== round.id).map((r) => r.roundId);
+        const changed = `คนขับ ${before.driver ?? 'ไม่ระบุ'} → ${trip.driver}`;
+        others.forEach((rid) => mockTripEvent(rid, 'TRIP_EDITED', `แก้ไขรอบรถ ${mockTripLabel(before)} · ${changed}`, user));
+        mockTellSales(others, 'แก้ไขรอบรถ', `${changed} · ${mockPlanText(trip)}`, user, driverUser?.id);
+      }
+      if (left) {
+        const leftUser = mockMatchDriver(left.driver);
+        if (leftUser && leftUser.id !== driverUser?.id) mockTellDriver(left, [round.id], user, 'นำออกจากรอบรถที่คุณขับ', `ย้ายไปรอบรถอื่น · ${mockPlanText(left)}`, false);
+      }
+      if (driverUser && (filled || !already)) mockTellDriver(trip, filled ? trip.rows.filter((r) => r.state === 'PLANNED').map((r) => r.roundId) : [round.id], user);
+      return delay(mockTripDto(trip));
+    },
+    // DeliveryTripService#setOtherDocs: any warehouse person; one job's rows on one trip.
+    async setOtherDocs(id, ticketId, otherDocs) {
+      mockWarehouse();
+      const trip = mockTrips.find((t) => t.id === Number(id));
+      if (!trip) fail('ไม่พบรอบรถนี้', 404);
+      if (trip.status === 'CANCELLED') fail('รอบรถนี้ยกเลิกแล้ว', 409);
+      const text = String(otherDocs ?? '').trim() || null;
+      if (text && text.length > 500) fail('เอกสารอื่น ๆยาวเกิน 500 ตัวอักษร');
+      const rows = trip.rows.filter((r) => r.state !== 'REMOVED' && mockRoundOf(r.roundId).ticketId === Number(ticketId));
+      if (!rows.length) fail('ไม่พบงานนี้ในรอบรถ', 404);
+      rows.forEach((r) => { r.otherDocs = text; });
+      return delay(mockTripDto(trip));
+    },
+    // Marks the rows only: the real record-delivery rules live in TicketService.
+    async deliver(id) {
+      const trip = mockOpenTrip(id);
+      const results = trip.rows.filter((r) => r.state === 'PLANNED').map((r) => ({ roundId: r.roundId, delivered: true, reason: null }));
+      const user = requireSession();
+      results.forEach((r) => {
+        mockTripSetRow(trip, r.roundId, 'DELIVERED');
+        // TicketService/DeliveryRequestService: a stop still "by round" (or unset) becomes DELIVERED, with its history row.
+        const round = mockRoundOf(r.roundId);
+        if (round.shipStatus == null || round.shipStatus === 'BY_ROUND') {
+          round.shipStatus = 'DELIVERED';
+          (round.events ??= []).push({ kind: 'STATUS_SET', shipStatus: 'DELIVERED', reason: null, actorId: user.id, actorName: user.name, createdAt: new Date().toISOString() });
+        }
+      });
+      mockSettleTrip(trip);
+      return delay({ trip: mockTripDto(trip), results });
+    },
+  },
   // Mirrors DeliveryRequestController + DeliveryRequestService (deliveryrequest/).
   deliveryRequests: {
+    // DeliveryRequestService#invoiceQueue / #issuedInvoices / #cancelledInvoices / #invoiceCounts (spec 0030): the page's readers,
+    // its search and its rep filter are mockInvoicePage's; the two lists that grow come 50 a page.
+    async awaitingInvoice(params = {}) {
+      return delay({ items: mockInvoicePage(params).waiting });
+    },
+    async issued(params = {}) {
+      return delay(mockPaged(mockInvoicePage(params).issued, params));
+    },
+    async cancelled(params = {}) {
+      return delay(mockPaged(mockInvoicePage(params).cancelled, params));
+    },
+    async invoiceCounts(params = {}) {
+      const { waiting, issued, cancelled } = mockInvoicePage(params);
+      const all = mockInvoicePage({});
+      const reps = new Map([...all.waiting, ...all.issued, ...all.cancelled].map((i) => [i.facts.repId, i.facts.repName]));
+      return delay({
+        waiting: waiting.length, issued: issued.length, cancelled: cancelled.length,
+        reps: [...reps].map(([id, name]) => ({ id, name })).sort((a, b) => String(a.name).localeCompare(String(b.name))),
+      });
+    },
+    // DeliveryRequestService#report (spec 0015 S3): the invoice total and no other money. Warehouse, CEO, account, oversight readers, issuers and sales; a plain rep
+    // reads only the deals they own or keyed; import never. Rows not DRAFT, ship date ascending with empty last, 50 a page.
+    async report(params = {}) {
+      const mockSheetRow = (round, ticket, shipDate) => {
+        const contacts = (round.deliveryContacts ?? []).map((c) => [c.name, c.phone].filter(Boolean).join(' ')).filter(Boolean).join(', ');
+        const place = [round.deliveryAddress?.trim() || null, contacts ? `ผู้ติดต่อ ${contacts}` : null].filter(Boolean).join('\n');
+        return {
+          invoiceDate: round.invoice?.date ?? null, customerCode: round.customerCode ?? null,
+          customerName: round.invoice?.customerName ?? ticket.customerName ?? null, taxId: round.frozenBuyer?.taxId ?? null, branch: round.frozenBuyer?.branch ?? null,
+          jobCode: ticket.code, ownerName: ticket.createdByName ?? null, shipDate, invoiceNumber: round.invoice?.number ?? null,
+          projectName: mockProjects.find((p) => p.id === ticket.projectId)?.name ?? null,
+          amount: round.invoice?.total == null ? null : Number(round.invoice.total), placeAndContact: place || null,
+        };
+      };
+      const user = requireSession();
+      if (user.role === 'import') fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
+      const wide = user.role === 'warehouse' || ['account', 'ceo', 'sales_manager'].includes(user.role) || mockIsIssuer(user) || isMockOversightReader(user);
+      if (!wide && user.role !== 'sales') fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
+      const q = String(params.q ?? '').trim().toLowerCase();
+      const rows = mockDeliveryRequests.filter((r) => r.status !== 'DRAFT').map((round) => {
+        const ticket = findTicketRaw(round.ticketId);
+        const plan = mockTripPlan(round.id);
+        const tripDate = plan && ['PLANNED', 'DELIVERED'].includes(plan.state) ? plan.deliveryDate : null;
+        return {
+          deliveryRequestId: round.id, ticketId: ticket.id, roundNo: round.roundNo, displayCode: mockRoundOrderRef(ticket).displayCode,
+          invoiceNumber: round.invoice?.number ?? null, customerName: round.invoice?.customerName ?? ticket.customerName ?? null,
+          projectName: mockProjects.find((p) => p.id === ticket.projectId)?.name ?? null,
+          sentOn: round.sentAt ? String(round.sentAt).slice(0, 10) : null,
+          shipStatus: round.shipStatus ?? null,
+          plannedShipDate: round.plannedShipDate ?? null, tripDate, shipDate: tripDate ?? round.plannedShipDate ?? null,
+          shipRemark: round.shipRemark ?? null, correctionCount: (round.events ?? []).filter((e) => e.kind === 'DOC_CORRECTION').length,
+          cancelled: round.shipStatus === 'CANCELLED', _ticket: ticket,
+          // The sheet's twelve columns (DeliveryRequestRepository#sheetRow), the same ones the export writes.
+          sheet: mockSheetRow(round, ticket, tripDate ?? round.plannedShipDate ?? null),
+        };
+      })
+        .filter((r) => wide || [r._ticket.createdById, r._ticket.keyedById].includes(user.id))
+        .filter((r) => !params.from || (r.sentOn && r.sentOn >= params.from))
+        .filter((r) => !params.to || (r.sentOn && r.sentOn <= params.to))
+        .filter((r) => !params.status || (r.shipStatus ?? 'UNSET') === params.status)
+        .filter((r) => !q || [r.invoiceNumber, r.customerName, r.projectName].some((v) => String(v ?? '').toLowerCase().includes(q)))
+        // DeliveryRequestRepository#REPORT_ORDER (spec 0023): document number ascending, none last by the job's code.
+        .sort((a, b) => (a.invoiceNumber == null) - (b.invoiceNumber == null) || String(a.invoiceNumber ?? '').localeCompare(String(b.invoiceNumber ?? ''))
+          || a.displayCode.localeCompare(b.displayCode) || a.roundNo - b.roundNo || a.deliveryRequestId - b.deliveryRequestId);
+      const size = Math.min(Number(params.size) || 50, 500);
+      const page = Number(params.page) || 0;
+      return delay({ items: rows.slice(page * size, page * size + size).map(({ _ticket, ...row }) => row), page, size, total: rows.length });
+    },
+    // DeliveryRequestService#detail (spec 0015 S4): the report's readers and row rule; a draft is 404; the warehouse reads the invoice total only.
+    async detail(rid) {
+      const user = requireSession();
+      if (user.role === 'import') fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
+      const wide = user.role === 'warehouse' || ['account', 'ceo', 'sales_manager'].includes(user.role) || mockIsIssuer(user) || isMockOversightReader(user);
+      if (!wide && user.role !== 'sales') fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
+      const round = mockDeliveryRequests.find((r) => r.id === Number(rid));
+      if (!round || round.status === 'DRAFT') fail('ไม่พบคำขอส่งของที่ขอ', 404);
+      const ticket = findTicketRaw(round.ticketId);
+      if (!wide && ![ticket.createdById, ticket.keyedById].includes(user.id)) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
+      const canWrite = user.role !== 'warehouse' && mockRoundsCanWrite(ticket, user);
+      const dto = mockRoundDto(round, ticket, user);
+      const events = (round.events ?? []).map((e) => ({ kind: e.kind, shipStatus: e.shipStatus ?? null, reason: e.reason ?? null, actorName: e.actorName, at: e.createdAt }));
+      const proofRoom = mockAttachments.filter((a) => a.deliveryRequestId === round.id && !['SYSTEM_DOC', 'DELIVERY_PROOF_REMOVED'].includes(a.attachType)).length < 10;
+      const canChangeProof = round.status === 'INVOICED' && (user.role === 'warehouse' || canWrite);
+      return delay({
+        round: dto, order: mockRoundOrderRef(ticket), events, paymentState: round.invoice?.paymentState ?? null,
+        canAttachProof: canChangeProof && proofRoom, canChangeProof,
+      });
+    },
+    // DeliveryRequestService#attachPaymentProof: the issuer's record-only proof of payment (replaces an earlier one).
+    async attachPaymentProof(rid, file, invoiceIssuance) {
+      const user = mockRequireIssuer();
+      const round = mockRoundOf(rid);
+      if (!['FORWARDED', 'INVOICED'].includes(round.status)) fail('คำขอนี้ไม่ได้รอออกใบกำกับหรือออกใบกำกับแล้ว', 409);
+      const ticket = findTicketRaw(round.ticketId);
+      // Every refusal comes before the delete, so a rejected replacement keeps the old proof.
+      if (!file) fail('กรุณาแนบไฟล์', 400);
+      if (invoiceIssuance !== mockInvoiceVoids(ticket)) fail('มีการยกเลิกใบกำกับของงานนี้แล้ว กรุณาตรวจสอบใบกำกับ แล้วแนบหลักฐานอีกครั้ง', 409);
+      const mimeType = mockRoundAllowedMime(file);
+      if (file.size > 10 * 1024 * 1024) fail('ไฟล์มีขนาดใหญ่เกินไป (ขนาดสูงสุดที่รองรับคือ 10 MB)', 400);
+      for (let i = mockAttachments.length - 1; i >= 0; i -= 1) {
+        if (mockAttachments[i].deliveryRequestId === round.id && mockAttachments[i].attachType === 'PAYMENT_PROOF') mockAttachments.splice(i, 1);
+      }
+      mockAttachments.push({
+        id: mockAttachSeq++, ticketId: ticket.id, quotationId: null, fileName: file.name, attachType: 'PAYMENT_PROOF',
+        mimeType, fileSize: file.size, uploadedBy: user.id, uploadedAt: new Date().toISOString(),
+        deliveryRequestId: round.id, uploaderSide: 'ISSUER',
+      });
+      // INVOICED: the proof goes to account as a waiting slip, as a PAID confirm sends it, and the round turns PAID.
+      let slip = null;
+      if (round.status === 'INVOICED') {
+        const proof = mockAttachments[mockAttachments.length - 1];
+        const owed = payableAmount(ticket) - sumPaid(ticket.id);
+        const amount = moneyValue(Math.min(round.invoice.total, owed));
+        // one slip per invoice (DeliveryRequestRepository#invoiceSlipSent): never count the money twice
+        if (mockSlips.some((s) => s.ticketId === ticket.id && s.sourceInvoiceNumber === round.invoice.number && ['PENDING', 'CONFIRMED'].includes(s.status))) slip = 'NONE';
+        else if (mockSlips.some((s) => s.ticketId === ticket.id && s.status === 'PENDING')) slip = 'ALREADY_WAITING';
+        else if (amount > 0) {
+          mockPushSlip(ticket, user, { amount, transferDate: round.invoice.date, note: `จากใบกำกับภาษี ${round.invoice.number}`, fileName: proof.fileName, mimeType: proof.mimeType, sourceInvoiceNumber: round.invoice.number });
+          slip = 'SENT';
+        } else slip = 'NONE';
+        round.invoice.paymentState = 'PAID';
+      }
+      return delay({ round: mockRoundDto(round, ticket, user), slip });
+    },
     async list(ticketId) {
       const ticket = findTicketRaw(Number(ticketId));
       const warehouse = requireSession().role === 'warehouse';
@@ -17527,6 +20411,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       if (existing) return delay({ round: mockRoundDto(existing, ticket, user) });
       const blocked = mockRoundBlockedReason(ticket, user);
       if (blocked) fail(blocked, 409);
+      const wantedCode = mockLenientCustomerCode(payload?.customerCode);
       const round = {
         id: mockDeliveryRequestSeq++, ticketId: ticket.id,
         roundNo: mockDeliveryRequests.filter((r) => r.ticketId === ticket.id && r.status !== 'DRAFT').length + 1,
@@ -17534,6 +20419,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
         requestedByName: user.name, sentAt: null, lines: [],
       };
       mockDeliveryRequests.push(round);
+      if (wantedCode) mockApplyCustomerCode(round, ticket, wantedCode, user);
       return delay({ round: mockRoundDto(round, ticket, user) });
     },
     async update(rid, payload) {
@@ -17541,9 +20427,27 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       const ticket = findTicketRaw(round.ticketId);
       const user = mockRoundsWrite(ticket);
       if (!MOCK_ROUND_EDITABLE.includes(round.status)) fail('เรื่องนี้ส่งไปแล้ว', 409);
+      if (Array.isArray(payload?.lines) && !mockRoundUnconfirmed(ticket)) {
+        const left = new Map(mockRoundCoverage(ticket, round.id).map((c) => [c.itemId, c.remaining]));
+        if (payload.lines.some((l) => Number(l.qty) > (left.get(l.itemId) ?? 0))) fail('จำนวนเกินที่เหลือ', 409);
+      }
+      // Every check before any write, so a refused update leaves the round (and its pick) as it was.
+      const wanted = payload?.requestedDate || null;
+      if (wanted && wanted !== round.requestedDate && wanted < bangkokTodayIso()) fail('วันที่ต้องการให้ส่งต้องไม่เป็นวันย้อนหลัง');
+      mockValidateInvoicePick(payload);
+      const delivery = mockValidateDelivery(round, ticket, payload);
+      const previousQuotationId = round.quotationId;
       if (payload?.quotationId != null) round.quotationId = mockRoundResolveQuotation(ticket.id, payload.quotationId);
+      mockSaveInvoicePick(round, previousQuotationId, payload);
+      mockSaveDelivery(round, delivery);
       round.note = payload?.note && String(payload.note).trim() ? String(payload.note).trim() : null;
+      if (wanted || payload?.clearRequestedDate) round.requestedDate = wanted;
+      if (typeof payload?.customerPickup === 'boolean') round.customerPickup = payload.customerPickup;
+      if (typeof payload?.invoicedOutside === 'boolean') round.invoicedOutside = payload.invoicedOutside;
       if (Array.isArray(payload?.untickedDocs)) round.untickedDocs = mockRoundValidUnticked(ticket.id, payload.untickedDocs);
+      if (Array.isArray(payload?.lines) && !mockRoundUnconfirmed(ticket)) {
+        round.picks = payload.lines.length ? Object.fromEntries(payload.lines.map((l) => [l.itemId, Number(l.qty)])) : null;
+      }
       return delay({ round: mockRoundDto(round, ticket, user) });
     },
     async addFile(rid, file) {
@@ -17555,46 +20459,74 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       const user = warehouse ? requireSession() : mockRoundsWrite(ticket);
       // An INVOICED round takes proof of delivery (kind DELIVERY_PROOF) from sales or the warehouse.
       const proof = round.status === 'INVOICED';
-      if (!proof && !(warehouse ? ['SENT', 'FORWARDED'] : MOCK_ROUND_OPEN).includes(round.status)) fail('รอบนี้ปิดแล้ว แนบไฟล์เพิ่มไม่ได้', 409);
+      if (!proof && !(warehouse ? ['SENT', 'FORWARDED'] : MOCK_ROUND_OPEN).includes(round.status)) fail('คำขอนี้ปิดแล้ว แนบไฟล์เพิ่มไม่ได้', 409);
       const name = file?.name ?? 'file.pdf';
-      const ext = name.includes('.') ? name.split('.').pop().toLowerCase() : '';
-      // DeliveryRequestService#allowedMime: the extension must be allowed; a blank / octet-stream declared type is decided by
-      // the extension (canonical MIME stored), any other declared type must itself be allowed.
-      const byExt = MOCK_ROUND_MIME_BY_EXT[ext];
-      if (!byExt) fail(MOCK_ROUND_TYPES_MESSAGE, 400);
-      const declared = String(file?.type ?? '').toLowerCase().trim();
-      const blankType = declared === '' || declared === 'application/octet-stream';
-      if (!blankType && !Object.values(MOCK_ROUND_MIME_BY_EXT).includes(declared)) fail(MOCK_ROUND_TYPES_MESSAGE, 400);
-      if (mockAttachments.filter((a) => a.deliveryRequestId === round.id && a.attachType !== 'SYSTEM_DOC').length >= MOCK_ROUND_MAX_FILES) {
-        fail(`แนบไฟล์ได้ไม่เกิน ${MOCK_ROUND_MAX_FILES} ไฟล์ต่อรอบ`, 400);
+      const mimeType = mockRoundAllowedMime(file);
+      if (mockAttachments.filter((a) => a.deliveryRequestId === round.id && !['SYSTEM_DOC', 'DELIVERY_PROOF_REMOVED'].includes(a.attachType)).length >= MOCK_ROUND_MAX_FILES) {
+        fail(`แนบไฟล์ได้ไม่เกิน ${MOCK_ROUND_MAX_FILES} ไฟล์ต่อคำขอ`, 400);
       }
       if ((file?.size ?? 0) > 10 * 1024 * 1024) fail('ไฟล์มีขนาดใหญ่เกินไป (ขนาดสูงสุดที่รองรับคือ 10 MB)', 400);
       mockAttachments.push({
         id: mockAttachSeq++, ticketId: ticket.id, quotationId: null, fileName: name, attachType: proof ? 'DELIVERY_PROOF' : 'OTHER',
-        mimeType: blankType ? byExt : declared, fileSize: file?.size ?? 0, uploadedBy: user.id,
+        mimeType, fileSize: file?.size ?? 0, uploadedBy: user.id,
         uploadedAt: new Date().toISOString(), deliveryRequestId: round.id, uploaderSide: warehouse ? 'WAREHOUSE' : 'SALES',
       });
       return delay({ round: mockRoundDto(round, ticket, user) });
+    },
+    // DeliveryRequestService#replaceProof / #removeProof (spec 0023): whoever may attach proof, INVOICED only; the old file stays.
+    async replaceProof(rid, attachmentId, file) {
+      const { round, ticket, user, old } = mockProofChange(rid, attachmentId);
+      const mimeType = mockRoundAllowedMime(file);
+      old.attachType = 'DELIVERY_PROOF_REMOVED';
+      mockAttachments.push({
+        id: mockAttachSeq++, ticketId: ticket.id, quotationId: null, fileName: file?.name ?? 'file.pdf', attachType: 'DELIVERY_PROOF',
+        mimeType, fileSize: file?.size ?? 0, uploadedBy: user.id, uploadedAt: new Date().toISOString(), deliveryRequestId: round.id,
+        uploaderSide: user.role === 'warehouse' ? 'WAREHOUSE' : 'SALES',
+      });
+      mockProofEvent(round, ticket, user, 'PROOF_REPLACED', `เปลี่ยนหลักฐานส่งมอบ จาก ${old.fileName} เป็น ${file?.name ?? 'file.pdf'} · ไฟล์เดิมยังเปิดดูได้`);
+      return delay({ round: mockRoundDto(round, ticket, user) });
+    },
+    async removeProof(rid, attachmentId) {
+      const { round, ticket, user, old } = mockProofChange(rid, attachmentId);
+      old.attachType = 'DELIVERY_PROOF_REMOVED';
+      mockProofEvent(round, ticket, user, 'PROOF_REMOVED', `นำหลักฐานส่งมอบ ${old.fileName} ออก · ไฟล์เดิมยังเปิดดูได้`);
+      return delay({ round: mockRoundDto(round, ticket, user) });
+    },
+    // DeliveryRequestService#exportReport: the report's readers and filters, every row, from the report's own `sheet` columns. The mock returns a tab-separated
+    // text stand-in (downloads as .txt) with the same header row; the real one is an xlsx workbook from ShippingReportExporter.
+    async exportReport(params = {}) {
+      const { items } = await api.deliveryRequests.report({ ...params, page: 0, size: 500 });
+      const head = ['วันที่ออกเอกสาร', 'รหัสลูกค้า', 'ชื่อบริษัทฯ', 'เลขที่ผู้เสียภาษี', 'สาขา', 'ใบจอง', 'ผู้ขาย', 'วดป.ส่ง', 'ใบก/ก GL&R', 'หน่วยงาน', 'จำนวนเงินรวม vat', 'สถานที่ส่งและผู้ติดต่อ'];
+      const be = (iso) => (iso ? `${Number(iso.slice(8, 10))}/${Number(iso.slice(5, 7))}/${Number(iso.slice(0, 4)) + 543}` : '');
+      const rows = items.map(({ sheet: s }) => [be(s.invoiceDate), s.customerCode ?? '', s.customerName ?? '', s.taxId ?? '', s.branch ?? '',
+        s.jobCode ?? '', s.ownerName ?? '', be(s.shipDate), s.invoiceNumber ?? '', s.projectName ?? '',
+        s.amount == null ? '' : Number(s.amount).toFixed(2), (s.placeAndContact ?? '').replace(/\n/g, ' / ')]);
+      const cut = rows.slice(0, 5000);
+      return { blob: new Blob([[head, ...cut].map((row) => row.join('\t')).join('\n')], { type: 'text/plain' }), rows: cut.length, truncated: rows.length > 5000 };
     },
     async send(rid, body = {}) {
       const round = mockRoundOf(rid);
       const ticket = findTicketRaw(round.ticketId);
       const user = mockRoundsWrite(ticket);
+      // รหัสลูกค้า (spec 0022): optional; null, blank or a code not in the register leaves the round's code as it is.
+      const wantedCode = mockLenientCustomerCode(body?.customerCode);
       if (!MOCK_ROUND_EDITABLE.includes(round.status)) fail('เรื่องนี้ส่งไปแล้ว', 409);
-      // DeliveryRequestService#send: a deal not confirmed in the portal (stage before ORDER_RECEIVED) is an old one: mark it,
+      if (round.invoiceCustomerId == null) fail('เลือกลูกค้าที่จะออกใบกำกับภาษีก่อนส่ง', 409);
+      // DeliveryRequestService#send: a deal with no payment status and no promotion event is an old one: mark it,
       // confirm its order from the chosen quotation and move it to delivery. A pre_portal deal made at the import stage
       // only gets the confirm.
-      const notConfirmed = dealStageIndex(ticket.salesStage) < dealStageIndex('ORDER_RECEIVED');
+      const notConfirmed = mockIsOldDeal(ticket);
       if (notConfirmed && (ticket.lifecycle ?? 'ACTIVE') === 'ACTIVE') {
         const chosen = round.quotationId != null ? mockRoundResolveQuotation(ticket.id, round.quotationId)
           : mockRoundResolveQuotation(ticket.id, null);
-        if (chosen == null) fail('เลือกใบเสนอราคาของรอบนี้ก่อนส่ง', 409);
+        if (chosen == null) fail('เลือกใบเสนอราคาของคำขอนี้ก่อนส่ง', 409);
         if (mockAsksPreDeposit(ticket)) mockConfirmAndMark(ticket, chosen, body?.preDeposit, body?.preDepositDate, user);
         else mockEnsureOrderConfirmed(ticket, chosen, user);
         const from = ticket.salesStage;
         ticket.salesStage = 'DELIVERY_SCHEDULING';
         pushEvent(ticket, user, 'STAGE_CHANGED', from, 'DELIVERY_SCHEDULING', MOCK_PRE_PORTAL_SEND_NOTE);
       } else {
+        if ((ticket.lifecycle ?? 'ACTIVE') === 'ACTIVE') mockAutoConfirmOrder(ticket, user);
         mockEnsureOrderConfirmed(ticket, round.quotationId, user);
       }
       if ((ticket.lifecycle ?? 'ACTIVE') !== 'ACTIVE' || (ticket.items ?? []).length === 0) {
@@ -17602,9 +20534,10 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       }
       const quotationId = round.quotationId != null ? mockRoundResolveQuotation(ticket.id, round.quotationId)
         : mockRoundResolveQuotation(ticket.id, null);
-      if (quotationId == null) fail('เลือกใบเสนอราคาของรอบนี้ก่อนส่ง', 409);
-      const lines = mockRoundCoverage(ticket, round.id).filter((c) => c.remaining > 0);
-      if (lines.length === 0) fail('ทุกรายการมีรอบส่งครอบคลุมแล้ว', 409);
+      if (quotationId == null) fail('เลือกใบเสนอราคาของคำขอนี้ก่อนส่ง', 409);
+      const lines = mockRoundPickable(ticket, round).filter((c) => c.coveredQty > 0);
+      if (lines.some((c) => c.coveredQty > c.remainingQty)) fail('จำนวนเกินที่เหลือ กรุณาแก้จำนวนแล้วส่งอีกครั้ง', 409);
+      if (lines.length === 0) fail('ทุกรายการมีคำขอส่งของครอบคลุมแล้ว', 409);
       const systemDocs = mockRoundSystemDocs(ticket.id, body?.systemDocs, quotationId);
       // A re-send replaces this round's earlier stored copies; each copy is a frozen file named by its document number.
       for (let i = mockAttachments.length - 1; i >= 0; i -= 1) {
@@ -17615,35 +20548,49 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
         mimeType: 'application/pdf', fileSize: 48 * 1024, uploadedBy: user.id, uploadedAt: new Date().toISOString(),
         deliveryRequestId: round.id, uploaderSide: 'SYSTEM',
       }));
+      if (wantedCode) mockApplyCustomerCode(round, ticket, wantedCode, user);
       Object.assign(round, {
-        quotationId, status: 'SENT', sentAt: new Date().toISOString(), requestedByName: user.name, requestedById: user.id,
-        returnReasonCodes: [], returnReasonText: null,
-        lines: lines.map((c) => ({ itemId: c.itemId, qty: c.remaining })),
+        quotationId, status: round.invoicedOutside ? 'FORWARDED' : 'SENT', sentAt: new Date().toISOString(), requestedByName: user.name, requestedById: user.id,
+        ...(round.invoicedOutside ? { forwardedAt: new Date().toISOString(), forwardedByName: null } : {}),
+        returnReasonCodes: [], returnReasonText: null, warehouseCheckedAt: null,
+        lines: lines.map((c) => ({ itemId: c.itemId, qty: c.coveredQty })),
       });
       const display = mockRoundOrderRef(ticket).displayCode;
-      pushEvent(ticket, user, 'DELIVERY_REQUEST_SENT', null, null, `ขอออกใบกำกับ รอบส่งที่ ${round.roundNo}`);
-      const message = `${display} รอบส่งที่ ${round.roundNo} · ฝ่ายขายขอออกใบกำกับ รอคลังตรวจเอกสาร`;
-      // Warehouse = effective role 'warehouse' (WarehouseStaff on the server); the mock's user role is already effective.
-      ['warehouse', 'account', 'sales_manager'].forEach((role) => {
-        db.users.filter((u) => u.role === role && u.active && u.id !== user.id)
-          .forEach((u) => addNotification(u.id, ticket.id, ticket.code, 'DELIVERY_REQUEST_SENT', message, `/tickets/${ticket.id}?tab=ship`));
-      });
+      pushEvent(ticket, user, 'DELIVERY_REQUEST_SENT', null, null, `ขอออกใบกำกับ คำขอส่งของ ครั้งที่ ${round.roundNo}`);
+      // The warehouse manager only (every warehouse person when nobody has the title), always, even when she sent it herself.
+      db.users.filter((u) => mockIsTripPlanner(u)).forEach((u) => addNotification(u.id, ticket.id, ticket.code, 'DELIVERY_REQUEST_SENT',
+        mockManagerAlertBody('ฝ่ายขายส่งคำขอส่งของใหม่ งานเข้าคิวรอส่งแล้ว', ticket, round, 'ตรวจเอกสาร แล้วออกใบกำกับภาษี หรือส่งต่อให้ Sales Support'),
+        mockManagerAlertLink(display), 'งานใหม่ในคิวรอส่ง · รอตรวจเอกสาร'));
+      // Spec 0028: invoiced outside, so the issuers hear at once (as forward tells them).
+      if (round.invoicedOutside) {
+        db.users.filter((u) => u.active && mockIsIssuer(u) && u.id !== user.id).forEach((u) => addNotification(
+          u.id, ticket.id, ticket.code, 'DELIVERY_REQUEST_FORWARDED',
+          `${display} คำขอส่งของ ครั้งที่ ${round.roundNo} · ฝ่ายขายออกใบกำกับนอกระบบแล้ว รอยืนยันใบกำกับในระบบ`, `/tickets/${ticket.id}?view=issue`));
+      }
       return delay({ round: mockRoundDto(round, ticket, user) });
     },
     // DeliveryRequestService#lockedWarehouseRound: warehouse staff only (403), still SENT (409).
-    async forward(rid) {
+    async forward(rid, body) {
       const { round, ticket, user } = mockWarehouseRound(rid);
+      const planned = body?.plannedShipDate ?? null;
+      if (planned && planned < bangkokTodayIso()) fail('วันที่จะส่งต้องไม่เป็นวันย้อนหลัง', 400);
+      if (mockInvoicedUnchecked(round)) {
+        // The issuers have had the round since it was sent: the check records itself and the status stays.
+        Object.assign(round, { forwardedByName: user.name, warehouseCheckedAt: new Date().toISOString(), plannedShipDate: planned ?? round.plannedShipDate ?? null });
+        pushEvent(ticket, user, 'DELIVERY_REQUEST_FORWARDED', null, null, `คลังตรวจเอกสารแล้ว คำขอส่งของ ครั้งที่ ${round.roundNo}`);
+        return delay({ round: mockRoundDto(round, ticket, user) });
+      }
       // The refusal counts every holder (the actor included); only the bell leaves the actor out.
       const holders = db.users.filter((u) => u.active && mockIsIssuer(u));
       const issuers = holders.filter((u) => u.id !== user.id);
       if (holders.length === 0) fail('ยังไม่มีผู้ออกใบกำกับภาษีในระบบ กรุณาแจ้งผู้ดูแล', 409);
-      Object.assign(round, { status: 'FORWARDED', forwardedByName: user.name, forwardedAt: new Date().toISOString() });
-      pushEvent(ticket, user, 'DELIVERY_REQUEST_FORWARDED', null, null, `ส่งต่อให้ออกใบกำกับ รอบส่งที่ ${round.roundNo}`);
+      Object.assign(round, { status: 'FORWARDED', forwardedByName: user.name, forwardedAt: new Date().toISOString(), warehouseCheckedAt: new Date().toISOString(), plannedShipDate: planned });
+      pushEvent(ticket, user, 'DELIVERY_REQUEST_FORWARDED', null, null, `ส่งต่อให้ออกใบกำกับ คำขอส่งของ ครั้งที่ ${round.roundNo}`);
       // The issuers are the people holding can_issue_tax_invoice: the mock marks them with canIssueTaxInvoice.
       issuers.forEach((u) => addNotification(
         u.id, ticket.id, ticket.code, 'DELIVERY_REQUEST_FORWARDED',
-        `${mockRoundOrderRef(ticket).displayCode} รอบส่งที่ ${round.roundNo} · คลังตรวจเอกสารแล้ว รอออกใบกำกับภาษี`,
-        `/tickets/${ticket.id}?tab=ship`,
+        `${mockRoundOrderRef(ticket).displayCode} คำขอส่งของ ครั้งที่ ${round.roundNo} · คลังตรวจเอกสารแล้ว รอออกใบกำกับภาษี`,
+        `/tickets/${ticket.id}?view=issue`,
       ));
       return delay({ round: mockRoundDto(round, ticket, user) });
     },
@@ -17658,7 +20605,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       if (!/\.pdf$/i.test(name)) fail('ใบกำกับภาษีต้องเป็นไฟล์ PDF', 400);
       if ((file?.size ?? 0) > MAX_UPLOAD_BYTES) fail(`ไฟล์ใหญ่เกินไป (ขนาดสูงสุดที่รองรับคือ ${MAX_UPLOAD_BYTES / (1024 * 1024)} MB)`, 400);
       mockAttachments.filter((a) => a.deliveryRequestId === round.id && a.attachType === 'INVOICE' && a.uploadedBy !== user.id).forEach((old) => {
-        pushEvent(ticket, user, 'TAX_INVOICE_FILE_REPLACED', null, null, `รอบส่งที่ ${round.roundNo} · เปลี่ยนไฟล์ใบกำกับ ${old.fileName} ที่ ${db.users.find((u) => u.id === old.uploadedBy)?.name ?? 'ผู้อื่น'} แนบไว้`);
+        pushEvent(ticket, user, 'TAX_INVOICE_FILE_REPLACED', null, null, `คำขอส่งของ ครั้งที่ ${round.roundNo} · เปลี่ยนไฟล์ใบกำกับ ${old.fileName} ที่ ${db.users.find((u) => u.id === old.uploadedBy)?.name ?? 'ผู้อื่น'} แนบไว้`);
       });
       for (let i = mockAttachments.length - 1; i >= 0; i -= 1) {
         if (mockAttachments[i].deliveryRequestId === round.id && mockAttachments[i].attachType === 'INVOICE') mockAttachments.splice(i, 1);
@@ -17670,12 +20617,68 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       };
       mockAttachments.push(attachment);
       // A file named like "IV2611-0042.pdf" reads as that number (so a demo can show both outcomes); any other file reads nothing.
-      const named = /([A-Z]{2,3}\d{4}-\d{3,5})/.exec(name);
+      const named = /([A-Z]{2,3}\d{4}-?\d{3,5})/.exec(name);
       const left = Math.max(0, payableAmount(ticket) - sumPaid(ticket.id));
       const read = named
         ? { invoiceNumber: named[1], invoiceDate: mockTodayIso(), total: left > 0 ? left : 85065 }
         : { invoiceNumber: null, invoiceDate: null, total: null };
-      return delay({ attachmentId: attachment.id, read, readOk: Boolean(named), totalWeak: Boolean(named && /weak/i.test(name)) });
+      return delay({ attachmentId: attachment.id, read, readOk: Boolean(named), totalWeak: Boolean(named && /weak/i.test(name)), buyerMismatch: mockBuyerMismatch(name, round, ticket) });
+    },
+    // DeliveryRequestService#attachTaxInvoiceFromAttachment: a copy of a round's plain PDF attachment becomes the invoice file.
+    async attachTaxInvoiceFromAttachment(rid, attachmentId) {
+      mockRequireIssuer();
+      const round = mockRoundOf(rid);
+      const picked = mockAttachments.find((a) => a.id === attachmentId && a.deliveryRequestId === round.id && a.attachType === 'OTHER');
+      if (!picked) fail('ไม่พบไฟล์ที่แนบมากับคำขอนี้', 404);
+      if (picked.mimeType !== 'application/pdf') fail('ใบกำกับภาษีต้องเป็นไฟล์ PDF', 409);
+      return this.attachTaxInvoice(rid, { name: picked.fileName, size: picked.fileSize });
+    },
+    async checkInvoiceFile(rid, file) {
+      return delay(mockCheckInvoiceFile(rid, file).checked);
+    },
+    // DeliveryRequestService#attachInvoiceFile: the first file of a confirmed invoice; nothing else changes and nobody is told.
+    async attachInvoiceFile(rid, file) {
+      const { user, round, ticket, name, checked } = mockCheckInvoiceFile(rid, file);
+      if (checked.numberMismatch) fail(`ไฟล์นี้เป็นใบกำกับ ${checked.read.invoiceNumber} ไม่ใช่ ${round.invoice.number} เลือกไฟล์ที่ตรงกับใบกำกับนี้`, 409);
+      round.invoice.attachmentId = mockAttachSeq++;
+      mockAttachments.push({
+        id: round.invoice.attachmentId, ticketId: ticket.id, quotationId: null, fileName: name, attachType: 'INVOICE', mimeType: 'application/pdf',
+        fileSize: file?.size ?? 0, uploadedBy: user.id, uploadedAt: new Date().toISOString(), deliveryRequestId: round.id, uploaderSide: 'ISSUER',
+      });
+      pushEvent(ticket, user, 'TAX_INVOICE_FILE_REPLACED', null, null, `คำขอส่งของ ครั้งที่ ${round.roundNo} · แนบไฟล์ใบกำกับ ${round.invoice.number} · ${name}`);
+      return delay({ round: mockRoundDto(round, ticket, user) });
+    },
+    // DeliveryRequestService#replaceInvoiceFile: the file of a confirmed invoice only; money and status stay.
+    async replaceInvoiceFile(rid, file, replaces, reason) {
+      const user = requireSession();
+      if (user.role === 'import') fail(MOCK_IMPORT_CANNOT_ISSUE, 403);
+      const round = mockRoundOf(rid);
+      const ticket = findTicketRaw(round.ticketId);
+      if (!mockMayVoidHere(user, ticket)) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
+      const why = String(reason ?? '').trim();
+      if (why.length < 5 || why.length > 1000) fail('ระบุเหตุผลที่เปลี่ยนไฟล์ใบกำกับ (5 ถึง 1,000 ตัวอักษร)', 400);
+      const name = file?.name ?? 'invoice.pdf';
+      if (!/\.pdf$/i.test(name)) fail('ใบกำกับภาษีต้องเป็นไฟล์ PDF', 400);
+      if ((file?.size ?? 0) > MAX_UPLOAD_BYTES) fail(`ไฟล์ใหญ่เกินไป (ขนาดสูงสุดที่รองรับคือ ${MAX_UPLOAD_BYTES / (1024 * 1024)} MB)`, 400);
+      if (round.status !== 'INVOICED') fail('คำขอนี้ไม่ได้อยู่ในสถานะออกใบกำกับแล้ว', 409);
+      const at = mockAttachments.findIndex((a) => a.deliveryRequestId === round.id && a.attachType === 'INVOICE');
+      if (at < 0 || mockAttachments[at].id !== Number(replaces)) fail('ไฟล์ใบกำกับถูกเปลี่ยนไปแล้ว กรุณาโหลดหน้าใหม่แล้วตรวจอีกครั้ง', 409);
+      const [old] = mockAttachments.splice(at, 1);
+      round.invoice.attachmentId = mockAttachSeq++;
+      mockAttachments.push({
+        ...old, id: round.invoice.attachmentId, fileName: name, fileSize: file?.size ?? 0, uploadedBy: user.id, uploadedAt: new Date().toISOString(),
+      });
+      mockDocCorrection(round, ticket, user, why, `เปลี่ยนไฟล์ใบกำกับ ${round.invoice.number}`);
+      pushEvent(ticket, user, 'TAX_INVOICE_FILE_REPLACED', null, null,
+        `คำขอส่งของ ครั้งที่ ${round.roundNo} · เปลี่ยนไฟล์ใบกำกับ ${round.invoice.number} หลังยืนยันแล้ว จาก ${old.fileName} เป็น ${name} · เลขที่และยอดคงเดิม`);
+      const notice = `${mockRoundOrderRef(ticket).displayCode} คำขอส่งของ ครั้งที่ ${round.roundNo} · เปลี่ยนไฟล์ใบกำกับ ${round.invoice.number} แล้ว กรุณาเปิดไฟล์ใหม่`;
+      new Set([
+        ...db.users.filter((u) => u.role === 'warehouse' && u.active).map((u) => u.id),
+        ticket.createdById, ticket.keyedById, round.requestedById,
+        ...db.users.filter((u) => ['account', 'sales_manager'].includes(u.role) && u.active).map((u) => u.id),
+      ].filter((id) => id != null && id !== user.id))
+        .forEach((id) => addNotification(id, ticket.id, ticket.code, 'TAX_INVOICE_CONFIRMED', notice, `/tickets/${ticket.id}?tab=ship`));
+      return delay({ round: mockRoundDto(round, ticket, user), buyerMismatch: mockBuyerMismatch(name, round, ticket) });
     },
     // DeliveryRequestService#confirmInvoice: toRecord = min(payable - paid, max(0, invoiced so far - paid)).
     async confirmInvoice(rid, body = {}) {
@@ -17689,39 +20692,63 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       const raw = Number(body?.total);
       if (!(raw > 0) || Math.abs(raw * 100 - Math.round(raw * 100)) > 1e-6) fail('ยอดรวมใบกำกับต้องมากกว่า 0 และไม่เกิน 2 ตำแหน่งทศนิยม', 400);
       const total = moneyValue(raw);
-      const file = mockAttachments.find((a) => a.deliveryRequestId === round.id && a.attachType === 'INVOICE');
+      const file = mockAttachments.find((a) => a.deliveryRequestId === round.id && a.attachType === 'INVOICE'
+        && (!round.forwardedAt || a.uploadedAt >= round.forwardedAt));
       if (!file) fail('แนบไฟล์ใบกำกับภาษีก่อนยืนยัน', 409);
-      if ((ticket.lifecycle ?? 'ACTIVE') !== 'ACTIVE') fail('งานนี้ไม่ได้เปิดอยู่ จึงบันทึกรับเงินจากใบกำกับไม่ได้', 409);
-      if (mockDeliveryRequests.some((r) => r.status === 'INVOICED' && r.invoice?.number.toUpperCase() === number.toUpperCase())) {
-        fail('เลขที่ใบกำกับนี้ถูกยืนยันไว้ในรอบอื่นแล้ว', 409);
+      const paymentState = body?.paymentState ? String(body.paymentState) : null;
+      if (paymentState && !['PAID', 'AFTER_DELIVERY', 'BILLING'].includes(paymentState)) fail('สถานะการชำระเงินไม่ถูกต้อง', 400);
+      if ((ticket.lifecycle ?? 'ACTIVE') !== 'ACTIVE') fail('งานนี้ไม่ได้เปิดอยู่ จึงยืนยันใบกำกับไม่ได้', 409);
+      const norm = (s) => s.replace(/[\s-]/g, '').toUpperCase();
+      const holder = mockDeliveryRequests.find((r) => r.status === 'INVOICED' && r.invoice?.number && norm(r.invoice.number) === norm(number));
+      if (holder) {
+        fail(`เลขที่ใบกำกับ ${number} ถูกยืนยันไว้ในงาน ${mockRoundOrderRef(findTicketRaw(holder.ticketId)).displayCode} แล้ว กรุณาตรวจเลขที่ใบกำกับ`, 409);
       }
-      const paid = sumPaid(ticket.id);
-      const payable = payableAmount(ticket);
       const invoicedSoFar = mockDeliveryRequests.filter((r) => r.ticketId === ticket.id && r.status === 'INVOICED')
         .reduce((sum, r) => sum + r.invoice.total, 0) + total;
-      // ฿1.00 over is allowed (Express rounds VAT per line); the recorded amount is still capped at payable below.
-      if (payable > 0 && invoicedSoFar > payable + 1) {
+      // ฿1.00 over is allowed (Express rounds VAT per line).
+      const invoiceCap = documentAmount(ticket);
+      if (invoiceCap > 0 && invoicedSoFar > invoiceCap + 1) {
         fail(`ยอดใบกำกับรวมของออเดอร์นี้เกินมูลค่างาน ออกใบกำกับได้อีกไม่เกิน ฿${mockBaht(mockInvoiceable(ticket))}`, 400);
       }
-      if ((db.paymentReceipts ?? []).some((r) => r.ticketId === ticket.id && String(r.receiptRef ?? '').trim().toUpperCase() === number.toUpperCase())) {
-        mockRefusal('DUPLICATE', `เลขที่ ${number} มีรายการรับเงินที่ฝ่ายบัญชีบันทึกเองไว้แล้วในงานนี้ ให้ฝ่ายบัญชีลบรายการนั้นก่อน แล้วยืนยันใบกำกับอีกครั้ง`);
-      }
-      const toRecord = moneyValue(Math.max(0, Math.min(payable - paid, Math.max(0, invoicedSoFar - paid))));
-      const expectedBefore = mockExpectedSnapshot(ticket.id);
-      const receiptId = toRecord > 0
-        ? mockPlaceSourcedReceipt(ticket.id, { amount: toRecord, ref: number, docDate: body.invoiceDate, source: 'TAX_INVOICE', customerName: null, label: 'ใบกำกับ' }, user)
+      // DeliveryRequestService#sendProofToAccount: no money is recorded here. PAID with proof becomes a
+      // waiting slip for the invoice total, capped at what is still unpaid; any waiting slip blocks a new one.
+      const proof = paymentState === 'PAID'
+        ? mockAttachments.find((a) => a.deliveryRequestId === round.id && a.attachType === 'PAYMENT_PROOF'
+          && (!round.forwardedAt || a.uploadedAt >= round.forwardedAt))
         : null;
-      round.expectedDeltas = receiptId == null ? null : mockExpectedDeltas(expectedBefore, mockExpectedSnapshot(ticket.id));
+      const owed = payableAmount(ticket) - sumPaid(ticket.id);
+      const alreadyWaiting = Boolean(proof) && mockSlips.some((s) => s.ticketId === ticket.id && s.status === 'PENDING');
+      const slipAmount = moneyValue(Math.min(total, owed));
+      const slipSent = Boolean(proof) && !alreadyWaiting && slipAmount > 0;
+      if (slipSent && !Object.values(MOCK_ROUND_MIME_BY_EXT).includes(proof.mimeType)) {
+        fail('ไฟล์สลิปไม่รองรับ', 400);
+      }
+      if (slipSent) {
+        mockPushSlip(ticket, user, { amount: slipAmount, transferDate: body.invoiceDate, note: `จากใบกำกับภาษี ${number}`, fileName: proof.fileName, mimeType: proof.mimeType, sourceInvoiceNumber: number });
+        db.users.filter((u) => u.role === 'account' && u.active)
+          .forEach((u) => addNotification(u.id, ticket.id, ticket.code, 'PAYMENT_SLIP_SENT',
+            `${user.name} แนบสลิป ${mockBaht(slipAmount)} บาท รอยืนยันรับเงิน`, `/finance/deals/${ticket.id}`));
+      }
+      round.expectedDeltas = null;
       round.receiptSeqAtConfirm = Math.max(0, ...(db.paymentReceipts ?? []).filter((r) => r.ticketId === ticket.id).map((r) => r.receiptId));
+      const buyer = mockRoundBuyer(round, ticket);
       Object.assign(round, {
         status: 'INVOICED',
+        frozenBuyer: { name: buyer.name, taxId: buyer.taxId, branch: buyer.branch, address: buyer.address },
         invoice: {
-          number, date: body.invoiceDate, total, recordedAmount: toRecord, receiptId, attachmentId: file.id,
-          invoicedByName: user.name, invoicedAt: new Date().toISOString(),
+          number, date: body.invoiceDate, total, recordedAmount: 0, receiptId: null, attachmentId: file.id,
+          invoicedByName: user.name, invoicedAt: new Date().toISOString(), paymentState,
         },
       });
-      pushEvent(ticket, user, 'TAX_INVOICE_CONFIRMED', null, null, `ใบกำกับ ${number} ฿${mockBaht(total)} · บันทึกรับเงิน ฿${mockBaht(toRecord)}`);
-      const message = `${mockRoundOrderRef(ticket).displayCode} รอบส่งที่ ${round.roundNo} · ออกใบกำกับ ${number} แล้ว ส่งของได้`;
+      pushEvent(ticket, user, 'TAX_INVOICE_CONFIRMED', null, null, `ใบกำกับ ${number} ฿${mockBaht(total)}${slipSent ? ' · ส่งสลิปให้ฝ่ายบัญชีแล้ว' : alreadyWaiting ? ' · ฝ่ายบัญชีมีสลิปรอยืนยันอยู่แล้ว' : ''}`);
+      const customer = buyer.name ?? ticket.customerName;
+      const items = mockRoundDto(round, ticket, user).lines;
+      const message = [
+        `ออกใบกำกับ ${number} แล้ว ส่งของได้`, `ลูกค้า: ${customer}`, ...(ticket.projectName ? [`โครงการ: ${ticket.projectName}`] : []),
+        `ฝ่ายขาย: คุณ${ticket.createdByName}`, `งาน: ${mockRoundOrderRef(ticket).displayCode} คำขอส่งของ ครั้งที่ ${round.roundNo}`, '', 'รายการสินค้าในคำขอนี้:',
+        ...items.slice(0, 10).map((l, i) => `${i + 1}. ${l.description} · ${Number(l.coveredQty)} ${l.unit ?? ''}`.trim()),
+        ...(items.length > 10 ? [`และอีก ${items.length - 10} รายการ (ดูในระบบ)`] : []),
+      ].join('\n');
       const link = `/tickets/${ticket.id}?tab=ship`;
       // Warehouse, the people who asked (owner, keyer, sender), then account and sales manager; never the issuer.
       const told = new Set([
@@ -17730,7 +20757,16 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       ].filter((id) => id != null && id !== user.id));
       db.users.filter((u) => ['account', 'sales_manager'].includes(u.role) && u.active && u.id !== user.id)
         .forEach((u) => told.add(u.id));
+      // The warehouse manager hears once, with her own wording and link, and also when she issued it herself.
+      const managers = db.users.filter((u) => u.active && mockIsTripPlanner(u)).map((u) => u.id);
+      managers.forEach((id) => told.delete(id));
       told.forEach((id) => addNotification(id, ticket.id, ticket.code, 'TAX_INVOICE_CONFIRMED', message, link));
+      const pickup = round.customerPickup || String(round.shipStatus ?? '').startsWith('PICKUP_');
+      // Recorded in full before the invoice: nothing is left to ship, so the alert only says the invoice is out.
+      const allDelivered = (round.lines ?? []).length > 0 && !mockRoundHasRemaining(round);
+      const issuedTitle = allDelivered ? 'ออกใบกำกับแล้ว · ส่งสินค้าครบแล้ว' : pickup ? 'ส่งของได้ · รอลูกค้ามารับ' : 'ส่งของได้ · รอจัดรอบรถ';
+      managers.forEach((id) => addNotification(id, ticket.id, ticket.code, 'TAX_INVOICE_CONFIRMED',
+        mockManagerAlertBody(`ออกใบกำกับภาษี ${number} ${allDelivered ? 'แล้ว ส่งสินค้าครบแล้ว' : 'แล้ว ส่งของได้'}`, ticket, round, allDelivered || pickup ? null : 'จัดรอบรถ'), mockManagerAlertLink(number), issuedTitle));
       return delay({ round: mockRoundDto(round, ticket, user) });
     },
     // DeliveryRequestService#voidInvoice: an issuer-grant holder or account (in scope), only while INVOICED and no delivery
@@ -17741,20 +20777,36 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       const round = mockRoundOf(rid);
       const ticket = findTicketRaw(round.ticketId);
       if (!mockMayVoidHere(user, ticket)) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
-      if (round.status !== 'INVOICED') fail('รอบนี้ไม่ได้อยู่ในสถานะออกใบกำกับแล้ว', 409);
+      if (round.status !== 'INVOICED') fail('คำขอนี้ไม่ได้อยู่ในสถานะออกใบกำกับแล้ว', 409);
       const reason = String(body?.reason ?? '').trim();
-      if (!reason || reason.length > 300) fail('ระบุเหตุผลที่ยกเลิกใบกำกับ (ไม่เกิน 300 ตัวอักษร)', 400);
-      if ((ticket.lifecycle ?? 'ACTIVE') !== 'ACTIVE') fail('งานนี้ไม่ได้เปิดอยู่ จึงยกเลิกใบกำกับไม่ได้', 409);
+      if (reason.length < 5 || reason.length > 1000) fail('ระบุเหตุผลที่ยกเลิกใบกำกับ (5 ถึง 1,000 ตัวอักษร)', 400);
       const blocked = mockVoidBlock(round);
       if (blocked) fail(blocked, 409);
       const { number, total, recordedAmount, receiptId } = round.invoice;
+      const invoiceSlips = mockSlips.filter((s) => s.ticketId === ticket.id && s.sourceInvoiceNumber === number);
+      if (invoiceSlips.some((s) => s.status === 'CONFIRMED')) {
+        fail('ฝ่ายบัญชียืนยันรับเงินจากสลิปของใบกำกับนี้แล้ว ยกเลิกใบกำกับไม่ได้ ให้ฝ่ายบัญชีปรับยอดแทน', 409);
+      }
+      // DeliveryRequestRepository#saveInvoiceVoid: the invoice as it stood, before anything below clears it.
+      mockInvoiceVoidRows.push({
+        voidId: mockInvoiceVoidRows.length + 1, roundId: round.id, invoiceNumber: number, invoiceDate: round.invoice.date, invoiceTotal: total,
+        buyerName: mockRoundBuyerName(round, ticket), taxId: round.frozenBuyer?.taxId ?? null, branch: round.frozenBuyer?.branch ?? null,
+        paymentState: invoiceSlips.some((s) => s.status === 'PENDING') ? 'SLIP_PENDING' : round.invoice.paymentState ?? null,
+        reason, voidedByName: user.name, voidedAt: new Date().toISOString(),
+      });
+      invoiceSlips.filter((s) => s.status === 'PENDING').forEach((s) => { s.status = 'WITHDRAWN'; });
       const steppedBack = receiptId != null ? mockRemoveTaxInvoiceReceipt(ticket, receiptId, round.expectedDeltas) : null;
       round.invoice = null;
+      round.frozenBuyer = null;
       round.expectedDeltas = null;
       round.status = 'FORWARDED';
+      for (let i = mockAttachments.length - 1; i >= 0; i -= 1) {
+        if (mockAttachments[i].deliveryRequestId === round.id && mockAttachments[i].attachType === 'PAYMENT_PROOF') mockAttachments.splice(i, 1);
+      }
+      mockDocCorrection(round, ticket, user, reason, `ยกเลิกใบกำกับ ${number}`);
       pushEvent(ticket, user, 'TAX_INVOICE_VOIDED', null, null,
-        `รอบส่งที่ ${round.roundNo} · ยกเลิกใบกำกับ ${number} ฿${mockBaht(total)} · ลบรายการรับเงิน ฿${mockBaht(recordedAmount ?? 0)} · เหตุผล: ${reason}${steppedBack ? ` · สถานะการชำระเงินย้อนกลับเป็น ${{ CUSTOMER_CONFIRMED: 'ลูกค้ายืนยันคำสั่งซื้อ', DEPOSIT_NOTICE_ISSUED: 'ออกใบแจ้งมัดจำ' }[steppedBack] ?? steppedBack}` : ''} · ขั้นของงานคงไว้ตามเดิม ไม่ย้อนกลับ`);
-      const message = `${mockRoundOrderRef(ticket).displayCode} รอบส่งที่ ${round.roundNo} · ยกเลิกใบกำกับ ${number} แล้ว รอออกใบกำกับใหม่ · ${reason}`;
+        `คำขอส่งของ ครั้งที่ ${round.roundNo} · ยกเลิกใบกำกับ ${number} ฿${mockBaht(total)} · ลบรายการรับเงิน ฿${mockBaht(recordedAmount ?? 0)} · เหตุผล: ${reason}${steppedBack ? ` · สถานะการชำระเงินย้อนกลับเป็น ${{ CUSTOMER_CONFIRMED: 'ลูกค้ายืนยันคำสั่งซื้อ', DEPOSIT_NOTICE_ISSUED: 'ออกใบแจ้งมัดจำ' }[steppedBack] ?? steppedBack}` : ''} · ขั้นของงานคงไว้ตามเดิม ไม่ย้อนกลับ`);
+      const message = `${mockRoundOrderRef(ticket).displayCode} คำขอส่งของ ครั้งที่ ${round.roundNo} · ยกเลิกใบกำกับ ${number} แล้ว รอออกใบกำกับใหม่ · ${reason}`;
       const told = new Set([
         ...db.users.filter((u) => u.role === 'warehouse' && u.active).map((u) => u.id),
         ticket.createdById, ticket.keyedById, round.requestedById,
@@ -17763,17 +20815,41 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       told.forEach((id) => addNotification(id, ticket.id, ticket.code, 'TAX_INVOICE_VOIDED', message, `/tickets/${ticket.id}?tab=ship`));
       return delay({ round: mockRoundDto(round, ticket, user) });
     },
-    // DeliveryRequestService#recordDelivery: sales (the delivery-write rule) or ANY warehouse staff, against one round.
+    // DeliveryRequestService#sendBackForwarded: the issuer only, FORWARDED to RETURNED with a reason; nothing is cleared.
+    async sendBackForwarded(rid, body = {}) {
+      const user = mockRequireIssuer();
+      const round = mockRoundOf(rid);
+      const ticket = findTicketRaw(round.ticketId);
+      if (round.status === 'INVOICED' && round.invoicedOutside) fail('คำขอนี้ออกใบกำกับแล้ว กรุณายกเลิกใบกำกับก่อนจึงจะส่งกลับฝ่ายขายได้', 409);
+      if (round.status !== 'FORWARDED') fail('เรื่องนี้ถูกดำเนินการแล้ว', 409);
+      const reason = String(body?.reason ?? '').trim();
+      if (!reason || reason.length > 300) fail('ระบุเหตุผลที่ส่งกลับ (ไม่เกิน 300 ตัวอักษร)', 400);
+      // Goods already recorded on the round keep it with the issuer (PR #1473 review).
+      if (round.lines.some((l) => mockRoundDelivered(round, l.itemId) > 0)) fail('คำขอนี้มีการบันทึกส่งของแล้ว ส่งกลับไม่ได้', 409);
+      Object.assign(round, { status: 'RETURNED', returnReasonCodes: [], returnReasonText: reason });
+      pushEvent(ticket, user, 'DELIVERY_REQUEST_RETURNED', null, null, `ฝ่ายบัญชีส่งกลับฝ่ายขาย คำขอส่งของ ครั้งที่ ${round.roundNo} · ${reason}`);
+      const requester = round.requestedById ?? ticket.createdById;
+      if (requester != null && requester !== user.id) {
+        addNotification(requester, ticket.id, ticket.code, 'DELIVERY_REQUEST_RETURNED_BY_ISSUER',
+          `${mockRoundOrderRef(ticket).displayCode} คำขอส่งของ ครั้งที่ ${round.roundNo} · ฝ่ายบัญชีส่งกลับ: ${reason}`, `/tickets/${ticket.id}?tab=ship`);
+      }
+      return delay({ round: mockRoundDto(round, ticket, user) });
+    },
+    // DeliveryRequestService#recordDelivery (request #141): the warehouse manager only, against one sent round. body.shipStatus (a delivered-side
+    // status) is saved with the record once nothing is left.
     async recordDelivery(rid, body = {}) {
       const user = requireSession();
       const round = mockRoundOf(rid);
       const ticket = findTicketRaw(round.ticketId);
-      if (user.role !== 'warehouse' && !mockRoundsCanWrite(ticket, user)) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
+      if (user.role !== 'warehouse' || !mockIsTripPlanner(user)) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
       // The warehouse acts only on a round it can read: never a draft, never a deal that was not sent to it.
       if (user.role === 'warehouse' && (round.status === 'DRAFT' || !mockDeliveryRequests.some((r) => r.ticketId === ticket.id && r.status !== 'DRAFT'))) {
         fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
       }
       requireActive(ticket);
+      if (round.invoicedOutside && !round.warehouseCheckedAt) fail('ตรวจเอกสารของคำขอนี้ก่อน จึงจะบันทึกการส่งของได้', 409);
+      const collector = String(body?.recipientName ?? '').trim();
+      if (round.customerPickup && !collector) fail('ระบุชื่อผู้มารับของ', 400);
       const source = body?.source || (ticket.fulfillmentStatus === 'FROM_STOCK' ? 'STOCK' : 'WAREHOUSE');
       if (body?.complete === true) {
         mockCompleteRound(ticket, user, round.id, body, source);
@@ -17783,20 +20859,228 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
           deliveredOn: body?.deliveredOn ?? null, deliveryRequestId: round.id, noInvoiceNote: body?.noInvoiceNote ?? null,
         });
       }
+      round.collected = { on: body?.deliveredOn || bangkokTodayIso(), by: collector };
+      round.recordedById = user.id; round.recordedByName = user.name; round.recordedOn = body?.deliveredOn || bangkokTodayIso();
+      if (body?.shipStatus && mockShipDeliveredGroup(body.shipStatus) && !mockRoundHasRemaining(round)) round.shipStatus = body.shipStatus;
+      // DeliveryRequestService#recordDelivery (p11): a request fully delivered from the job page is DELIVERED on its open trip, which finishes when nothing is left.
+      if (!mockRoundHasRemaining(round)) {
+        mockTrips.filter((t) => t.status === 'OPEN').forEach((t) => {
+          const row = t.rows.find((r) => r.roundId === round.id && r.state === 'PLANNED');
+          if (row) { row.state = 'DELIVERED'; row.at = Date.now(); mockSettleTrip(t); }
+        });
+      }
+      if (round.customerPickup) {
+        const message = `${mockRoundOrderRef(ticket).displayCode} คำขอส่งของ ครั้งที่ ${round.roundNo} · ลูกค้ามารับของแล้ว โดย ${collector} · บันทึกโดย ${user.name}`;
+        new Set([ticket.createdById, ticket.keyedById, round.requestedById].filter((id) => id != null && id !== user.id)).forEach((id) => addNotification(
+          id, ticket.id, ticket.code, 'DELIVERY_TRIP', message, `/tickets/${ticket.id}?tab=ship`,
+        ));
+      }
+      return delay({ round: mockRoundDto(round, ticket, user) });
+    },
+    // DeliveryRequestService#latestDelivery / #undoLatestDelivery (request #141): the manager takes back the newest delivery record.
+    async latestDelivery(rid) {
+      const user = requireSession();
+      if (user.role !== 'warehouse' || !mockIsTripPlanner(user)) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
+      mockRoundOf(rid);
+      const records = (db.deliveryRecords ?? []).filter((r) => r.deliveryRequestId === rid);
+      const rec = records[records.length - 1];
+      if (!rec) fail('คำขอนี้ไม่มีการบันทึกการส่งสินค้า', 404);
+      const ticket = findTicketRaw(rec.ticketId);
+      const lines = rec.items.map((i) => ({ model: [ticket.items.find((it) => it.id === i.itemId)?.model].filter(Boolean).join(' '), qty: i.qty }));
+      return delay({ deliveryId: rec.deliveryId, deliveredOn: String(rec.deliveredAt).slice(0, 10), qty: rec.items.reduce((n, i) => n + Number(i.qty), 0),
+        recordedBy: rec.deliveredByName, recipientName: rec.recipientName, onlyRecord: records.length === 1, lines });
+    },
+    async undoDelivery(rid) {
+      const user = requireSession();
+      if (user.role !== 'warehouse' || !mockIsTripPlanner(user)) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
+      const round = mockRoundOf(rid);
+      const ticket = findTicketRaw(round.ticketId);
+      const records = (db.deliveryRecords ?? []).filter((r) => r.deliveryRequestId === rid);
+      const rec = records[records.length - 1];
+      if (!rec) fail('คำขอนี้ไม่มีการบันทึกการส่งสินค้าให้ยกเลิก', 409);
+      if ((ticket.lifecycle ?? 'ACTIVE') !== 'ACTIVE') fail('ยกเลิกการบันทึกไม่ได้ เพราะงานนี้ไม่ได้อยู่ในสถานะดำเนินการแล้ว กรุณาติดต่อฝ่ายบัญชี', 409);
+      if (ticket.closeConfirmedAt) fail('ยกเลิกการบันทึกไม่ได้ เพราะฝ่ายบัญชียืนยันพร้อมปิดงานแล้ว กรุณาติดต่อฝ่ายบัญชี', 409);
+      const wasComplete = ticket.fulfillmentStatus === 'FULLY_DELIVERED';
+      rec.items.forEach((i) => { const it = ticket.items.find((x) => x.id === i.itemId); if (it) it.qtyDelivered = moneyValue(Number(it.qtyDelivered ?? 0) - Number(i.qty)); });
+      db.deliveryRecords = db.deliveryRecords.filter((r) => r !== rec);
+      (db.deliveryRecordsUndone ??= []).push({ ...rec, undoneById: user.id, undoneAt: new Date().toISOString() });
+      ticket.fulfillmentStatus = (db.deliveryRecords ?? []).some((r) => r.ticketId === ticket.id) ? 'PARTIALLY_DELIVERED' : 'GOODS_RECEIVED';
+      if (wasComplete && ['DELIVERED', 'CLOSED_PAID'].includes(ticket.salesStage)) ticket.salesStage = 'DELIVERY_SCHEDULING';
+      mockTrips.forEach((t) => t.rows.filter((x) => x.roundId === rid && x.state === 'DELIVERED').forEach((x) => { x.state = 'REMOVED'; }));
+      if (mockShipDeliveredGroup(round.shipStatus)) round.shipStatus = null;
+      round.collected = null; round.recordedById = null; round.recordedByName = null; round.recordedOn = null;
+      const total = rec.items.reduce((n, i) => n + Number(i.qty), 0);
+      const what = `ยกเลิกการบันทึกส่งสินค้า ${total} แผ่น วันที่ ${formatThaiDateMock(String(rec.deliveredAt).slice(0, 10))} (บันทึกโดย ${rec.deliveredByName ?? '-'})`;
+      (round.events ??= []).push({ kind: 'DELIVERY_UNDONE', shipStatus: null, reason: what, actorId: user.id, actorName: user.name, createdAt: new Date().toISOString() });
+      pushEvent(ticket, user, 'DELIVERY_STATUS_CHANGED', null, null, `คำขอส่งของ ครั้งที่ ${round.roundNo} · ${what}`);
+      return delay({ round: mockRoundDto(round, ticket, user) });
+    },
+    // DeliveryRequestService#setPlannedShipDate: warehouse staff, only a FORWARDED round, never a past day; null clears.
+    async setPlannedShipDate(rid, plannedShipDate) {
+      const user = requireSession();
+      if (user.role !== 'warehouse') fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
+      const round = mockRoundOf(rid);
+      if (round.status !== 'FORWARDED') fail('แก้วันที่จะส่งได้เฉพาะคำขอที่รอออกใบกำกับ', 409);
+      if (plannedShipDate && plannedShipDate < bangkokTodayIso()) fail('วันที่จะส่งต้องไม่เป็นวันย้อนหลัง', 400);
+      round.plannedShipDate = plannedShipDate || null;
+      return delay({ round: mockRoundDto(round, findTicketRaw(round.ticketId), user) });
+    },
+    // DeliveryRequestService#setShipStatus: the job's delivery writers and the planner; cancel is the planner only.
+    async setShipStatus(rid, body = {}) {
+      const user = requireSession();
+      const round = mockRoundOf(rid);
+      const ticket = findTicketRaw(round.ticketId);
+      const planner = user.role === 'warehouse' && mockIsTripPlanner(user);
+      if (!planner) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
+      const status = body?.shipStatus;
+      const known = mockShipStatus(status);
+      if (status !== 'UNSET' && !(known && (known.active || status === round.shipStatus))) fail('เลือกสถานะการส่งของ', 400);
+      const wasDone = (round.status === 'INVOICED' || (db.deliveryRecords ?? []).some((x) => x.deliveryRequestId === round.id)) && round.lines.length > 0 && !mockRoundHasRemaining(round);
+      if (known && known.group === 'DELIVERED' && round.lines.length > 0 && mockRoundHasRemaining(round)) fail('ยังมีสินค้าค้างส่ง กรุณาบันทึกการส่งสินค้าก่อน', 409);
+      if (wasDone && (!known || known.group !== 'DELIVERED') && (db.deliveryRecords ?? []).some((r) => r.deliveryRequestId === round.id)) {
+        fail('บันทึกการส่งสินค้าไว้แล้ว ให้ใช้ ย้ายกลับไปคิวรอส่ง (ยกเลิกการบันทึกล่าสุด) แทน', 409);
+      }
+      const needsReason = status === 'CANCELLED' || status === 'DOC_CORRECTED';
+      const reason = needsReason ? String(body?.reason ?? '').trim() : null;
+      if (needsReason && (reason.length < 5 || reason.length > 1000)) fail('ระบุเหตุผล (5 ถึง 1,000 ตัวอักษร)', 400);
+      const remark = String(body?.remark ?? '').trim() || null;
+      if (remark && remark.length > 500) fail('หมายเหตุถึงคนขับต้องไม่เกิน 500 ตัวอักษร', 400);
+      if (round.status === 'DRAFT') fail('คำขอนี้ยังไม่ได้ส่งขอออกใบกำกับ', 409);
+      Object.assign(round, { shipStatus: status === 'UNSET' ? null : status, shipRemark: remark });
+      if (status.startsWith('PICKUP_')) { mockStopLeft(round, 'ลูกค้ามารับเอง ไม่ต้องส่งแล้ว', user); round.customerPickup = true; } else if (status === 'BY_ROUND') round.customerPickup = false; else if (status === 'CANCELLED') mockStopLeft(round, 'ยกเลิกคำขอส่งของ', user);
+      const kind = status === 'CANCELLED' ? 'CANCEL' : status === 'DOC_CORRECTED' ? 'DOC_CORRECTION' : 'STATUS_SET';
+      (round.events ??= []).push({ kind, shipStatus: status === 'UNSET' ? null : status, reason, actorId: user.id, actorName: user.name, createdAt: new Date().toISOString() });
+      const type = { CANCEL: 'DELIVERY_CANCELLED', DOC_CORRECTION: 'DELIVERY_DOC_CORRECTED', STATUS_SET: 'DELIVERY_STATUS_CHANGED' }[kind];
+      const text = `คำขอส่งของ ครั้งที่ ${round.roundNo} · สถานะการส่งของ: ${mockShipLabel(status === 'UNSET' ? null : status)}${reason ? ` · เหตุผล: ${reason}` : ''}${status === 'DAMAGED' && remark ? ` · หมายเหตุ: ${remark}` : ''}`;
+      pushEvent(ticket, user, type, null, null, text);
+      new Set([round.requestedById, ticket.createdById].filter((id) => id != null && id !== user.id)).forEach((id) => addNotification(
+        id, ticket.id, ticket.code, type, `${mockRoundOrderRef(ticket).displayCode} ${text}`, `/tickets/${ticket.id}?tab=ship`,
+      ));
+      return delay({ round: mockRoundDto(round, ticket, user) });
+    },
+    // ShipStatusCatalog via DeliveryRequestController: everyone who reads the outbound leg lists; the warehouse manager adds, renames, stops and resumes.
+    async shipStatuses() {
+      requireSession();
+      return delay({ statuses: mockShipStatuses.map((x) => ({ ...x, used: mockShipUsed(x.code) })) });
+    },
+    async addShipStatus(body = {}) {
+      const user = requireSession();
+      if (user.role !== 'warehouse' || !mockIsTripPlanner(user)) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
+      const label = String(body?.label ?? '').trim();
+      if (!label || label.length > 40) fail('ตั้งชื่อสถานะ (ไม่เกิน 40 ตัวอักษร)', 400);
+      if (!['QUEUE', 'DELIVERED'].includes(body?.group)) fail('เลือกว่าสถานะนี้นับเป็นคิวรอส่งหรือส่งสินค้าแล้ว', 400);
+      if (mockShipStatuses.some((x) => x.label.toLowerCase() === label.toLowerCase())) fail('มีสถานะชื่อนี้อยู่แล้ว', 409);
+      const row = { code: `OWN_${mockShipStatuses.length + 1}`, label, group: body.group, system: false, active: true };
+      mockShipStatuses.push(row);
+      return delay({ statuses: mockShipStatuses.map((x) => ({ ...x, used: mockShipUsed(x.code) })) });
+    },
+    async updateShipStatus(code, body = {}) {
+      const user = requireSession();
+      if (user.role !== 'warehouse' || !mockIsTripPlanner(user)) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
+      const row = mockShipStatus(code);
+      if (!row) fail('ไม่พบสถานะนี้', 404);
+      if (row.system) fail('สถานะของระบบแก้ไขไม่ได้', 409);
+      if (body?.label != null) {
+        const label = String(body.label).trim();
+        if (!label || label.length > 40) fail('ตั้งชื่อสถานะ (ไม่เกิน 40 ตัวอักษร)', 400);
+        if (mockShipStatuses.some((x) => x.code !== code && x.label.toLowerCase() === label.toLowerCase())) fail('มีสถานะชื่อนี้อยู่แล้ว', 409);
+        row.label = label;
+      }
+      if (body?.group != null && body.group !== row.group) {
+        if (mockShipUsed(code)) fail('สถานะนี้ถูกใช้แล้ว เปลี่ยนกลุ่มไม่ได้', 409);
+        row.group = body.group;
+      }
+      if (body?.active != null) row.active = Boolean(body.active);
+      return delay({ statuses: mockShipStatuses.map((x) => ({ ...x, used: mockShipUsed(x.code) })) });
+    },
+    // DeliveryRequestService#setPickup: the warehouse manager only.
+    // DeliveryRequestService#customerCodeOptions: codes this customer used on other rounds first, then register matches.
+    async customerCodeOptions(rid, q) {
+      const user = requireSession();
+      const round = mockRoundOf(rid);
+      const ticket = findTicketRaw(round.ticketId);
+      const rights = mockCodeRights(round, ticket, user);
+      if (!rights.edit) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
+      const text = String(q ?? '').trim().toLowerCase();
+      const hits = (c) => !text || [c.code, c.name, c.taxId].some((v) => String(v ?? '').toLowerCase().includes(text));
+      const key = mockRoundCustomerKey(round);
+      const usedBy = new Map();
+      mockDeliveryRequests.filter((r) => r.id !== round.id && r.customerCode && key != null && mockRoundCustomerKey(r) === key).forEach((r) => {
+        const on = r.invoice?.date ?? r.sentAt?.slice(0, 10) ?? null;
+        const prev = usedBy.get(r.customerCode) ?? { uses: 0, lastUsedOn: null, at: '' };
+        usedBy.set(r.customerCode, { uses: prev.uses + 1, lastUsedOn: [prev.lastUsedOn, on].filter(Boolean).sort().pop() ?? null,
+          at: [prev.at, r.customerCodeSetAt ?? r.sentAt ?? ''].sort().pop() });
+      });
+      const used = [...usedBy.entries()].map(([code, u]) => ({ ...mockAccountingCodes.find((c) => c.code === code), code, uses: u.uses, lastUsedOn: u.lastUsedOn, at: u.at }))
+        .filter(hits).sort((a, b) => String(b.lastUsedOn ?? '').localeCompare(String(a.lastUsedOn ?? '')) || b.uses - a.uses);
+      const buyer = mockRoundBuyer(round, ticket);
+      const first = String(buyer.name ?? ticket.customerName ?? '').replace(/ห้างหุ้นส่วนจำกัด|บริษัท|จำกัด|\(มหาชน\)/g, ' ').trim().split(/\s+/)[0] ?? '';
+      const matches = mockAccountingCodes.filter((c) => !usedBy.has(c.code))
+        .filter((c) => (text ? hits(c) : (buyer.taxId && c.taxId === buyer.taxId) || (first.length >= 2 && c.name.includes(first))))
+        .sort((a, b) => (b.code.toLowerCase() === text) - (a.code.toLowerCase() === text) || pgAsc(a.name, b.name) || pgAsc(a.code, b.code))
+        .slice(0, 20).map((c) => ({ code: c.code, name: c.name, taxId: c.taxId ?? null, branch: c.branch ?? null }));
+      const latest = [...usedBy.entries()].sort((a, b) => String(b[1].at).localeCompare(String(a[1].at)))[0]?.[0];
+      const suggested = latest ?? mockCustomers.find((c) => c.id === key)?.customerCode ?? null;
+      return delay({ suggested, used: used.map(({ at, ...u }) => ({ code: u.code, name: u.name ?? null, taxId: u.taxId ?? null, uses: u.uses, lastUsedOn: u.lastUsedOn })), matches, canCreate: rights.create });
+    },
+    // DeliveryRequestService#setCustomerCode: any status; null or blank clears.
+    async setCustomerCode(rid, customerCode) {
+      const user = requireSession();
+      const round = mockRoundOf(rid);
+      const ticket = findTicketRaw(round.ticketId);
+      if (!mockCodeRights(round, ticket, user).edit) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
+      mockApplyCustomerCode(round, ticket, mockResolveCustomerCode(customerCode), user);
+      return delay({ round: mockRoundDto(round, ticket, user) });
+    },
+    // DeliveryRequestService#createCustomerCode: warehouse manager and Sales Support; a code already there (case ignored) is a 409.
+    async createCustomerCode(rid, body = {}) {
+      const user = requireSession();
+      const round = mockRoundOf(rid);
+      const ticket = findTicketRaw(round.ticketId);
+      const rights = mockCodeRights(round, ticket, user);
+      if (!rights.edit) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
+      if (!rights.create) fail('เฉพาะผู้จัดการคลังหรือ Sales Support ที่สร้างรหัสลูกค้าใหม่ได้', 403);
+      const clean = (v) => (String(v ?? '').trim() || null);
+      const code = clean(body.code);
+      const name = clean(body.name);
+      const taxId = clean(body.taxId);
+      const branch = clean(body.branch);
+      if (!code) fail('กรุณาระบุรหัสลูกค้า', 400);
+      if (!name) fail('กรุณาระบุชื่อตามทะเบียนบัญชี', 400);
+      if (code.length > 20 || name.length > 200 || (taxId?.length ?? 0) > 20 || (branch?.length ?? 0) > 100) {
+        fail('รหัสลูกค้ายาวได้ไม่เกิน 20 ตัวอักษร ชื่อไม่เกิน 200 เลขผู้เสียภาษีไม่เกิน 20 และสาขาไม่เกิน 100', 400);
+      }
+      const existing = mockAccountingCodes.find((c) => c.code.toUpperCase() === code.toUpperCase());
+      if (existing) fail(`รหัส ${existing.code} มีอยู่แล้ว เลือกจากรายการแทน`, 409);
+      mockAccountingCodes.push({ code, name, taxId, branch });
+      if (body.apply === true) mockApplyCustomerCode(round, ticket, code, user);
+      return delay({ code: { code, name, taxId, branch }, round: mockRoundDto(round, ticket, user) });
+    },
+    async setPickup(rid, customerPickup) {
+      const user = mockPlanner();
+      const round = mockRoundOf(rid);
+      const ticket = findTicketRaw(round.ticketId);
+      const pickup = customerPickup === true;
+      if (Boolean(round.customerPickup) !== pickup) {
+        if (round.status !== 'INVOICED' || !mockRoundRecordable(round, ticket, user)) fail('เปลี่ยนวิธีรับของได้เฉพาะคำขอที่ออกใบกำกับแล้วและยังมีของเหลือ', 409);
+        if (pickup && mockTrips.some((t) => t.rows.some((r) => r.roundId === round.id && r.state === 'PLANNED'))) fail('ออเดอร์นี้อยู่ในรอบรถ กรุณานำออกจากรอบรถก่อน', 409);
+        round.customerPickup = pickup;
+      }
       return delay({ round: mockRoundDto(round, ticket, user) });
     },
     async sendBack(rid, body = {}) {
       const { round, ticket, user } = mockWarehouseRound(rid);
+      if (round.invoicedOutside && round.status === 'INVOICED') fail('คำขอนี้ออกใบกำกับแล้ว กรุณายกเลิกใบกำกับก่อนจึงจะส่งกลับฝ่ายขายได้', 409);
       const codes = [...new Set(body?.reasonCodes ?? [])];
       const detail = body?.detail && String(body.detail).trim() ? String(body.detail).trim() : null;
       if (!codes.every((c) => Object.hasOwn(MOCK_ROUND_RETURN_REASONS, c)) || (codes.length === 0 && !detail)) fail('ระบุเหตุผลที่ส่งกลับ', 400);
       Object.assign(round, { status: 'RETURNED', returnReasonCodes: codes, returnReasonText: detail });
       const reason = [...codes.map((c) => MOCK_ROUND_RETURN_REASONS[c]), detail].filter(Boolean).join(', ');
-      pushEvent(ticket, user, 'DELIVERY_REQUEST_RETURNED', null, null, `ส่งกลับฝ่ายขาย รอบส่งที่ ${round.roundNo} · ${reason}`);
+      pushEvent(ticket, user, 'DELIVERY_REQUEST_RETURNED', null, null, `ส่งกลับฝ่ายขาย คำขอส่งของ ครั้งที่ ${round.roundNo} · ${reason}`);
       // The owner, the keyer and the sender, never the warehouse person.
       new Set([ticket.createdById, ticket.keyedById, round.requestedById].filter((id) => id != null && id !== user.id)).forEach((id) => addNotification(
         id, ticket.id, ticket.code, 'DELIVERY_REQUEST_RETURNED',
-        `${mockRoundOrderRef(ticket).displayCode} รอบส่งที่ ${round.roundNo} · คลังส่งกลับ: ${reason}`,
+        `${mockRoundOrderRef(ticket).displayCode} คำขอส่งของ ครั้งที่ ${round.roundNo} · คลังส่งกลับ: ${reason}`,
         `/tickets/${ticket.id}?tab=ship`,
       ));
       return delay({ round: mockRoundDto(round, ticket, user) });
@@ -17815,7 +21099,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       const draftRound = (a) => a.deliveryRequestId != null
         && mockDeliveryRequests.find((r) => r.id === a.deliveryRequestId)?.status === 'DRAFT';
       return delay({ attachments: structuredClone(mockAttachments.filter((a) => a.ticketId === Number(ticketId)
-        && !(user.role === 'import' && (a.deliveryRequestId != null || a.uploaderSide != null))
+        && !(user.role === 'import' && (a.deliveryRequestId != null || a.uploaderSide != null || a.attachType === 'AI_DOCUMENT'))
         && !(flagOnly && draftRound(a)))).map((a) => ({ ...a, deliveryRequestId: a.deliveryRequestId ?? null })) });
     },
     // `quotationId` is accepted by hrApi (sent as a multipart field when truthy) and threaded
@@ -17823,7 +21107,9 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
     // a quotation-scoped attachment, and any caller branching on that field would silently take the
     // "unscoped" path forever.
     async upload(ticketId, file, attachType, quotationId) {
-      const { user } = requireAttachmentTicketAccess(ticketId, { write: true });
+      // AttachmentController#upload: accounting may add only the AI file, on any deal.
+      const aiFile = requireSession().role === 'account' && String(attachType).toUpperCase() === 'AI_DOCUMENT';
+      const user = aiFile ? requireSession() : requireAttachmentTicketAccess(ticketId, { write: true }).user;
       const attachment = {
         id: mockAttachSeq++, ticketId: Number(ticketId),
         quotationId: quotationId ? Number(quotationId) : null,
@@ -17848,10 +21134,13 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       if (mockAttachments[idx].uploadedBy !== user.id) {
         requireAttachmentTicketAccess(mockAttachments[idx].ticketId, { write: true });
       }
+      if ([...mockDepositNotices, ...mockRemainingInvoices].some((d) => d.aiAttachmentId === Number(id))) {
+        fail('ไฟล์นี้ผูกกับเลข AI อยู่ เอาไฟล์ออกที่เลข AI ก่อน', 409);
+      }
       // AttachmentController#delete: a round's files are frozen once sent, except the uploader's own extra file while SENT.
       const owner = mockDeliveryRequests.find((r) => r.id === mockAttachments[idx].deliveryRequestId);
-      // The issued tax invoice: only the issuer who attached it, and only while the round is FORWARDED (requireInvoiceFileDeletable).
-      if (owner && mockAttachments[idx].attachType === 'INVOICE') {
+      // The issued tax invoice and the payment proof: only the issuer who attached it, and only while the round is FORWARDED (requireInvoiceFileDeletable).
+      if (owner && ['INVOICE', 'PAYMENT_PROOF'].includes(mockAttachments[idx].attachType)) {
         if (mockAttachments[idx].uploadedBy !== user.id || !mockIsIssuer(user)) fail('ลบได้เฉพาะไฟล์ที่ตนเองแนบ', 403);
         if (owner.status !== 'FORWARDED') fail('ยืนยันใบกำกับแล้ว ลบไฟล์ไม่ได้', 409);
         mockAttachments.splice(idx, 1);
@@ -17863,7 +21152,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
         fail('ลบได้เฉพาะไฟล์ที่ตนเองแนบ', 403);
       }
       const ownExtraOnSent = owner?.status === 'SENT' && mockAttachments[idx].uploadedBy === user.id && extra;
-      if (owner && !MOCK_ROUND_EDITABLE.includes(owner.status) && !ownExtraOnSent) fail('รอบนี้ส่งไปแล้ว ลบไฟล์ไม่ได้', 409);
+      if (owner && !MOCK_ROUND_EDITABLE.includes(owner.status) && !ownExtraOnSent) fail('คำขอนี้ส่งไปแล้ว ลบไฟล์ไม่ได้', 409);
       mockAttachments.splice(idx, 1);
       return delay({ ok: true });
     },
@@ -17892,8 +21181,15 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
   customers: {
     async create(payload) {
       requireDealEntry();
-      const customer = { id: mockCustomerSeq++, name: payload.name, taxId: payload.taxId || null, address: payload.address || null, branch: payload.branch || 'สำนักงานใหญ่', phone: payload.phone || null, ...structuredCustomerAddress(payload) };
+      // CreateCustomerRequest's @Email: a malformed email is a 400 before anything is written
+      if (payload.email?.trim() && !/^[^\s@]+@[^\s@]+$/.test(payload.email.trim())) fail('รูปแบบอีเมลไม่ถูกต้อง', 400);
+      const customer = { id: mockCustomerSeq++, name: payload.name, taxId: payload.taxId || null, address: payload.address || null, branch: payload.branch || 'สำนักงานใหญ่', phone: payload.phone || null, customerCode: null, ...structuredCustomerAddress(payload) };
       mockCustomers.push(customer);
+      // CustomerController#create: an email (customers store none) becomes a contact of the same name
+      if (payload.email?.trim()) {
+        mockContacts.push({ id: mockContactSeq++, customerId: customer.id, firstName: payload.name.trim(), lastName: null,
+          position: null, email: payload.email.trim(), phone: payload.phone || null });
+      }
       return delay({ customer });
     },
     // Same requireDealEntry() gate as create() above — mirrors CustomerController#update's
@@ -17923,7 +21219,13 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       for (const key of ['name', 'taxId', 'address', 'branch', 'phone']) {
         if (payload[key] != null && !(structured && key === 'address')) customer[key] = payload[key];
       }
-      return delay({ customer: { ...customer } });
+      // omitted is left alone, blank clears, anything else must be in the list (CustomerController#update)
+      if (payload.customerCode != null) {
+        const code = String(payload.customerCode).trim();
+        if (code && !mockAccountingCodes.some((c) => c.code === code)) fail('ไม่พบรหัสลูกค้านี้ในรายการ', 400);
+        customer.customerCode = code || null;
+      }
+      return delay({ customer: { ...customer, customerCode: customer.customerCode ?? null } });
     },
     // Ordering + truncation mirror CustomerRepository.search: `ORDER BY name LIMIT 30`, with the 30
     // hardcoded in the Java (no caller-supplied limit). Returning every match in insertion order
@@ -17931,12 +21233,19 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
     // customer", would see something production never returns.
     async search(q) {
       requireCustomerViewer();
-      const lower = (q ?? '').toLowerCase();
+      const lower = (q ?? '').trim().toLowerCase();
+      const code = (c) => (c.customerCode ?? '').toLowerCase();
       const results = lower
-        ? mockCustomers.filter((c) => c.name.toLowerCase().includes(lower) || (c.taxId ?? '').includes(lower))
+        ? mockCustomers.filter((c) => c.name.toLowerCase().includes(lower) || (c.taxId ?? '').includes(lower) || (lower.length >= 3 ? code(c).startsWith(lower) : code(c) === lower))
         : [...mockCustomers];
-      const ordered = [...results].sort((a, b) => pgAsc(a.name, b.name));
-      return delay({ customers: ordered.slice(0, CUSTOMER_SEARCH_LIMIT) });
+      // an exact code first, then by name (CustomerRepository.search)
+      const ordered = [...results].sort((a, b) => (code(b) === lower) - (code(a) === lower) || pgAsc(a.name, b.name));
+      // CustomerDto always carries customerCode (null until known)
+      return delay({ customers: ordered.slice(0, CUSTOMER_SEARCH_LIMIT).map((c) => ({ ...c, customerCode: c.customerCode ?? null })) });
+    },
+    async codes() {
+      requireCustomerViewer();
+      return delay({ codes: mockAccountingCodes.map((c) => ({ code: c.code, name: c.name, taxId: c.taxId ?? null })) });
     },
     async contacts(customerId) {
       requireCustomerViewer();
@@ -18006,7 +21315,6 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       mockEnsureOrderConfirmed(ticket, null, user);
       requireNoIssuedDepositNotice(ticket.id);
       if (!['approved', 'quotation_issued', 'document_issued'].includes(ticket.status)) fail('งานต้องได้รับการอนุมัติก่อน', 409);
-      requireDepositNoticePath(ticket);
       // The delivery request's chosen quotation (M10): it must be one of this deal's approved ones.
       if (quotationId != null && mockApprovedQuotationsOf(Number(ticketId)).find((q) => q.id === Number(quotationId))?.depositBlockedReason !== null) {
         fail('ใบเสนอราคานี้ใช้ออกใบแจ้งรับมัดจำไม่ได้', 409);
@@ -18025,9 +21333,6 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       // the percent, and the lines and reference unless the payload or approved prices supply the
       // lines (DepositNoticeService.createDraftFromQuotation).
       const governing = mockGoverningQuotationForDepositNotice(Number(ticketId));
-      if (!governing?.legacy && governing?.quotation.depositPercent === 0) {
-        fail(mockZeroDepositRefusal(governing.quotation.number), 409);
-      }
       let items = payload.items?.length ? mockEchoOnlyDepositItems(payload.items) : legacyItems;
       const linesFromGoverning = !items.length && governing != null;
       if (linesFromGoverning) {
@@ -18097,17 +21402,62 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       if (!doc) fail('ไม่พบใบแจ้งรับมัดจำนี้', 404);
       if (doc.status !== 'DRAFT') fail('ใบแจ้งรับมัดจำนี้ไม่ได้อยู่ในสถานะร่าง (DRAFT)', 409);
       if (!actsAsOwner(findTicketRaw(doc.ticketId), user)) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
+      // feedback #88: a typed amount wins; a percent alone switches back; neither keeps what is stored. Typed has no % rules.
+      const typedNext = payload.depositTotal != null ? round2(Number(payload.depositTotal))
+        : payload.depositPercent != null ? null : (doc.typedTotal ?? null);
       const stored = Number(doc.depositPercent) * 100;
       const pct = sent ?? stored;
-      if (!(pct > 0)) fail('เปอร์เซ็นต์มัดจำต้องมากกว่า 0', 400);
+      if (typedNext == null && !(pct > 0)) fail('เปอร์เซ็นต์มัดจำต้องมากกว่า 0', 400);
       // A stored legacy fraction sent back unchanged still saves.
-      if (pct !== stored && Math.abs(pct - Math.round(pct)) > 1e-9) fail('เปอร์เซ็นต์มัดจำต้องเป็นจำนวนเต็ม', 400);
+      if (typedNext == null && pct !== stored && Math.abs(pct - Math.round(pct)) > 1e-9) fail('เปอร์เซ็นต์มัดจำต้องเป็นจำนวนเต็ม', 400);
       // DepositNoticeRepository#update: a save over someone else's newer one is refused.
       if (payload.expectedUpdatedAt != null && payload.expectedUpdatedAt !== doc.updatedAt) {
         fail('ใบแจ้งรับมัดจำนี้ถูกแก้ไขโดยผู้ใช้อื่น กรุณาโหลดข้อมูลใหม่แล้วลองอีกครั้ง', 409);
       }
+      const ticketForName = findTicketRaw(doc.ticketId);
+      if (payload.addresseeCustomerId != null && !mockCustomers.some((c) => c.id === Number(payload.addresseeCustomerId))) {
+        fail('ไม่พบลูกค้าที่เลือก', 400);
+      }
+      // DepositNoticeService#update re-point: a reference naming another quotation of this deal brings that
+      // quotation's lines, % and customer (never the reference alone); one it cannot bill from is refused.
+      const repointTo = payload.reference && payload.reference !== doc.reference
+        ? mockDealQuotations.find((q) => q.ticketId === doc.ticketId && q.number === payload.reference) : null;
+      if (repointTo) {
+        const billable = mockApprovedQuotationsOf(doc.ticketId).find((q) => q.id === repointTo.id);
+        if (!billable) fail('เปลี่ยนใบเสนอราคาอ้างอิงได้เฉพาะใบแจ้งยอดที่ยังเป็นฉบับร่าง และต้องเป็นใบเสนอราคาที่ใช้ออกใบแจ้งยอดได้ของงานนี้', 409);
+        if (billable.depositBlockedReason) fail(billable.depositBlockedReason, 409);
+        const repointItems = mockDepositNoticeItemsFromDealQuotation(repointTo);
+        if (!repointItems.length) fail(`ใบเสนอราคา ${repointTo.number} ไม่มีรายการสินค้า จึงเปลี่ยนมาอ้างอิงไม่ได้`, 409);
+        applyMockPreparer(doc, findTicketRaw(doc.ticketId), payload.preparerId);
+        Object.assign(doc, {
+          // a re-point is a new buyer's document: เรียน starts from that quotation's customer, this save's choice on top
+          addresseeCustomerId: null,
+          items: repointItems,
+          depositPercent: (repointTo.depositPercent ?? MOCK_DEFAULT_DEPOSIT_PERCENT) / 100,
+          typedTotal: null,
+          customerName: repointTo.customerName ?? doc.customerName,
+          customerTaxId: repointTo.customerTaxId ?? doc.customerTaxId,
+          customerAddress: repointTo.customerAddress ?? doc.customerAddress,
+          reference: repointTo.number,
+          notes: payload.notes ?? doc.notes,
+          updatedAt: new Date(Math.max(Date.now(), (Date.parse(doc.updatedAt) || 0) + 1)).toISOString(),
+        });
+        mockApplyIssueNames(doc, payload, ticketForName);
+        Object.assign(doc, buildMockDoc(doc));
+        return delay({ depositNotice: structuredClone(doc) });
+      }
+      // A quotation-sourced draft keeps its reference: anything that is not another billable quotation of this deal
+      // (free text included) is refused, never written alone.
+      if (payload.reference && payload.reference !== doc.reference
+          && mockDealQuotations.some((q) => q.ticketId === doc.ticketId && q.number === doc.reference)) {
+        fail('เปลี่ยนใบเสนอราคาอ้างอิงได้เฉพาะใบแจ้งยอดที่ยังเป็นฉบับร่าง และต้องเป็นใบเสนอราคาที่ใช้ออกใบแจ้งยอดได้ของงานนี้', 409);
+      }
+      // only after every refusal: a refused save (the line check below included) changes nothing, the preparer included
+      const nextItems = payload.items?.length ? mockEchoOnlyDepositItems(payload.items, doc.items) : doc.items;
+      if (typedNext != null) requireMockTypedWithin(buildMockDoc({ ...doc, items: nextItems, typedTotal: null }).subtotal, typedNext);
       applyMockPreparer(doc, findTicketRaw(doc.ticketId), payload.preparerId);
       Object.assign(doc, {
+        typedTotal:      typedNext,
         customerName:    payload.customerName    ?? doc.customerName,
         customerTaxId:   payload.customerTaxId   ?? doc.customerTaxId,
         customerAddress: payload.customerAddress ?? doc.customerAddress,
@@ -18115,10 +21465,11 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
         reference:       payload.reference       ?? doc.reference,
         depositPercent:  payload.depositPercent  ?? doc.depositPercent,
         notes:           payload.notes           ?? doc.notes,
-        items:           payload.items?.length ? mockEchoOnlyDepositItems(payload.items, doc.items) : doc.items,
+        items:           nextItems,
         // Strictly later than the stored stamp, so two saves in one millisecond still differ.
         updatedAt:       new Date(Math.max(Date.now(), (Date.parse(doc.updatedAt) || 0) + 1)).toISOString(),
       });
+      mockApplyIssueNames(doc, payload, ticketForName);
       const updated = buildMockDoc(doc);
       Object.assign(doc, updated);
       return delay({ depositNotice: structuredClone(doc) });
@@ -18142,7 +21493,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       // DepositNoticeService.issue: sales only, the deal owner, and a stored % the document can print.
       if (user.role !== 'sales' || !actsAsOwner(ticket, user)) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
       const pct = Number(doc.depositPercent) * 100;
-      if (!(pct > 0 && pct <= 100) || Math.abs(pct - Math.round(pct)) > 1e-9) {
+      if (doc.typedTotal == null && (!(pct > 0 && pct <= 100) || Math.abs(pct - Math.round(pct)) > 1e-9)) {
         fail(`ใบแจ้งรับมัดจำนี้มีเปอร์เซ็นต์มัดจำ ${+pct.toFixed(4)}% จึงออกเอกสารไม่ได้ (ต้องเป็นจำนวนเต็ม 1–100)`, 409);
       }
 
@@ -18154,7 +21505,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       // Mirrors DepositNoticeService.issue: the document IS the payment-track step. Requires a customer-confirmed
       // quotation; advances paymentStatus and leaves the main status at quotation_issued (no more document_issued
       // flip).
-      if (ticket.status !== 'quotation_issued' || ticket.paymentStatus !== 'CUSTOMER_CONFIRMED') {
+      if (ticket.status !== 'quotation_issued' || ticket.paymentStatus == null) {
         fail('ออกใบแจ้งรับมัดจำได้เฉพาะเมื่อออกใบเสนอราคาแล้วและลูกค้ายืนยันคำสั่งซื้อแล้วเท่านั้น', 409);
       }
       // Mirrors DepositNoticeService.issue's amount guard: a 0-baht notice takes no number.
@@ -18173,7 +21524,8 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       doc.issuedByName = user.name;
       doc.updatedAt = new Date().toISOString();
 
-      ticket.paymentStatus = 'DEPOSIT_NOTICE_ISSUED';
+      // The payment track moves only for a REQUIRED deal waiting at CUSTOMER_CONFIRMED; otherwise a document only.
+      if (ticket.depositPolicy === 'REQUIRED' && ticket.paymentStatus === 'CUSTOMER_CONFIRMED') ticket.paymentStatus = 'DEPOSIT_NOTICE_ISSUED';
       ticket.updatedAt = doc.updatedAt;
       pushEvent(ticket, user, 'DEPOSIT_NOTICE_ISSUED', ticket.status, ticket.status, `เอกสาร ${doc.docNumber} ออกแล้ว`);
 
@@ -18195,8 +21547,8 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       const accountUsers = db.users.filter((u) => u.role === 'account' && u.active);
       const accountCustomerName = doc.customerName?.trim() ? doc.customerName.trim() : 'ไม่ระบุลูกค้า';
       accountUsers.forEach((acc) => addNotification(acc.id, ticket.id, ticket.code, 'DEPOSIT_NOTICE_ISSUED',
-        `ออกใบแจ้งรับมัดจำ ${doc.docNumber} แล้ว ดีล ${ticket.code} ลูกค้า ${accountCustomerName} `
-          + `ยอดมัดจำ ${mockThaiMoney(doc.depositAmount)} บาท (ยอดชำระรวม VAT ${mockThaiMoney(doc.totalPayable)} บาท)`));
+        `ออกใบแจ้งรับมัดจำ ${doc.docNumber} แล้ว งาน ${ticket.code} ลูกค้า ${accountCustomerName}`
+          + ` ยอดมัดจำ ${mockThaiMoney(doc.depositAmount)} บาท (ยอดชำระรวม VAT ${mockThaiMoney(doc.totalPayable)} บาท)`));
 
       // Mirrors DepositNoticeService.issue's renderAfterCommit (the PDF/XLSX render runs in an
       // afterCommit callback): the DTO issue() itself returns still reports the PRE-render state,
@@ -18208,6 +21560,28 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       doc.hasXlsx = true;
 
       return delay({ depositNotice: response });
+    },
+
+    // Mirrors DepositNoticeService#cancel (#77): TicketAccessPolicy.canManageDocuments, ISSUED only, no receipt on the deal.
+    async cancel(docId, reason) {
+      const user = requireSession();
+      const doc = mockDepositNotices.find((d) => d.id === Number(docId));
+      if (!doc) fail('ไม่พบใบแจ้งรับมัดจำนี้', 404);
+      const ticket = findTicketRaw(doc.ticketId);
+      if (!(actsAsOwner(ticket, user) || ['sales_manager', 'ceo'].includes(user.role))) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
+      const why = String(reason ?? '').trim();
+      if (why.length < 5 || why.length > 500) fail('ระบุเหตุผลการยกเลิก 5–500 ตัวอักษร', 400);
+      requireActive(ticket);
+      if (doc.status !== 'ISSUED') fail('ยกเลิกได้เฉพาะใบแจ้งยอดที่ออกเลขแล้ว (สถานะ ออกแล้ว) เท่านั้น', 409);
+      if ((db.paymentReceipts ?? []).some((r) => r.ticketId === doc.ticketId)) fail('ยกเลิกไม่ได้ — มีการบันทึกรับชำระเงินแล้ว', 409);
+      doc.status = 'CANCELLED';
+      doc.cancelReason = why;
+      doc.cancelledAt = new Date().toISOString();
+      doc.cancelledByName = user.name;
+      doc.updatedAt = doc.cancelledAt;
+      if (ticket.paymentStatus === 'DEPOSIT_NOTICE_ISSUED') ticket.paymentStatus = 'CUSTOMER_CONFIRMED';
+      pushEvent(ticket, user, 'EDITED', ticket.status, ticket.status, `ยกเลิกใบแจ้งรับมัดจำ ${doc.docNumber} — เหตุผล: ${why}`);
+      return delay({ depositNotice: structuredClone(doc) });
     },
 
     async downloadXlsx(docId) {
@@ -18296,10 +21670,24 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       if (ticket.status !== 'quotation_issued') {
         fail('ออกใบกำกับภาษีส่วนที่เหลือได้เฉพาะงานที่อยู่ในสถานะ quotation_issued เท่านั้น', 409);
       }
+      mockRequireRemainingPrerequisites(ticket);
       const quotationId = payload.quotationId ?? null;
-      const alreadyLive = mockRemainingInvoices.some((r) => r.ticketId === ticket.id
+      const roundId = payload.deliveryRequestId ?? null;
+      // spec 0029 rule 7: a round invoice is a partial notice filled in from its round
+      const partial = roundId != null || payload.partial === true;
+      if (roundId != null && mockRemainingInvoices.some((r) => r.deliveryRequestId === roundId && (r.status === 'DRAFT' || r.status === 'ISSUED'))) {
+        fail('รอบส่งนี้มีใบแจ้งหนี้ (ร่างหรือออกแล้ว) อยู่แล้ว กรุณาเปิดใบเดิมแล้วแก้ไข', 409);
+      }
+      const pickLines = (payload.lines ?? []).length || roundId == null ? payload.lines
+        : Object.entries(mockRoundPicks(ticket, mockPartialLines(ticket.id, mockRemainingInvoiceSnapshot(ticket).items), roundId).qty)
+          .map(([seq, qty]) => ({ seq: Number(seq), qty }));
+      if (partial && !(pickLines ?? []).length) fail('กรุณาเลือกรายการที่ต้องการเรียกเก็บอย่างน้อย 1 รายการ', 400);
+      if (!partial && payload.deliveryRequestId == null && mockRemainingInvoices.some((r) => r.ticketId === ticket.id
+        && r.status === 'ISSUED' && (r.partial || r.deliveryRequestId != null))) fail(MOCK_PARTIAL_BILLED, 409);
+      const alreadyLive = !partial && mockRemainingInvoices.some((r) => r.ticketId === ticket.id
         && (r.status === 'DRAFT' || r.status === 'ISSUED')
-        && (r.customerQuotationId ?? null) === quotationId);
+        && (r.customerQuotationId ?? null) === quotationId
+        && (r.deliveryRequestId ?? null) === (payload.deliveryRequestId ?? null));
       if (alreadyLive) {
         fail('งานนี้มีใบแจ้งหนี้ส่วนที่เหลือ (ร่างหรือออกแล้ว) สำหรับใบเสนอราคานี้อยู่แล้ว', 409);
       }
@@ -18308,26 +21696,30 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       // quotation chain also blocks a new draft, even though an ISSUED sibling of a different chain
       // is fine (that is the "new chain replaces the old one" flow issue() below implements).
       const anotherDraftLive = mockRemainingInvoices.some((r) => r.ticketId === ticket.id
-        && r.status === 'DRAFT' && (r.customerQuotationId ?? null) !== quotationId);
+        && r.status === 'DRAFT' && (partial || !((r.customerQuotationId ?? null) === quotationId
+          && (r.deliveryRequestId ?? null) === (payload.deliveryRequestId ?? null))));
       if (anotherDraftLive) {
-        fail('งานนี้มีร่างใบแจ้งหนี้ส่วนที่เหลืออยู่แล้ว (ใบเสนอราคาอื่น) กรุณาออกหรือลบร่างเดิมก่อน', 409);
+        fail('งานนี้มีร่างใบแจ้งหนี้ส่วนที่เหลืออยู่แล้ว (ใบเสนอราคาหรือคำขอส่งของอื่น) กรุณาออกหรือลบร่างเดิมก่อน', 409);
       }
-      const snap = mockRemainingInvoiceSnapshot(ticket);
+      const snap = partial ? mockApplyPartial(ticket, mockRemainingInvoiceSnapshot(ticket), pickLines, [], payload.typedTotal ?? null)
+        : mockRemainingInvoiceSnapshot(ticket, payload.typedTotal ?? null);
       const firstQ = (ticket.quotations ?? [])[0];
-      const notes = payload.notes ?? mockNoteTemplates.filter((t) => t.defaultSelected).map((t) => t.text);
+      const notes = [...(payload.notes ?? mockNoteTemplates.filter((t) => t.defaultSelected).map((t) => t.text)),
+        ...(roundId != null ? [`เรียกเก็บตามการส่งของ รอบส่งที่ ${mockRoundOf(roundId).roundNo}`] : [])];
       const now = new Date().toISOString();
       const id = mockRemainingInvoiceSeq++;
       mockRemainingInvoices.push({
         id, ticketId: ticket.id, customerQuotationId: quotationId, depositNoticeId: null,
+        deliveryRequestId: payload.deliveryRequestId ?? null, partial, revisesId: null,
         baseNumber: null, version: 1, docNumber: null, status: 'DRAFT', supersededById: null,
         reference: payload.reference ?? (firstQ ? firstQ.number : null),
         depositReference: payload.depositReference ?? null,
         docDate: payload.docDate ?? now.slice(0, 10),
         notes,
         customerName: ticket.customerName ?? null, customerTaxId: null, customerBranch: null,
-        customerAddress: null, projectName: ticket.projectName ?? null,
+        customerAddress: null, projectName: ticket.projectName ?? null, addresseeCustomerId: null,
         itemsTotal: snap.itemsTotal, depositDeduction: snap.depositDeduction, netAmount: snap.netAmount,
-        vatAmount: snap.vatAmount, grandTotal: snap.grandTotal,
+        vatAmount: snap.vatAmount, grandTotal: snap.grandTotal, typedTotal: snap.typedTotal,
         createdById: user.id, createdByName: user.name,
         // ผู้จัดทำ defaults to the deal's owner
         preparerId: ticket.createdById ?? user.id, preparerName: ticket.createdByName ?? user.name,
@@ -18343,7 +21735,15 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       return delay({
         remainingInvoices: structuredClone(mockRemainingInvoices
           .filter((r) => r.ticketId === ticket.id)
-          .sort((a, b) => (a.baseNumber ?? '').localeCompare(b.baseNumber ?? '') || a.version - b.version)),
+          .sort((a, b) => (a.baseNumber ?? '').localeCompare(b.baseNumber ?? '') || a.version - b.version)
+          // spec 0029 slice 2: pooled balance money allocated oldest notice first, display only (RemainingInvoiceService#withPaid)
+          .map((r) => {
+            if (r.status !== 'ISSUED' || !(r.partial || r.deliveryRequestId != null)) return r;
+            const paid = mockBillingNoteSignedReceiptSum(db.paymentReceipts
+              .filter((x) => x.ticketId === r.ticketId && (x.kind === 'BALANCE' || x.kind === 'ADJUSTMENT')));
+            const paidAmount = mockCountedOn(r, Math.max(0, paid));
+            return { ...r, paidAmount: round2(paidAmount), outstanding: round2(Number(r.grandTotal) - paidAmount) };
+          })),
       });
     },
 
@@ -18361,10 +21761,17 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       const ticket = findTicketRaw(row.ticketId);
       requireRemainingInvoiceWriteGate(ticket);
       if (row.status !== 'DRAFT') fail('ใบแจ้งหนี้ส่วนที่เหลือนี้ไม่ได้อยู่ในสถานะร่าง (DRAFT)', 409);
-      const snap = mockRemainingInvoiceSnapshot(ticket);
+      mockApplyIssueNames(row, payload, ticket);
+      // the dialog sends its whole body, so an absent typedTotal clears it (RemainingInvoiceService#updateDraft)
+      const snap = row.partial
+        ? mockApplyPartial(ticket, mockRemainingInvoiceSnapshot(ticket),
+          payload.lines ?? row.items.filter((it) => it.sourceSeq != null).map((it) => ({ seq: it.sourceSeq, qty: it.qty })),
+          [row.id, row.revisesId].filter((x) => x != null), payload.typedTotal ?? null)
+        : mockRemainingInvoiceSnapshot(ticket, payload.typedTotal ?? null);
       row.items = snap.items.map((it, i) => ({ id: `${row.id}-${i + 1}`, remainingInvoiceId: row.id, ...it }));
       row.itemsTotal = snap.itemsTotal; row.depositDeduction = snap.depositDeduction;
       row.netAmount = snap.netAmount; row.vatAmount = snap.vatAmount; row.grandTotal = snap.grandTotal;
+      row.typedTotal = snap.typedTotal;
       if (payload.reference != null) row.reference = payload.reference;
       if (payload.depositReference != null) row.depositReference = payload.depositReference;
       if (payload.docDate != null) row.docDate = payload.docDate;
@@ -18383,10 +21790,15 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       const user = requireRemainingInvoiceWriteGate(ticket);
       requireActive(ticket);
       if (row.status !== 'DRAFT') fail('ใบแจ้งหนี้ส่วนที่เหลือนี้ไม่ได้อยู่ในสถานะร่าง (DRAFT)', 409);
+      mockRequireRemainingPrerequisites(ticket);
       if (!row.items.length) fail('ใบแจ้งหนี้ส่วนที่เหลือยังไม่มีรายการสินค้า', 409);
 
-      const predecessor = mockRemainingInvoices.find((r) => r.ticketId === row.ticketId
-        && (r.customerQuotationId ?? null) === (row.customerQuotationId ?? null) && r.status === 'ISSUED');
+      if (!row.partial && row.deliveryRequestId == null && mockRemainingInvoices.some((r) => r.ticketId === row.ticketId
+        && r.status === 'ISSUED' && (r.partial || r.deliveryRequestId != null))) fail(MOCK_PARTIAL_BILLED, 409);
+      const predecessor = row.partial ? mockRemainingInvoices.find((r) => r.id === row.revisesId && r.status === 'ISSUED')
+        : mockRemainingInvoices.find((r) => r.ticketId === row.ticketId && !r.partial
+        && (row.deliveryRequestId != null || (r.customerQuotationId ?? null) === (row.customerQuotationId ?? null)) && r.status === 'ISSUED'
+        && (r.deliveryRequestId ?? null) === (row.deliveryRequestId ?? null));
       let baseNumber;
       let version;
       if (predecessor) {
@@ -18403,7 +21815,10 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       // catches the same-chain `predecessor` above (it is ISSUED and not `row` itself), so no
       // separate branch is needed for that case.
       for (const sibling of mockRemainingInvoices) {
-        if (sibling.id !== row.id && sibling.ticketId === row.ticketId && sibling.status === 'ISSUED') {
+        // another round's invoice stays; a plain one gives way to round billing
+        if (sibling.id !== row.id && sibling.ticketId === row.ticketId && sibling.status === 'ISSUED'
+          && ((row.partial && sibling.id === row.revisesId) || (!sibling.partial
+            && (sibling.deliveryRequestId == null || sibling.deliveryRequestId === row.deliveryRequestId)))) {
           sibling.status = 'SUPERSEDED';
           sibling.supersededById = row.id;
         }
@@ -18442,7 +21857,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       const anotherChainDraftLive = mockRemainingInvoices.some((r) => r.ticketId === issued.ticketId
         && r.status === 'DRAFT' && (r.customerQuotationId ?? null) !== (issued.customerQuotationId ?? null));
       if (anotherChainDraftLive) {
-        fail('งานนี้มีร่างใบแจ้งหนี้ส่วนที่เหลืออยู่แล้ว (ใบเสนอราคาอื่น) กรุณาออกหรือลบร่างเดิมก่อน', 409);
+        fail('งานนี้มีร่างใบแจ้งหนี้ส่วนที่เหลืออยู่แล้ว (ใบเสนอราคาหรือคำขอส่งของอื่น) กรุณาออกหรือลบร่างเดิมก่อน', 409);
       }
       const now = new Date().toISOString();
       const newId = mockRemainingInvoiceSeq++;
@@ -18450,6 +21865,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       mockRemainingInvoices.push({
         ...clone,
         id: newId, baseNumber: null, version: 1, docNumber: null, status: 'DRAFT', supersededById: null,
+        revisesId: issued.partial ? issued.id : null,
         createdById: user.id, createdByName: user.name,
         // ผู้จัดทำ defaults to the deal's owner
         preparerId: ticket.createdById ?? user.id, preparerName: ticket.createdByName ?? user.name,
@@ -18557,7 +21973,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
         cancelReason: null, cancelledById: null, cancelledByName: null, cancelledAt: null,
         billDate: payload.billDate ?? null, paymentDueNote: payload.paymentDueNote ?? null,
         paymentAppointmentDate: null, receivedByName: null, receivedAt: null, note: payload.note ?? null,
-        customerName: customer.name, customerTaxId: customer.taxId, customerBranch: customer.taxId ? customer.branch : null, // CustomerPrintRule
+        customerName: customer.name, customerTaxId: customer.taxId, customerBranch: mockPrintsBranch(customer.taxId) ? customer.branch : null,
         customerAddress: customer.address,
         totalAmount: 0,
         createdById: user.id, createdByName: user.name, createdAt: now, updatedAt: now,
@@ -19133,7 +22549,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       }
       let list = mockPricingRequests;
       if (user.role === 'sales' && !holder) {
-        list = list.filter((pr) => actsAsOwner(db.tickets.find((t) => t.id === pr.ticketId), user));
+        list = list.filter((pr) => actsAsOwner(mockPrTicket(pr), user));
       }
       // Mirrors PricingRequestService.list's draft-privacy clause: a DRAFT is the owning rep's
       // private scratchpad, visible only to them plus ceo/sales_manager oversight. import must not
@@ -19142,7 +22558,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       const draftOversight = user.role === 'ceo' || user.role === 'sales_manager' || holder;
       list = list.filter((pr) => pr.status !== 'DRAFT'
         || draftOversight
-        || actsAsOwner(db.tickets.find((t) => t.id === pr.ticketId), user));
+        || actsAsOwner(mockPrTicket(pr), user));
       if (params.status) {
         list = list.filter((pr) => pr.status === params.status);
       } else {
@@ -19152,7 +22568,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       if (params.assignedImportId) list = list.filter((pr) => pr.assignedImportId === Number(params.assignedImportId));
       const activeOnly = params.activeOnly === undefined || params.activeOnly === true || params.activeOnly === 'true';
       if (activeOnly) {
-        list = list.filter((pr) => (db.tickets.find((t) => t.id === pr.ticketId)?.lifecycle ?? 'ACTIVE') === 'ACTIVE');
+        list = list.filter((pr) => (mockPrTicket(pr)?.lifecycle ?? 'ACTIVE') === 'ACTIVE');
       }
       return delay({ items: list.map(buildPricingRequestSummary) });
     },
@@ -19163,29 +22579,87 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       return delay({ pricingRequest: buildPricingRequestDetail(pr) });
     },
 
+    // POST /api/tickets/{id}/add-on-orders/pricing-requests: AddOnPricingRequestService#create. The retry guard, the
+    // "order must be confirmed" 409, then the two halves' own rules.
+    async createInAddOn(ticketId, payload) {
+      const user = requireSession();
+      const source = db.tickets.find((t) => t.id === Number(ticketId));
+      if (!source) fail('ไม่พบงาน', 404);
+      if (!(isOwnerOrKeyer(source, user.id) || holdsAllSalesDocumentsGrant(user))) fail('ไม่มีสิทธิ์เปิดออเดอร์เพิ่มในงานนี้', 403);
+      const earlier = mockPricingRequests.find((pr) => pr.requestedById === user.id && pr.clientRequestId === payload.clientRequestId);
+      if (earlier) return delay({ pricingRequest: buildPricingRequestDetail(earlier) });
+      if (source.paymentStatus == null) fail('งานนี้ลูกค้ายังไม่ยืนยันคำสั่งซื้อ สร้างคำขอราคาในงานนี้ได้เลย ไม่ต้องเปิดออเดอร์เพิ่ม', 409);
+      const { addOnOrder } = await (async () => {
+        mockAddOnFromFinished = true;
+        try { return await api.tickets.createAddOnOrder(ticketId); } finally { mockAddOnFromFinished = false; }
+      })();
+      try {
+        return await api.pricingRequests.create(addOnOrder.ticketId, payload);
+      } catch (error) {
+        // One transaction on the server: a refused request leaves no order behind.
+        db.tickets = db.tickets.filter((t) => t.id !== addOnOrder.ticketId);
+        throw error;
+      }
+    },
+
+    // POST /api/pricing-requests: PricingRequestService#createDraft with no ticket (V283).
+    async createWithoutJob(payload) {
+      return api.pricingRequests.create(null, payload);
+    },
+
+    // POST /api/pricing-requests/{id}/link: PricingRequestService#link. A paused or lost job is woken by the caller first.
+    async link(id, { ticketId, partyId = null }) {
+      const user = hasRole('sales');
+      const pr = requirePricingRequestViewable(id, user);
+      if (!actsAsOwner(mockPrTicket(pr), user)) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
+      if (pr.ticketId != null) fail('คำขอราคานี้ผูกกับงานแล้ว', 409);
+      const ticket = db.tickets.find((t) => t.id === Number(ticketId));
+      if (!ticket) fail('ไม่พบงานนี้', 404);
+      if (!actsAsOwner(ticket, user)) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
+      requirePricingRequestDealActive(ticket);
+      if (ticket.paymentStatus != null) fail('งานนี้ยืนยันคำสั่งซื้อแล้ว ให้เลือกออเดอร์เพิ่มของงานนี้', 409);
+      if (partyId != null) {
+        const party = mockDealParties.find((p) => p.id === Number(partyId) && p.ticketId === ticket.id);
+        if (!party) fail('ไม่พบผู้รับเหมารายนี้ในงาน', 400);
+        if (party.role !== pr.recipientType) fail('ผู้รับคำขอราคาไม่ตรงกับรายที่เลือก', 400);
+      }
+      const root = pr.rootPricingRequestId ?? pr.parentPricingRequestId ?? pr.id;
+      mockPricingRequests
+        .filter((x) => x.ticketId == null && (x.id === root || x.parentPricingRequestId === root || x.id === pr.id))
+        .forEach((x) => { x.ticketId = ticket.id; x.partyId = partyId; x.events.forEach((e) => { e.ticketId = ticket.id; }); });
+      pushPricingRequestEvent(pr, user, 'PRICING_REQUEST_UPDATED', pr.status, pr.status, `ผูกกับงาน ${ticket.code}`);
+      return delay({ pricingRequest: buildPricingRequestDetail(pr) });
+    },
+
     async create(ticketId, payload) {
       // Mirrors PricingRequestService.createDraft: sales (deal owner), deal must be ACTIVE, and every field is
       // validated BEFORE persisting.
       const user = hasRole('sales');
-      const ticket = db.tickets.find((t) => t.id === Number(ticketId));
-      if (!ticket) fail('ไม่พบงานนี้', 404);
-      requirePricingRequestDealActive(ticket);
-      requireMockOrderNotConfirmed(ticket);
-      if (!actsAsOwner(ticket, user)) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
+      // ticketId null = a request raised before its job is known (V283).
+      const ticket = ticketId == null ? null : db.tickets.find((t) => t.id === Number(ticketId));
+      if (ticketId != null && !ticket) fail('ไม่พบงานนี้', 404);
+      if (ticket) {
+        requirePricingRequestDealActive(ticket);
+        requireMockOrderNotConfirmed(ticket);
+        if (!actsAsOwner(ticket, user)) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
+      }
+      // Mirrors PricingRequestService#requestOwner: only Sales Support, and only with no job, may name another rep.
+      let owner = user;
+      if (payload.ownerEmployeeId != null && payload.ownerEmployeeId !== user.id) {
+        if (ticketId != null || !holdsAllSalesDocumentsGrant(user)) fail('ไม่มีสิทธิ์สร้างคำขอราคาแทนพนักงานขายคนอื่น', 403);
+        const named = (db.employees ?? []).find((e) => e.id === payload.ownerEmployeeId);
+        owner = { id: payload.ownerEmployeeId, name: named?.name ?? `พนักงาน ${payload.ownerEmployeeId}` };
+      }
       if (!payload.clientRequestId || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(payload.clientRequestId)) {
         fail('clientRequestId ต้องเป็น UUID', 400);
       }
       const existing = mockPricingRequests.find((pr) => (
-        pr.requestedById === user.id && pr.clientRequestId === payload.clientRequestId
+        pr.requestedById === owner.id && pr.clientRequestId === payload.clientRequestId
       ));
       if (existing) {
-        if (existing.ticketId !== Number(ticketId)) fail('clientRequestId นี้ถูกใช้ไปแล้วกับงานอื่น', 409);
+        if ((existing.ticketId ?? null) !== (ticketId == null ? null : Number(ticketId))) fail('clientRequestId นี้ถูกใช้ไปแล้วกับงานอื่น', 409);
         return delay({ pricingRequest: buildPricingRequestDetail(existing) });
       }
-      // Mirrors PricingRequestService.createDraft's DirectQuotationLocks check -- after the owner
-      // check and the replay short-circuit, before any field validation: a deal priced by hand on a
-      // live direct quotation never also gets a คำขอราคา.
-      requireNoLiveDirectQuotation(ticket);
       if (!PRICING_REQUEST_RECIPIENT_VALUES.includes(payload.recipientType)) {
         fail(`ไม่รองรับประเภทผู้รับ '${payload.recipientType}'`, 400);
       }
@@ -19202,9 +22676,19 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       if (payload.recipientContactId == null && !payload.recipientLabel?.trim()) {
         fail('ต้องระบุผู้รับคำขอราคา (recipientContactId หรือ recipientLabel)', 400);
       }
+      // PricingRequestService#validateParty
+      if (payload.partyId != null && !ticket) fail('เลือกผู้รับเหมาได้เมื่อระบุงานแล้วเท่านั้น', 400);
+      if (payload.partyId != null) {
+        const party = mockDealParties.find((p) => p.id === Number(payload.partyId) && p.ticketId === ticket.id);
+        if (!party) fail('ไม่พบผู้รับเหมารายนี้ในงาน', 400);
+        if (party.role !== payload.recipientType) fail('ผู้รับคำขอราคาไม่ตรงกับรายที่เลือก', 400);
+        if (['NOT_AWARDED', 'WITHDRAWN', 'AWARDED_SPLIT'].includes(party.status)) {
+          fail('ผู้รับเหมารายนี้ไม่ได้อยู่ในการประมูลแล้ว จึงขอราคาให้ไม่ได้', 409);
+        }
+      }
       // Header terms.
       requirePricingRequestHeaderTermsValid(payload);
-      const validSourceItemIds = new Set((ticket.items ?? []).map((i) => i.id));
+      const validSourceItemIds = new Set((ticket?.items ?? []).map((i) => i.id));
       for (const item of payload.items) {
         if (item.sourceTicketItemId != null && !validSourceItemIds.has(item.sourceTicketItemId)) {
           fail(`sourceTicketItemId ${item.sourceTicketItemId} ไม่ได้เป็นของงาน ${ticketId}`, 400);
@@ -19276,12 +22760,12 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
         catalogModel: null,
       }));
       const pr = {
-        id, requestCode, ticketId: Number(ticketId),
+        id, requestCode, ticketId: ticketId == null ? null : Number(ticketId),
         recipientType: payload.recipientType,
         recipientContactId: payload.recipientContactId ?? null,
         recipientLabel: payload.recipientLabel ?? null,
         status: 'DRAFT',
-        requestedById: user.id, requestedByName: user.name,
+        requestedById: owner.id, requestedByName: owner.name,
         assignedImportId: null, assignedImportName: null,
         requiredDate: payload.requiredDate ?? null,
         customerTargetPrice: payload.customerTargetPrice ?? null,
@@ -19300,7 +22784,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
         clientRequestId: payload.clientRequestId,
         // DB column is `revision_no INTEGER NOT NULL DEFAULT 1` with `chk_pricing_request_revision CHECK (revision_no
         // >= 1)` (V58) — a mock row starting at 0 would violate that constraint in production.
-        revisionNo: 1, parentPricingRequestId: null,
+        revisionNo: 1, parentPricingRequestId: null, partyId: payload.partyId ?? null,
         submittedAt: null, pickedUpAt: null, cancelledAt: null,
         createdAt: now, updatedAt: now,
         items, events: [],
@@ -19327,7 +22811,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       // schema), validated unconditionally like create().
       const user = hasRole('sales');
       const pr = findPricingRequestRaw(id);
-      const ticket = db.tickets.find((t) => t.id === pr.ticketId);
+      const ticket = mockPrTicket(pr);
       if (!actsAsOwner(ticket, user)) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
       if (pr.status !== 'DRAFT') fail(`ต้องเป็นคำขอราคาที่อยู่ในสถานะ 'DRAFT' เท่านั้น (สถานะปัจจุบัน: '${pr.status}')`, 409);
       if (!payload.recipientType?.trim()) fail('recipientType ต้องไม่เว้นว่าง', 400);
@@ -19464,7 +22948,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       if (!['IMPORT_REVIEWING', 'AWAITING_FACTORY_RESPONSE'].includes(pr.status)) {
         fail(`ระบุโรงงานได้เฉพาะคำขอราคาที่อยู่ระหว่างการดำเนินการของฝ่ายนำเข้าเท่านั้น (สถานะปัจจุบัน: '${pr.status}')`, 409);
       }
-      requirePricingRequestDealActive(db.tickets.find((t) => t.id === pr.ticketId));
+      requirePricingRequestDealActive(mockPrTicket(pr));
       const factoryId = Number(payload?.factoryId);
       const factoryMaster = mockPriceImportFactories.find((f) => f.factoryId === factoryId);
       if (!factoryId || !factoryMaster) fail('ไม่พบโรงงานนี้ในระบบ', 404);
@@ -19503,6 +22987,53 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       }
       pr.updatedAt = new Date().toISOString();
       pushPricingRequestEvent(pr, user, 'PRICING_REQUEST_ITEM_FACTORY_SET', pr.status, pr.status);
+      return delay({ pricingRequest: buildPricingRequestDetail(pr) });
+    },
+
+    // Mirrors PricingRequestService.editItems: import/ceo, IMPORT_REVIEWING / AWAITING_FACTORY_RESPONSE only, existing
+    // lines updated in place (id kept), one audit event naming the lines that changed. Authorization is NOT
+    // authoritative here; the Java service is.
+    async editItems(id, payload) {
+      const user = hasRole('import', 'ceo');
+      const pr = findPricingRequestRaw(id);
+      if (!['IMPORT_REVIEWING', 'AWAITING_FACTORY_RESPONSE'].includes(pr.status)) {
+        fail(`แก้ไขรายการสินค้าได้เฉพาะคำขอราคาที่อยู่ระหว่างการดำเนินการของฝ่ายนำเข้าเท่านั้น (สถานะปัจจุบัน: '${pr.status}')`, 409);
+      }
+      requirePricingRequestDealActive(mockPrTicket(pr));
+      const edits = payload?.items ?? [];
+      if (edits.length === 0) fail('items ต้องไม่ว่าง', 400);
+      requirePricingRequestItemFieldsComplete(edits.map((e) => e.item));
+      const changed = [];
+      edits.forEach((edit, i) => {
+        const line = pr.items.find((candidate) => candidate.id === edit.pricingRequestItemId);
+        if (!line) fail(`ไม่พบรายการสินค้า ${edit.pricingRequestItemId} ในคำขอราคานี้`, 400);
+        const item = edit.item;
+        const next = {
+          brand: item.brand ?? null, model: item.model ?? null, productDescription: item.productDescription ?? null,
+          color: item.color ?? null, texture: item.texture ?? null, size: item.size ?? null,
+          ...resolvePricingRequestItem(item, i),
+          quantityType: item.quantityType, targetDeliveryDate: item.targetDeliveryDate ?? null,
+          deliveryLocation: item.deliveryLocation ?? null, specialRequirement: item.specialRequirement ?? null,
+          productCode: item.productCode ?? null, thicknessMm: item.thicknessMm ?? null,
+          sqmPerPiece: item.sqmPerPiece ?? null, quantityMode: item.quantityMode ?? null,
+          areaSqm: item.areaSqm ?? null, piecesInput: item.piecesInput ?? null,
+          wastageMode: item.wastageMode ?? null, wastageValue: item.wastageValue ?? null,
+          piecesPerBox: item.piecesPerBox ?? null, sqmPerBox: item.sqmPerBox ?? null,
+          roundToFullBox: item.roundToFullBox !== false, originCountry: item.originCountry ?? null,
+          leadTimeMinDays: item.leadTimeMinDays ?? null, leadTimeMaxDays: item.leadTimeMaxDays ?? null,
+          originCountryOther: item.originCountry === 'อื่นๆ' ? (item.originCountryOther ?? null) : null,
+          requestedCurrency: item.requestedCurrency ?? null, requestedPriceUnitBasis: item.requestedPriceUnitBasis ?? null,
+        };
+        const fields = Object.keys(next).filter((key) => String(line[key] ?? '') !== String(next[key] ?? ''));
+        if (fields.length === 0) return;
+        Object.assign(line, next);
+        changed.push(line.model ?? line.productDescription ?? `#${line.id}`);
+      });
+      if (changed.length > 0) {
+        pr.updatedAt = new Date().toISOString();
+        pushPricingRequestEvent(pr, user, 'PRICING_REQUEST_ITEMS_EDITED', pr.status, pr.status,
+          `แก้ไขรายการสินค้า: ${changed.join(', ')}`);
+      }
       return delay({ pricingRequest: buildPricingRequestDetail(pr) });
     },
 
@@ -20145,7 +23676,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
     async getPricingDecisionSalesView(id) {
       const user = hasRole('sales', 'sales_manager', 'ceo', 'import');
       const pr = findPricingRequestRaw(id);
-      const ticket = db.tickets.find((t) => t.id === pr.ticketId);
+      const ticket = mockPrTicket(pr);
       if (user.role === 'sales' && !actsAsOwner(ticket, user)) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
       const decision = mockPricingDecisions.find((d) => d.pricingRequestId === pr.id && d.status === 'APPROVED');
       if (!decision) fail('ยังไม่มีมติราคาที่ได้รับอนุมัติ', 404);
@@ -20155,7 +23686,8 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
         decision: {
           pricingRequestId: pr.id,
           pricingDecisionId: decision.id,
-          currency: decision.currency,
+          // Currency of the approved prices: SPECIAL_SQM is always baht (mirrors findApprovedSalesView).
+          currency: decision.priceMode === 'SPECIAL_SQM' ? 'THB' : decision.currency,
           approvedAt: decision.approvedAt,
           // Mirrors PricingDecisionSalesViewDto#newFormPricing (backend:
           // PricingDecisionRepository#findApprovedSalesView): a plain boolean rather than the CEO's
@@ -20609,7 +24141,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       decision.updatedAt = new Date().toISOString();
       pr.status = 'APPROVED_FOR_QUOTATION';
       pushPricingRequestEvent(pr, user, 'PRICING_DECISION_APPROVED', 'CEO_REVIEWING', 'APPROVED_FOR_QUOTATION');
-      const ticket = db.tickets.find((t) => t.id === pr.ticketId);
+      const ticket = mockPrTicket(pr);
       addNotification(pr.requestedById, pr.ticketId, ticket?.code, 'PRICING_DECISION_APPROVED',
         `คำขอราคา ${pr.requestCode} ได้รับอนุมัติราคาขายแล้ว`);
       return delay({ decision });
@@ -20634,7 +24166,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       // info tone, so mock mode would be a wrong design/QA reference for the CEO return path.
       pr.status = 'AWAITING_FACTORY_RESPONSE';
       pushPricingRequestEvent(pr, user, 'PRICING_DECISION_RETURNED', 'CEO_REVIEWING', 'AWAITING_FACTORY_RESPONSE', payload.returnReason);
-      const ticket = db.tickets.find((t) => t.id === pr.ticketId);
+      const ticket = mockPrTicket(pr);
       if (pr.assignedImportId != null) {
         addNotification(pr.assignedImportId, pr.ticketId, ticket?.code, 'PRICING_DECISION_RETURNED',
           `คำขอราคา ${pr.requestCode} ถูก CEO ตีกลับให้แก้ไขต้นทุน`);
@@ -20649,8 +24181,9 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
     async createCustomerQuotation(id, payload = {}) {
       const user = hasRole('sales');
       const pr = findPricingRequestRaw(id);
-      const ticket = db.tickets.find((t) => t.id === pr.ticketId);
+      const ticket = mockPrTicket(pr);
       if (!actsAsOwner(ticket, user)) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
+      requireMockPrLinked(pr);
       if (payload.clientRequestId) {
         const replay = mockCustomerQuotations.find(
           (q) => q.issuedById === user.id && q.clientRequestId === payload.clientRequestId);
@@ -20675,7 +24208,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       const user = hasRole('sales', 'sales_manager', 'ceo', 'import');
       const pr = findPricingRequestRaw(id);
       if (user.role === 'sales') {
-        const ticket = db.tickets.find((t) => t.id === pr.ticketId);
+        const ticket = mockPrTicket(pr);
         if (!actsAsOwner(ticket, user)) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
       }
       return delay({
@@ -20764,7 +24297,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       preview.issueClientRequestId = payload.clientRequestId ?? null;
 
       const pr = findPricingRequestRaw(preview.pricingRequestId);
-      const ticket = db.tickets.find((t) => t.id === pr.ticketId);
+      const ticket = mockPrTicket(pr);
       // Only the FIRST issue moves the pricing request — a revision's re-issue is a no-op transition (mirrors
       // PricingRequestStatus.QUOTATION_ISSUED being terminal).
       if (pr.status === 'APPROVED_FOR_QUOTATION') {
@@ -20812,7 +24345,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
         if (replay) return delay({ quotation: replay });
       }
       const pr = findPricingRequestRaw(source.pricingRequestId);
-      const ticket = db.tickets.find((t) => t.id === pr.ticketId);
+      const ticket = mockPrTicket(pr);
       const decision = mockPricingDecisions.find((d) => d.pricingRequestId === pr.id && d.status === 'APPROVED');
       if (!decision) fail('ยังไม่มีราคาขายที่ CEO อนุมัติ', 409);
       // Preserve each prior line's discount by pricingRequestItemId, same as the real service.
@@ -20880,7 +24413,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       if (payload.outcome === 'ACCEPTED') quotation.acceptedAt = now;
       if (payload.outcome === 'REJECTED') quotation.rejectedAt = now;
 
-      const ticket = db.tickets.find((t) => t.id === pr.ticketId);
+      const ticket = mockPrTicket(pr);
       const eventKind = payload.outcome === 'ACCEPTED' ? 'CUSTOMER_QUOTATION_ACCEPTED'
         : payload.outcome === 'REJECTED' ? 'CUSTOMER_QUOTATION_REJECTED' : 'CUSTOMER_QUOTATION_REVISION_REQUESTED';
       const label = payload.outcome === 'ACCEPTED' ? 'ลูกค้ายอมรับแล้ว'
@@ -20924,7 +24457,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       // there is no "counter-offer" concept.
       approval.approvedFinalUnitPrice = approval.requestedFinalUnitPrice;
       const pr = findPricingRequestRaw(approval.pricingRequestId);
-      const ticket = db.tickets.find((t) => t.id === pr.ticketId);
+      const ticket = mockPrTicket(pr);
       const message = `CEO อนุมัติส่วนลดรายการที่ ${approval.quotationItemId} ในใบเสนอราคา ${approval.quotationNumber} ที่ราคา ${approval.approvedFinalUnitPrice}`;
       pushPricingRequestEvent(pr, user, 'DISCOUNT_APPROVED', null, null, message);
       addNotification(approval.requestedBy, pr.ticketId, ticket?.code, 'DISCOUNT_APPROVED', message);
@@ -20943,7 +24476,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       approval.decidedAt = new Date().toISOString();
       approval.rejectionReason = payload.reason.trim();
       const pr = findPricingRequestRaw(approval.pricingRequestId);
-      const ticket = db.tickets.find((t) => t.id === pr.ticketId);
+      const ticket = mockPrTicket(pr);
       const message = `CEO ปฏิเสธส่วนลดรายการที่ ${approval.quotationItemId} ในใบเสนอราคา ${approval.quotationNumber}: ${approval.rejectionReason}`;
       pushPricingRequestEvent(pr, user, 'DISCOUNT_REJECTED', null, null, message);
       addNotification(approval.requestedBy, pr.ticketId, ticket?.code, 'DISCOUNT_REJECTED', message);
@@ -20957,7 +24490,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
     async confirmOrder(id, payload = {}) {
       const user = hasRole('sales');
       const pr = findPricingRequestRaw(id);
-      const ticket = db.tickets.find((t) => t.id === pr.ticketId);
+      const ticket = mockPrTicket(pr);
       // Owner-only, mirrors OrderConfirmationService.requireOwner (ticket owner, not merely the pricing request's
       // own requestedById).
       if (!actsAsOwner(ticket, user)) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
@@ -21008,6 +24541,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
         autoAdvanceStage(ticket, 'ORDER_RECEIVED', user);
         // No deposit to wait for (0% quotation / waived): an all-stock deal goes straight to delivery.
         if (depositBypassesNotice(ticket)) routeAllStockDealToDelivery(ticket, user);
+        if (ticket.depositWaiver?.status === 'APPROVED') autoAdvanceStage(ticket, 'DELIVERY_SCHEDULING', user);
       }
 
       pushPricingRequestEvent(pr, user, 'ORDER_CONFIRMED', pr.status, pr.status, 'ยืนยันคำสั่งซื้อแล้ว');
@@ -21021,7 +24555,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
     async createDepositNoticeFromQuotation(id, payload = {}) { // eslint-disable-line no-unused-vars -- hrApi arity; Java ignores the typed percent
       const user = hasRole('sales');
       const pr = findPricingRequestRaw(id);
-      const ticket = db.tickets.find((t) => t.id === pr.ticketId);
+      const ticket = mockPrTicket(pr);
       if (!actsAsOwner(ticket, user)) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
 
       // Mirrors OrderConfirmationService.createDepositNoticeFromQuotation: the ACCEPTED legacy
@@ -21032,8 +24566,6 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       const newEngine = accepted ? null : mockDealQuotations.find(
         (q) => q.pricingRequestId === pr.id && q.origin === 'PRICING_REQUEST' && q.docStatus === 'ACCEPTED');
       if (!accepted && !newEngine) fail('ยังไม่มีใบเสนอราคาที่ลูกค้ายอมรับสำหรับคำขอราคานี้', 409);
-      // Mirrors the zero-deposit refusal: a 0% ("ไม่รับมัดจำ") quotation has nothing to bill.
-      if (newEngine?.depositPercent === 0) fail(mockZeroDepositRefusal(newEngine.number), 409);
       requireNoIssuedDepositNotice(ticket.id);
       const reference = (accepted ?? newEngine).number;
       const items = accepted
@@ -21047,7 +24579,6 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       if (!['approved', 'quotation_issued', 'document_issued'].includes(ticket.status)) {
         fail('สร้างใบแจ้งรับมัดจำได้เฉพาะงานที่อนุมัติแล้วเท่านั้น', 409);
       }
-      requireDepositNoticePath(ticket);
 
       // Header autofill: this entry point never receives an explicit customer/project from its
       // caller, so the header must be sourced the way DepositNoticeService.createDraft (which this
@@ -21094,7 +24625,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       // identifiable, requiredDate not in the past, no duplicate sourceTicketItemId across lines.
       const user = hasRole('sales');
       const pr = findPricingRequestRaw(id);
-      const ticket = db.tickets.find((t) => t.id === pr.ticketId);
+      const ticket = mockPrTicket(pr);
       if (!actsAsOwner(ticket, user)) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
       if (pr.status !== 'DRAFT') fail(`ต้องเป็นคำขอราคาที่อยู่ในสถานะ 'DRAFT' เท่านั้น (สถานะปัจจุบัน: '${pr.status}')`, 409);
       requirePricingRequestDealActive(ticket);
@@ -21138,7 +24669,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       const user = hasRole('import');
       const pr = findPricingRequestRaw(id);
       if (pr.status !== 'SUBMITTED') fail('รับเรื่องได้เฉพาะคำขอราคาที่ถูกยื่นแล้วเท่านั้น', 409);
-      const ticket = db.tickets.find((t) => t.id === pr.ticketId);
+      const ticket = mockPrTicket(pr);
       requirePricingRequestDealActive(ticket);
       const now = new Date().toISOString();
       pr.status = 'IMPORT_REVIEWING';
@@ -21258,7 +24789,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       // TicketService.cancel, which has none), any status the transition table allows into CANCELLED.
       const user = requireSession();
       const pr = findPricingRequestRaw(id);
-      const ticket = db.tickets.find((t) => t.id === pr.ticketId);
+      const ticket = mockPrTicket(pr);
       const isOwnerOrCeo = user.role === 'ceo' || actsAsOwner(ticket, user);
       if (!isOwnerOrCeo) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
       if (!pricingRequestCanTransition(pr.status, 'CANCELLED')) {
@@ -21284,7 +24815,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       // visible-but-not-owned — see that helper.
       const user = hasRole('sales');
       const pr = requirePricingRequestViewable(id, user);
-      const ticket = db.tickets.find((t) => t.id === pr.ticketId);
+      const ticket = mockPrTicket(pr);
       if (!actsAsOwner(ticket, user)) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
       if (pr.status !== 'DRAFT') {
         fail('แนบไฟล์ได้เฉพาะเมื่อคำขอราคายังเป็นแบบร่างเท่านั้น', 409);
@@ -21380,6 +24911,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
         sourceTerms: reference ? {
           depositPercent: reference.depositPercent ?? null, remainderMode: reference.remainderMode ?? null,
           creditDays: reference.creditDays ?? null, fullPaymentTerm: reference.fullPaymentTerm ?? null,
+          depositKind: reference.depositKind ?? 'ORDER',
         } : null,
         items,
       });
@@ -21625,8 +25157,9 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
     async createFromPricingRequest(pricingRequestId) {
       const user = hasRole('sales');
       const pr = findPricingRequestRaw(pricingRequestId);
-      const ticket = db.tickets.find((t) => t.id === pr.ticketId);
+      const ticket = mockPrTicket(pr);
       if (!actsAsOwner(ticket, user)) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
+      requireMockPrLinked(pr);
       if ((ticket.lifecycle ?? 'ACTIVE') !== 'ACTIVE') fail('งานต้นทางต้องอยู่ในสถานะ ACTIVE', 409);
       // The service's re-quote: a request already QUOTATION_ISSUED may be quoted again (its quotation was
       // rejected, expired or sent back for changes; the live-quotation guard below refuses the rest),
@@ -21661,7 +25194,10 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       }
 
       const now = new Date().toISOString();
-      const contactSnapshot = resolveDealQuotationContact(ticket, { contactId: pr.recipientContactId });
+      const prParty = pr.partyId != null
+        ? mockDealParties.find((p) => p.id === pr.partyId) : mockDefaultQuotationParty(ticket, pr.recipientType, user);
+      const snapTicket = mockQuotationCustomerTicket(ticket, prParty?.id);
+      const contactSnapshot = resolveDealQuotationContact(snapTicket, { contactId: pr.recipientContactId });
       const itemsById = new Map((pr.items ?? []).map((i) => [i.id, i]));
       const items = decision.items.map((di, index) => {
         const pri = itemsById.get(di.pricingRequestItemId) ?? {};
@@ -21696,7 +25232,6 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       });
       // Continues the DEAL's family, not a fresh base — a request-scoped numbering lookup would be
       // a defect on this path.
-      const prParty = mockDefaultQuotationParty(ticket, pr.recipientType, user);
       const prBaseNumber = mockDealBaseNumberOrMint(ticket.id, prParty?.id ?? null);
       const prRevisionNo = nextMockDealQuotationRevisionNo(ticket.id, prBaseNumber);
       const row = {
@@ -21721,7 +25256,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
         approvedById: null, approvedByName: null, approvedAt: null,
         approvalDecidedAt: null, approvalDecidedBy: null, approvalNote: null,
         quotationDate: now.slice(0, 10),
-        ...mockDealQuotationCustomerSnapshot(ticket),
+        ...mockDealQuotationCustomerSnapshot(snapTicket),
         ...contactSnapshot,
         // The recipient contact's name, as create() writes it. Mirrors
         // DealQuotationService#createFromPricingRequest.
@@ -21960,7 +25495,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
         fail(`คืนรายการไม่ได้ — เอกสารนี้เปลี่ยนวิธีกรอกราคาไปจาก CEO แล้ว (CEO เลือก: ${decision.priceMode}, `
           + `ปัจจุบัน: ${row.priceMode}) กรุณาเปลี่ยนวิธีกรอกราคากลับก่อนจึงจะคืนรายการได้`, 409);
       }
-      // The CEO's decision price is always THB; an EN/USD document has no valid conversion for it,
+      // The line is built in baht (backend converts a USD decision at its fx rate); an EN/USD document has no valid conversion for it,
       // mirroring this codebase's own TH<->EN switch rule (a language switch clears every typed
       // price rather than carrying one currency's number into the other).
       if ((row.documentLanguage || 'TH') !== 'TH') {
@@ -22029,14 +25564,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       }
       // Submit does not REQUIRE a ผู้สั่งซื้อ: mirroring DealQuotationService#submit, a row with no
       // contact at all submits successfully.
-      // "ไม่รับมัดจำ": a zero-deposit document must name a payment term before an approver ever
-      // sees it -- create/update allow a DRAFT with none chosen yet. Mirrors
-      // DealQuotationService#submit exactly.
-      if (row.depositPercent === 0 && !row.fullPaymentTerm) {
-        fail('กรุณาเลือกเงื่อนไขการชำระเงินเต็มจำนวน', 400);
-      }
-      // The submit-time half of the credit-days rule, right after the fullPaymentTerm check above:
-      // "create/update permissive, submit strict". Mirrors DealQuotationService#submit's gate.
+      // The submit-time half of the credit-days rule: "create/update permissive, submit strict". Mirrors DealQuotationService#submit's gate.
       if (row.remainderMode === 'CREDIT' && row.creditDays == null) {
         fail('กรุณาระบุจำนวนวันเครดิต อย่างน้อย 1 วัน', 400);
       }
@@ -22080,6 +25608,12 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       const user = hasRole('sales_manager', 'ceo');
       const row = mockDealQuotations.find((q) => q.id === Number(id));
       if (!row) fail('ไม่พบใบเสนอราคานี้', 404);
+      if (payload.attachmentIds) {
+        const own = mockDealQuotationAttachments.filter((a) => a.quotationId === row.id).map((a) => a.id);
+        if (own.length !== payload.attachmentIds.length || own.some((x) => !payload.attachmentIds.includes(x))) {
+          fail('เอกสารแนบเปลี่ยนไปแล้ว กรุณาตรวจเอกสารแนบอีกครั้งก่อนอนุมัติ', 409);
+        }
+      }
       // A PRICING_REQUEST-origin quotation still branches out: ONE approval issues it, but only the
       // ceo may act once the quotation no longer matches the CEO's decision. Mirrors
       // DealQuotationService#approve's own origin branch. AUTHZ NOTE: this mock's role/gate logic
@@ -22373,7 +25907,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       if (events.some((e) => e.id > promotion.id && e.kind === 'POLICY_CHANGED' && isFollowedPolicyNote(e.message, row.number))) {
         const nowNotRequired = ticket.depositPolicy === 'NOT_REQUIRED';
         if ((ticket.depositPolicy ?? 'REQUIRED') === (nowNotRequired ? 'NOT_REQUIRED' : 'REQUIRED')
-          && ticket.depositPolicySetBy == null && ticket.paymentStatus === 'CUSTOMER_CONFIRMED') {
+          && ticket.depositPolicySetBy == null && ticket.paymentStatus === 'CUSTOMER_CONFIRMED' && !mockDepositTakenOutside(ticket)) {
           ticket.depositPolicy = nowNotRequired ? 'REQUIRED' : 'NOT_REQUIRED';
           ticket.depositPolicyReason = null;
         }
@@ -22387,7 +25921,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
           if (mockDeliveryRequests[i].ticketId === ticket.id) mockDeliveryRequests.splice(i, 1);
         }
         db.users.filter((u) => u.active && u.role === 'warehouse').forEach((u) => removedRounds.forEach((n) => addNotification(u.id, ticket.id, ticket.code,
-          'DELIVERY_REQUEST_REMOVED', `${ticket.code} รอบส่งที่ ${n} · ฝ่ายขายยกเลิกการยืนยันคำสั่งซื้อ คำขอนี้ถูกยกเลิก`, `/tickets/${ticket.id}`)));
+          'DELIVERY_REQUEST_REMOVED', `${ticket.code} คำขอส่งของ ครั้งที่ ${n} · ฝ่ายขายยกเลิกการยืนยันคำสั่งซื้อ คำขอนี้ถูกยกเลิก`, `/tickets/${ticket.id}`)));
       }
       let draftNotices = 0;
       for (let i = mockDepositNotices.length - 1; i >= 0; i -= 1) {
@@ -22419,7 +25953,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       pushEvent(ticket, user, 'ORDER_CONFIRMATION_UNDONE', 'quotation_issued', 'draft',
         `ยกเลิกการยืนยันคำสั่งซื้อจากใบเสนอราคา ${row.number} (ยืนยันโดย ${promotion.actorName} เมื่อ ${mockUndoNoteTime(promotion.createdAt)})`
         + (reason ? ` · เหตุผล: ${reason}` : '') + (draftNotices > 0 ? ' · ลบใบแจ้งรับมัดจำฉบับร่างแล้ว' : '')
-        + (removedRounds.length ? ` · ลบคำขอส่งของรอบที่ ${removedRounds.join(', ')} (ไฟล์ยังอยู่ในงาน)` : '')
+        + (removedRounds.length ? ` · ลบคำขอส่งของครั้งที่ ${removedRounds.join(', ')} (ไฟล์ยังอยู่ในงาน)` : '')
         + (wasPrePortal ? ` · ยกเลิกการตั้งเป็นงานที่เดินมาก่อนใช้ระบบ${prePortalDeposit > 0 ? ` และลบมัดจำที่รับแล้ว ฿${prePortalDeposit}` : ''}` : ''));
       return result();
     },
@@ -22502,7 +26036,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       if (hasOpenDealQuotationRevision(row.id)) {
         fail('ลบเอกสารแนบไม่ได้ เนื่องจากมีฉบับแก้ไขของใบเสนอราคานี้ที่ใช้เอกสารนี้อยู่', 409);
       }
-      if (row.docStatus !== 'DRAFT') fail('ใบเสนอราคาไม่ได้อยู่ในสถานะร่างแล้ว จึงลบเอกสารแนบไม่ได้', 409);
+      if (!['DRAFT', 'PENDING_APPROVAL'].includes(row.docStatus)) fail('ใบเสนอราคาอนุมัติหรือปิดแล้ว จึงลบเอกสารแนบไม่ได้', 409);
       mockDealQuotationAttachments.splice(mockDealQuotationAttachments.indexOf(stored), 1);
       return delay({ ok: true });
     },

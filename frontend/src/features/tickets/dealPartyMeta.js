@@ -39,6 +39,9 @@ export function partyStatusLabel(status, notAwardedReason = null) {
   return meta;
 }
 
+/** Out of the running, or split off to its own deal: nothing more is quoted to it here. */
+export const CLOSED_PARTY_STATUSES = Object.freeze(['NOT_AWARDED', 'WITHDRAWN', 'AWARDED_SPLIT']);
+
 /** Still in the bid: may be ticked as a winner (given an APPROVED latest quotation). */
 export function isBiddingParty(party) {
   return party?.role === 'BUYER' && ['QUOTED', 'NEGOTIATING'].includes(party.status);

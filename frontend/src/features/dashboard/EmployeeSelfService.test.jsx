@@ -12,6 +12,12 @@ const leaveBalances = vi.fn();
 const leaveList = vi.fn();
 const overtimeList = vi.fn();
 const downloadOwnPayslip = vi.fn();
+const desktop = vi.hoisted(() => ({ value: false }));
+
+vi.mock('../../hooks/useIsMobile.js', async (importOriginal) => ({
+  ...(await importOriginal()),
+  useIsDesktop: () => desktop.value,
+}));
 
 vi.mock('../../api/index.js', async (importOriginal) => {
   const actual = await importOriginal();
@@ -19,7 +25,11 @@ vi.mock('../../api/index.js', async (importOriginal) => {
     ...actual,
     api: {
       attendance: { daily: (...args) => attendanceDaily(...args) },
-      leave: { balances: (...args) => leaveBalances(...args), list: (...args) => leaveList(...args) },
+      leave: {
+        balances: (...args) => leaveBalances(...args),
+        list: (...args) => leaveList(...args),
+        calendarContext: () => Promise.resolve({ calendarContext: { holidays: [] } }),
+      },
       overtime: { list: (...args) => overtimeList(...args) },
       payroll: { downloadOwnPayslip: (...args) => downloadOwnPayslip(...args) },
     },
@@ -79,5 +89,22 @@ describe('EmployeeSelfService — self-service landing', () => {
     await screen.findByText('คำขอของฉัน');
     expect(screen.getByText('ขอลา').closest('button')).not.toBeNull();
     expect(screen.getByText('ขอ OT').closest('button')).not.toBeNull();
+  });
+
+  it('desktop counts every pending request, not only the 8 rows it lists', async () => {
+    desktop.value = true;
+    // A direct report's leave comes back from the same endpoint and must not count as "mine".
+    setupMocks({
+      leaveRequests: [{ id: 1, employeeId: 99, leaveTypeCode: 'SICK', startDate: '2026-07-10', status: 'SUBMITTED' }],
+    });
+    renderSelfService({
+      profileRequests: Array.from({ length: 9 }, (_, index) => (
+        { id: index, fieldLabel: 'อีเมล', status: 'pending', requestedAt: '2026-07-08' }
+      )),
+    });
+    expect(await screen.findByText('9 รายการ')).not.toBeNull();
+    expect(screen.getByText('ขอแก้ไขข้อมูล 9')).not.toBeNull();
+    expect(screen.getByText('ล่าสุด 8 รายการ')).not.toBeNull();
+    desktop.value = false;
   });
 });

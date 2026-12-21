@@ -98,8 +98,9 @@ image that is only on the server cannot be rolled back to from the registry.
 
 ### 4. Deploy the backend (on the server)
 
-Do it outside working hours: **restarting the backend logs everyone out**, because sessions live in
-the backend's memory.
+Sign-ins survive a restart (sessions live in `hr.spring_session`), but requests during the ~1 minute
+restart fail, so prefer a quiet hour. Exception: the FIRST deploy that includes this (v2.19.0) still
+signs everyone out once, because the sessions it replaces were held in memory.
 
 ```bash
 cd ~/glr/ops/onprem
@@ -150,7 +151,7 @@ The backend reads `.env` only when its container is created:
 
 ```bash
 nano .env
-docker compose up -d backend          # recreates the backend; logs everyone out
+docker compose up -d backend          # recreates the backend; sign-ins survive
 ```
 
 - Type secrets with `read -rs` rather than pasting them into an editor. A paste can carry an
@@ -167,6 +168,12 @@ docker compose up -d backend          # recreates the backend; logs everyone out
 - `BACKEND_HEAP` is the Java memory limit (default 2g; the server currently uses `1g` because the
   VM has about 3 GB).
 
+### Payslip and certificate signer
+
+Copy the signature PNG and the company stamp PNG to `~/glr/ops/onprem/private/` (gitignored, mounted read
+only at `/app/private`), make them readable by the container, set the `APP_SALARY_*` values in `.env` (see `.env.example`), then
+`docker compose up -d backend`. The signer's name, signature and the stamp never go into git.
+
 ## Updating the stack files from git
 
 The server's clone is shallow, so update it with fetch + reset, not `git pull`:
@@ -177,6 +184,10 @@ git fetch --depth 1 origin main && git reset --hard FETCH_HEAD
 cd ops/onprem
 docker compose up -d                  # recreates only services whose config changed
 ```
+
+A change to the `db` service recreates the database container too, even from `up -d backend`, and stops the
+portal for about a minute. The first update that brings `pg_stat_statements` does this, so follow
+**Turning the query counters on** in [Speed report](#speed-report) instead of the last line above, at a quiet hour.
 
 For an nginx-only change you can reload instead of recreating:
 `docker compose exec web nginx -t && docker compose exec web nginx -s reload`.
@@ -266,6 +277,41 @@ docker compose start backend
 
 `--single-transaction` means any error leaves the database empty rather than half-restored. A
 `schema … already exists` error means you restored into a database that was not empty.
+
+## Speed report
+
+Shows what is slow on production: the slowest requests, the slowest queries, and the tables that are
+read from start to end most. It holds no names, no record numbers and no values from a query.
+
+```bash
+./speed-report.sh              # requests of the last 14 days
+./speed-report.sh --days 3     # or of the last 3
+```
+
+It prints the report and saves the same text in `~/speed-reports/`. Keep those files on the server,
+never in git. The table part compares with the report before it, so run it now and then (monthly, and
+before and after a release that should make something faster).
+
+- **Requests** come from `hr.request_timing`, which the backend fills once a minute and keeps for 90
+  days. `(unmatched)` is a request refused at sign in, or an address that does not exist.
+- **p95** is a ceiling: "under 5 s" means 95% of the calls finished within 5 seconds.
+- **Queries** count from the date in the heading. A database crash also starts the count again.
+- `./speed-report.sh --reset` saves a report, asks you to type `reset`, then sets the query counters
+  back to zero. Do it right after a speed fix goes live, so old numbers do not hide the new ones.
+
+**Turning the query counters on (once).** The setting is already in `docker-compose.yml`, but the
+database container must be recreated to read it. That stops the portal for about a minute, so do it
+at a quiet hour:
+
+```bash
+./backup.sh                                          # fresh backup first, always
+docker compose up -d --wait db                       # recreates the database container, data stays
+docker compose exec -T db psql -U postgres -d hris -c 'CREATE EXTENSION IF NOT EXISTS pg_stat_statements;'
+docker compose ps                                    # all four services up
+./speed-report.sh                                    # the query part now has rows
+```
+
+A database restored from a backup taken before this needs the `CREATE EXTENSION` line again.
 
 ## When something looks wrong
 

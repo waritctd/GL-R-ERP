@@ -128,7 +128,7 @@ class DealOwnerKeyerHttpIntegrationTest extends AbstractDealQuotationSlice2Integ
     }
 
     // ── 13: "manage all sales documents" grant (Ploy 2026-11-18) ─────────────────────────────────
-    // hr.employee.can_manage_all_sales_documents: a holder acts as the OWNER of every deal. The flag is set with SQL,
+    // MANAGE_ALL_SALES_DOCUMENTS: a holder acts as the OWNER of every deal. The flag is set with SQL,
     // so before V227 exists these error on the missing column (not on an assertion).
 
     /** Pins: the grant never reaches approve/reject, the account-only deposit confirmation or the CEO-only close verify. */
@@ -145,20 +145,9 @@ class DealOwnerKeyerHttpIntegrationTest extends AbstractDealQuotationSlice2Integ
         assertForbidden(() -> ticketService.verifyClose(ticketId, holder));
     }
 
-    /** Ploy 2026-11-19: declaring stock coverage stays the CEO's or the sales-role owner/keyer's; a holder is refused. */
-    @Test
-    void grantHolder_isRefusedTheStockDeclaration_onSomeoneElsesDeal() throws Exception {
-        long ticketId = keyedDeal();
-        UserPrincipal holder = grantHolder();
-
-        assertForbidden(() -> ticketService.decideProcurementSource(ticketId,
-            new th.co.glr.hr.ticket.ProcurementSourceRequest(java.util.List.of(
-                new th.co.glr.hr.ticket.ProcurementSourceRequest.Line(1L, true))), holder));
-    }
-
     /** thirdRep (role sales, not owner/keyer of anything) with the grant switched on. */
     private UserPrincipal grantHolder() {
-        jdbc.update("UPDATE hr.employee SET can_manage_all_sales_documents = TRUE WHERE employee_id = :id",
+        jdbc.update("INSERT INTO hr.employee_grant (employee_id, capability) SELECT employee_id, 'MANAGE_ALL_SALES_DOCUMENTS' FROM hr.employee WHERE employee_id = :id ON CONFLICT (employee_id, capability) WHERE revoked_at IS NULL DO NOTHING",
             Map.of("id", thirdRep.id()));
         return thirdRep;
     }

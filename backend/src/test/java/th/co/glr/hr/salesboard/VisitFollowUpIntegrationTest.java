@@ -103,7 +103,7 @@ class VisitFollowUpIntegrationTest extends AbstractDealQuotationSlice2Integratio
 
     private UserPrincipal grantHolder() {
         long id = createEmployee("QC ผู้ได้สิทธิ์ 6.4v", "qc-grant-64v@glr.co.th", "QC", "QC-QC&ISO", null);
-        jdbc.update("UPDATE hr.employee SET can_create_quotation = TRUE WHERE employee_id = :id", Map.of("id", id));
+        jdbc.update("INSERT INTO hr.employee_grant (employee_id, capability) SELECT employee_id, 'CREATE_QUOTATION' FROM hr.employee WHERE employee_id = :id ON CONFLICT (employee_id, capability) WHERE revoked_at IS NULL DO NOTHING", Map.of("id", id));
         UserPrincipal resolved = new SessionAccountResolver(new EmployeeAuthRepository(jdbc)).current(id).orElseThrow();
         assertThat(resolved.role()).isEqualTo("sales");
         return resolved;

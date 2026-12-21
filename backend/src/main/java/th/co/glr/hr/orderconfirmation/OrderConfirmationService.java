@@ -103,7 +103,7 @@ public class OrderConfirmationService {
                 // Idempotent replay: the bridge already ran under this exact key. Return the current state without re-running
                 // confirmCustomer a second time (which would otherwise write a duplicate CUSTOMER_CONFIRMED event — harmless
                 // but not what a replay should do).
-                return currentResult(pricingRequestId, summary.ticketId(), actor);
+                return currentResult(pricingRequestId, summary.requireTicketId(), actor);
             }
             throw new ApiException(HttpStatus.CONFLICT, "คำสั่งซื้อนี้ได้รับการยืนยันไปแล้ว");
         }
@@ -120,7 +120,7 @@ public class OrderConfirmationService {
         // 'draft' (it advances it) or already at 'quotation_issued' (a later accepted revision).
         // Any other status would be discovered only AFTER markOrderConfirmed had committed,
         // stranding the deal half-confirmed. Refuse up front, naming the status.
-        String ticketStatus = requireTicketSummary(locked.ticketId()).status();
+        String ticketStatus = requireTicketSummary(locked.requireTicketId()).status();
         if (!isBridgeableTicketStatus(ticketStatus)) {
             throw new ApiException(HttpStatus.CONFLICT,
                 "ไม่สามารถยืนยันคำสั่งซื้อได้ — สถานะงาน (ticket) เป็น '" + ticketStatus
@@ -138,15 +138,15 @@ public class OrderConfirmationService {
 
         // The one deliberate bridge write: see this class's own Javadoc. Guarded FROM 'draft' only, so a ticket that
         // already carries a real legacy status is never silently overwritten.
-        int ticketRows = tickets.markQuotationIssuedForOrderConfirmation(locked.ticketId());
+        int ticketRows = tickets.markQuotationIssuedForOrderConfirmation(locked.requireTicketId());
         if (ticketRows == 1) {
-            tickets.addEvent(locked.ticketId(), actor.id(), actor.name(),
+            tickets.addEvent(locked.requireTicketId(), actor.id(), actor.name(),
                 TicketEventKind.ORDER_CONFIRMED_FROM_QUOTATION, TicketStatus.DRAFT, TicketStatus.QUOTATION_ISSUED,
                 "ยืนยันคำสั่งซื้อจากใบเสนอราคาลูกค้าที่ยอมรับแล้ว (คำขอราคา " + locked.requestCode() + ")");
         } else {
             // Defensive-only: markOrderConfirmed's own compare-and-set already makes this unreachable through the real API
             // (a genuine replay short-circuits above, before this write is ever attempted a second time).
-            TicketSummaryDto currentTicket = requireTicketSummary(locked.ticketId());
+            TicketSummaryDto currentTicket = requireTicketSummary(locked.requireTicketId());
             if (!TicketStatus.QUOTATION_ISSUED.equals(currentTicket.status())) {
                 throw new ApiException(HttpStatus.CONFLICT,
                     "ไม่สามารถยืนยันคำสั่งซื้อได้ — สถานะงาน (ticket) เดิมขัดแย้งกับขั้นตอนนี้");
@@ -157,11 +157,15 @@ public class OrderConfirmationService {
         // — TicketService.reserveStock/completeDelivery) to whatever THIS pricing request
         // actually settled on, before any of that machinery becomes reachable. See
         // reconcileTicketItems's own Javadoc for the full "why".
-        reconcileTicketItems(pricingRequestId, locked.ticketId(), actor);
+        boolean firstOrder = requireTicketSummary(locked.requireTicketId()).paymentStatus() == null;
+        List<Long> linesBefore = firstOrder
+            ? tickets.findById(locked.requireTicketId()).orElseThrow().items().stream().map(th.co.glr.hr.ticket.TicketItemDto::id).toList() : List.of();
+        reconcileTicketItems(pricingRequestId, locked.requireTicketId(), actor);
+        tickets.closeOutUnorderedPreliminaryItems(locked.requireTicketId(), linesBefore);
 
         // Bug found on review, fixed in the same step: confirmOrder is meant to run once PER ACCEPTED PRICING REQUEST,
         // since reconciliation above must happen for every accepted revision, not just the deal's first one.
-        TicketSummaryDto currentTicketState = requireTicketSummary(locked.ticketId());
+        TicketSummaryDto currentTicketState = requireTicketSummary(locked.requireTicketId());
         TicketDto ticketDto;
         if (currentTicketState.paymentStatus() == null) {
             // The accepted new-engine quotation's percent decides the deposit policy (see
@@ -172,23 +176,42 @@ public class OrderConfirmationService {
                 : dealQuotations.findAcceptedForPricingRequest(pricingRequestId)
                     .flatMap(dealQuotations::findById)
                     .orElse(null);
-            ticketDto = ticketService.confirmCustomer(locked.ticketId(),
+            if (confirmed != null) {
+                settleDirectQuotationsAndParty(confirmed, actor);
+            }
+            ticketDto = ticketService.confirmCustomer(locked.requireTicketId(),
                 confirmed == null ? null : confirmed.number(),
                 confirmed == null ? null
                     : th.co.glr.hr.dealquotation.DealQuotationRenderAdapter.effectiveDepositPercent(confirmed.depositPercent()),
                 actor);
         } else {
-            ticketDto = tickets.findById(locked.ticketId())
+            ticketDto = tickets.findById(locked.requireTicketId())
                 .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "ไม่พบงานนี้"));
         }
 
-        pricingRequests.addEvent(pricingRequestId, locked.ticketId(), actor.id(), actor.name(),
+        pricingRequests.addEvent(pricingRequestId, locked.requireTicketId(), actor.id(), actor.name(),
             PricingRequestEventKind.ORDER_CONFIRMED, locked.status(), locked.status(),
             "ยืนยันคำสั่งซื้อแล้ว", null);
         notifications.notifyByRoleForPricingRequest("ceo", pricingRequestId, PricingRequestEventKind.ORDER_CONFIRMED,
             "คำขอราคา " + locked.requestCode() + " ยืนยันคำสั่งซื้อแล้ว");
 
         return new OrderConfirmationResultDto(ticketDto, requirePricingRequest(pricingRequestId));
+    }
+
+    /** The price-request twin of what DealQuotationService's own confirmation does to the rest of the deal (request
+     * #129): the contractor this quotation is for has won, and the direct quotations still being written or waiting on
+     * approval are cancelled, since nobody can use them any more. */
+    private void settleDirectQuotationsAndParty(th.co.glr.hr.dealquotation.DealQuotationDtos.DealQuotationDto confirmed,
+                                                UserPrincipal actor) {
+        if (confirmed.partyId() != null) {
+            dealQuotations.markPartyAwarded(confirmed.partyId());
+            dealQuotations.makeAwardedPartyHeadline(confirmed.partyId());
+        }
+        for (th.co.glr.hr.dealquotation.DealQuotationRepository.CancelledQuotation cancelled
+                : dealQuotations.cancelOtherOpenDirectQuotations(confirmed.ticketId(), confirmed.id())) {
+            tickets.addEvent(confirmed.ticketId(), actor.id(), actor.name(), TicketEventKind.CANCELLED, null, null,
+                "ยกเลิกใบเสนอราคา " + cancelled.number() + " อัตโนมัติ เพราะยืนยันคำสั่งซื้อจากใบเสนอราคา " + confirmed.number());
+        }
     }
 
     /** The ticket statuses #confirmOrder's bridge can proceed from. Public so the DTO exposed to the frontend
@@ -257,12 +280,14 @@ public class OrderConfirmationService {
                             + ") ให้ตรงกับคำขอราคาที่ยืนยันคำสั่งซื้อได้ เนื่องจากมีการส่งมอบหรือจองสต็อกไปแล้วเกินจำนวนใหม่");
                 }
                 anyChange = anyChange || changed;
+                tickets.linkItemToPricingQuotationLine(item.sourceTicketItemId(), item.id());
             } else {
                 // A wholly new line added by a customer-change revision — no original ticket_item to reconcile against, so one
                 // is created now (once), before it becomes visible to reserveStock/completeDelivery.
-                tickets.insertReconciledItem(ticketId, resolveBrand(item), item.model(), item.color(),
+                long added = tickets.insertReconciledItem(ticketId, resolveBrand(item), item.model(), item.color(),
                     item.texture(), item.size(), item.factory(), reconciledQty, reconciledQtySqm,
-                    unitBasis, qtyFromStock);
+                    unitBasis, quantityUnitLabel(item.requestedUnitBasis()), qtyFromStock);
+                tickets.linkItemToPricingQuotationLine(added, item.id());
                 anyChange = true;
             }
         }
@@ -292,6 +317,14 @@ public class OrderConfirmationService {
      * four canonical PER_SQM/PER_PIECE/PER_BOX/PER_LINEAR_M codes. */
     private String mapUnitBasisToTicketItem(String unitBasis) {
         return UnitBasis.PER_SQM.equals(unitBasis) ? "SQM" : "PIECE";
+    }
+
+    /** The unit of ticket_item.qty when it is NOT a piece count: PER_BOX and PER_LINEAR_M collapse to PIECE above but
+     * their qty stays in boxes / metres, so the IR line must say so. Null for piece and sqm lines (qty is pieces). */
+    private static String quantityUnitLabel(String unitBasis) {
+        if (UnitBasis.PER_BOX.equals(unitBasis)) return "กล่อง";
+        if (UnitBasis.PER_LINEAR_M.equals(unitBasis)) return "เมตร";
+        return null;
     }
 
     // 2. Deposit notice from the accepted quotation.
@@ -366,13 +399,6 @@ public class OrderConfirmationService {
             if (newEngine == null) {
                 throw new ApiException(HttpStatus.CONFLICT, "ยังไม่มีใบเสนอราคาที่ลูกค้ายอมรับสำหรับคำขอราคานี้");
             }
-            // A zero-deposit quotation (DealQuotationService#isZeroDeposit: "ไม่รับมัดจำ", paid in
-            // full under fullPaymentTerm) has nothing to bill. The confirmation above moves such a
-            // deal to NOT_REQUIRED and createDraftFromQuotation refuses a bypass policy; this check
-            // stays for deals confirmed before that sync existed (still REQUIRED).
-            if (Integer.valueOf(0).equals(newEngine.depositPercent())) {
-                throw DepositNoticeService.zeroDepositRefusal(newEngine.number());
-            }
             reference = newEngine.number();
             items = depositNotices.itemsFromDealQuotation(newEngine.id());
             sourceDepositPercent = newEngine.depositPercent() != null ? newEngine.depositPercent()
@@ -381,10 +407,10 @@ public class OrderConfirmationService {
 
         DepositNoticeDraftRequest draftRequest = new DepositNoticeDraftRequest(
             null, null, null, null, reference, null, null, items);
-        DepositNoticeDto draft = depositNotices.createDraftFromQuotation(summary.ticketId(), draftRequest,
+        DepositNoticeDto draft = depositNotices.createDraftFromQuotation(summary.requireTicketId(), draftRequest,
             sourceDepositPercent, actor);
 
-        pricingRequests.addEvent(pricingRequestId, summary.ticketId(), actor.id(), actor.name(),
+        pricingRequests.addEvent(pricingRequestId, summary.requireTicketId(), actor.id(), actor.name(),
             PricingRequestEventKind.DEPOSIT_NOTICE_DRAFTED_FROM_QUOTATION, summary.status(), summary.status(),
             "สร้างร่างใบแจ้งยอดเงินรับมัดจำจากใบเสนอราคา " + reference, null);
         return draft;

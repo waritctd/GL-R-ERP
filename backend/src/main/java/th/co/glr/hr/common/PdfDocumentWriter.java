@@ -11,6 +11,7 @@ import org.apache.pdfbox.pdmodel.PDPageContentStream;
 import org.apache.pdfbox.pdmodel.common.PDRectangle;
 import org.apache.pdfbox.pdmodel.font.PDFont;
 import org.apache.pdfbox.pdmodel.font.PDType0Font;
+import org.apache.pdfbox.pdmodel.graphics.image.PDImageXObject;
 import org.springframework.core.io.ClassPathResource;
 
 // Shared simple-text PDF builder with an embeddable Thai font and automatic pagination. Used by document
@@ -144,6 +145,15 @@ public final class PdfDocumentWriter implements AutoCloseable {
             out.add("");
         }
         return out;
+    }
+
+    /** Draws an image centred on {@code centerX} with its bottom edge at {@code bottomY}, scaled to fit the box
+     * without distortion. Does not move the cursor. */
+    public void image(byte[] bytes, float centerX, float bottomY, float maxWidth, float maxHeight) throws IOException {
+        PDImageXObject image = PDImageXObject.createFromByteArray(pdf, bytes, "image");
+        float scale = Math.min(maxWidth / image.getWidth(), maxHeight / image.getHeight());
+        float width = image.getWidth() * scale;
+        cs.drawImage(image, centerX - width / 2f, bottomY, width, image.getHeight() * scale);
     }
 
     /** Horizontal rule from x1 to x2 slightly above the current baseline. */

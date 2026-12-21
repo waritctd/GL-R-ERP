@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { Button } from '../../components/common/Button.jsx';
 import { DataTable } from '../../components/common/DataTable.jsx';
 import { Icon } from '../../components/common/Icon.jsx';
 import { StatusBadge } from '../../components/common/StatusBadge.jsx';
+import { api } from '../../api/index.js';
 import { cn } from '../../utils/cn.js';
 import {
   commissionStatusLabel as statusInfo,
@@ -11,34 +13,18 @@ import {
   formatThaiMonthYearFromMonthInputValue as shortMonth,
   formatThaiMonthYearLongFromMonthInputValue as longMonth,
 } from '../../utils/format.js';
+import { CHIPS, COUNTED, STAGES, baseOf, chipHidden, rowsForChip, shiftMonth } from './approvalShared.js';
+import { useIsMobile } from '../../hooks/useIsMobile.js';
+import { PhoneApproval, PhoneInvoiceDetail } from './ApprovalBoardPhone.jsx';
 import { CommissionStatement } from './CommissionStatement.jsx';
 import { InvoiceDetailPanel } from './InvoiceDetailPanel.jsx';
-import { MANUAL_KIND_LABELS, baseContribution, countsTowardBase, describeCommissionWeight, isManualKind, kindLabel, monthOf } from './commissionRecord.js';
+import { MANUAL_KIND_LABELS, describeCommissionWeight, isManualKind, jobOf, jobSearchText, jobSubline, kindLabel, monthOf } from './commissionRecord.js';
+import { JobCell } from './ReceiptLedger.jsx';
 
-const STAGES = [
-  { status: 'SUBMITTED', label: 'รอผู้จัดการ', dot: 'bg-warning-border' },
-  { status: 'MANAGER_APPROVED', label: 'รอ CEO', dot: 'bg-info' },
-  { status: 'APPROVED', label: 'อนุมัติแล้ว · พร้อมเข้า Payroll', dot: 'bg-success' },
-];
-const CHIPS = [
-  { key: 'all', label: 'ทั้งหมด' },
-  { key: 'SUBMITTED', label: 'รอผู้จัดการ' },
-  { key: 'MANAGER_APPROVED', label: 'รอ CEO' },
-  { key: 'APPROVED', label: 'อนุมัติแล้ว' },
-  { key: 'REJECTED', label: 'ไม่อนุมัติ' },
-];
-// Whole literal (Tailwind JIT): expand, invoice, rep, base, status, approved-by, actions.
+// Whole literal (Tailwind JIT): expand, invoice, job, rep, base, status, actions. Who approved is in the detail panel.
 // Fixed tracks fit the 44px icon buttons (two side by side in actions) and the mismatch badge.
-const ALL_RECORDS_GRID = 'grid-cols-[2.875rem_minmax(0,2.4fr)_minmax(0,1.1fr)_minmax(9.75rem,1fr)_minmax(0,0.9fr)_minmax(0,1.3fr)_6.25rem] nav-drawer:min-w-[960px]';
-const COUNTED = STAGES.map((stage) => stage.status);
-
-function shiftMonth(yearMonth, delta) {
-  const [year, month] = yearMonth.split('-').map(Number);
-  const index = year * 12 + (month - 1) + delta;
-  return `${Math.floor(index / 12)}-${String((index % 12) + 1).padStart(2, '0')}`;
-}
+const ALL_RECORDS_GRID = 'grid-cols-[2.875rem_minmax(0,1.3fr)_minmax(0,2.3fr)_minmax(0,1.1fr)_minmax(9.75rem,1fr)_minmax(0,0.9fr)_6.25rem] nav-drawer:min-w-[960px]';
 const byMonth = (a, b) => monthOf(a.commission).localeCompare(monthOf(b.commission));
-const baseOf = (record) => (countsTowardBase(record) ? baseContribution(record) : 0);
 
 function CycleHeader({ month, currentMonth, onMonth, records, stage, canCreateManual, onManual }) {
   const counts = COUNTED.map((status) => {
@@ -198,7 +184,9 @@ function QueueRow({ entry, isCeo, open, onToggle, saving, onApprove, onReject, p
   const weight = Number(entry.effectiveWeight ?? 1);
   const sub = isCeo
     ? `ผู้จัดการอนุมัติ: ${record.managerApprovedByName || '-'} · ${formatThaiDate(record.managerApprovedAt)}`
-    : [entry.ticketCode, entry.customerName].filter(Boolean).join(' · ');
+    : jobOf(record)
+      ? [jobOf(record).customerName, jobSubline(jobOf(record))].filter(Boolean).join(' · ')
+      : [entry.ticketCode, entry.customerName].filter(Boolean).join(' · ');
   return (
     <>
       <div
@@ -315,6 +303,11 @@ export function ApprovalBoard({
   canCreateManual, onManual, manualForm, onApprove, onReject, onClawback, onEdit, editor, onAdjust, onEntryUpdate, onSaved,
 }) {
   const isCeo = user.role === 'ceo';
+  const canOpenInvoiceFile = user.role === 'sales_manager' || isCeo;
+  const isMobile = useIsMobile();
+  // Phone: the standalone invoice view (board H49) is `?invoice=<id>`, so back and the tab bar behave like a page.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const invoiceParam = Number(searchParams.get('invoice')) || null;
   const stage = isCeo ? 'MANAGER_APPROVED' : 'SUBMITTED';
   const [queueOpen, setQueueOpen] = useState(null);
   const [tableOpen, setTableOpen] = useState(null);
@@ -360,8 +353,8 @@ export function ApprovalBoard({
   const pickedRep = reps.find((rep) => String(rep.id) === String(pickedRepId));
 
   const rejectedRows = records.filter((r) => r.status === 'REJECTED');
-  const rows = filter === 'REJECTED' ? rejectedRows : counted.filter((r) => filter === 'all' || r.status === filter);
-  const countOf = (key) => (key === 'all' ? counted.length : key === 'REJECTED' ? rejectedRows.length : counted.filter((r) => r.status === key).length);
+  const rows = rowsForChip(filter, counted, rejectedRows);
+  const countOf = (key) => rowsForChip(key, counted, rejectedRows).length;
   const canReview = (record) => record.status === stage;
   const stageWho = isCeo ? 'CEO ' : 'ผู้จัดการ';
 
@@ -392,7 +385,7 @@ export function ApprovalBoard({
       header: 'ใบกำกับ',
       sortable: true,
       sortAccessor: (record) => (isManualKind(record.kind) ? kindLabel(record.kind) : record.invoiceDetails.invoiceNumber),
-      searchAccessor: (record) => (isManualKind(record.kind) ? `${kindLabel(record.kind)} ${record.manualReason || ''}` : record.invoiceDetails.invoiceNumber),
+      searchAccessor: (record) => (isManualKind(record.kind) ? `${kindLabel(record.kind)} ${record.manualReason || ''}` : `${record.invoiceDetails.invoiceNumber} ${jobSearchText(record)}`),
       render: (record) => (isManualKind(record.kind) ? (
         <span>
           <ManualKindLabel record={record} className="flex items-center gap-1.5" />
@@ -400,10 +393,20 @@ export function ApprovalBoard({
         </span>
       ) : (
         <span>
-          <strong>{record.invoiceDetails.invoiceNumber}</strong>
-          {pendingById.get(record.id)?.ticketCode ? <small className="block text-text-muted">{pendingById.get(record.id).ticketCode}</small> : null}
+          {canOpenInvoiceFile && record.invoiceDetails.invoiceAttachmentId ? (
+            <a href={api.commissions.invoiceFileUrl(record.id)} target="_blank" rel="noreferrer" title="เปิดไฟล์ใบกำกับ" className="font-bold text-info underline">{record.invoiceDetails.invoiceNumber}</a>
+          ) : <strong>{record.invoiceDetails.invoiceNumber}</strong>}
+          <small className="block text-text-muted">{formatThaiDate(record.invoiceDetails.invoiceDate)}</small>
         </span>
       )),
+    },
+    {
+      key: 'job',
+      header: 'งาน',
+      sortable: true,
+      sortAccessor: (record) => jobOf(record)?.customerName ?? '',
+      searchAccessor: (record) => jobSearchText(record),
+      render: (record) => <JobCell record={record} small="block text-sm text-text-muted" />,
     },
     {
       key: 'salesRepName',
@@ -438,11 +441,6 @@ export function ApprovalBoard({
       },
     },
     {
-      key: 'approvedBy',
-      header: 'อนุมัติโดย',
-      render: (record) => <ApprovedByLines record={record} className="text-sm" />,
-    },
-    {
       key: 'actions',
       header: '',
       render: (record) => (
@@ -471,7 +469,6 @@ export function ApprovalBoard({
     const manual = isManualKind(record.kind);
     const amount = manual ? record.manualAmount : baseOf(record);
     const status = statusInfo(record.status);
-    const ticketCode = pendingById.get(record.id)?.ticketCode;
     const busy = saving || savingIds.has(record.id);
     return (
       <div className="grid gap-2">
@@ -485,9 +482,12 @@ export function ApprovalBoard({
             <span className="line-clamp-2 text-sm text-text-muted" title={record.manualReason}>{record.manualReason}</span>
           </div>
         ) : (
-          <div className="flex flex-wrap items-center gap-1.5 text-sm text-text-muted">
-            <span>{[record.invoiceDetails.invoiceNumber, ticketCode].filter(Boolean).join(' · ')}</span>
-            <SaleBadges record={record} />
+          <div className="grid gap-1">
+            <JobCell record={record} />
+            <div className="flex flex-wrap items-center gap-1.5 text-sm text-text-muted">
+              <span>{record.invoiceDetails.invoiceNumber}</span>
+              <SaleBadges record={record} />
+            </div>
           </div>
         )}
         <div className="flex items-center justify-between gap-3">
@@ -518,6 +518,41 @@ export function ApprovalBoard({
       </div>
     );
   };
+
+  if (isMobile) {
+    const counts = COUNTED.map((status) => {
+      const list = counted.filter((r) => r.status === status);
+      const manualSum = list.filter((r) => isManualKind(r.kind)).reduce((total, r) => total + Number(r.manualAmount || 0), 0);
+      return { status, n: list.length, sum: list.reduce((total, r) => total + baseOf(r), 0), manualSum };
+    });
+    const openInvoice = (id) => setSearchParams((prev) => { const next = new URLSearchParams(prev); next.set('invoice', String(id)); return next; });
+    if (invoiceParam != null) {
+      const record = records.find((r) => r.id === invoiceParam) ?? entries.find((e) => e.commission.id === invoiceParam)?.commission ?? null;
+      return (
+        <PhoneInvoiceDetail
+          record={record}
+          panel={record ? panelFor(record, true) : null}
+          canReview={Boolean(record) && canReview(record)}
+          canOpenInvoiceFile={canOpenInvoiceFile}
+          stageWho={stageWho}
+          busy={saving || (record ? savingIds.has(record.id) : false)}
+          onApprove={() => onApprove(record.id)}
+          onReject={() => onReject(record.id)}
+          onClawback={() => onClawback(record.id)}
+        />
+      );
+    }
+    return (
+      <PhoneApproval
+        data={{
+          month, currentMonth, counts, stage, isCeo, stageWho, queue, pending, carry, upcoming, reps, summaries, pickedRepId,
+          counted, rejectedRows, saving, savingIds, canCreateManual, manualForm,
+          statement: pickedRep && summaries[pickedRep.id] ? <CommissionStatement summary={summaries[pickedRep.id]} heading={`ค่าคอมของ ${pickedRep.name}`} /> : null,
+        }}
+        on={{ month: onMonth, manual: onManual, approve: onApprove, reject: onReject, open: openInvoice, pickRep: onPickRep }}
+      />
+    );
+  }
 
   return (
     <>
@@ -567,7 +602,7 @@ export function ApprovalBoard({
       <section aria-labelledby="all-records-heading" className="grid min-w-0 gap-2.5">
         <h2 id="all-records-heading" className="m-0 text-lg font-extrabold text-text">รายการทั้งหมดในรอบนี้</h2>
         <div className="flex flex-wrap gap-1.5">
-          {CHIPS.filter((chip) => chip.key !== 'REJECTED' || rejectedRows.length > 0).map((chip) => (
+          {CHIPS.filter((chip) => !chipHidden(chip.key, countOf(chip.key))).map((chip) => (
             <button
               key={chip.key}
               type="button"
@@ -591,7 +626,7 @@ export function ApprovalBoard({
           renderExpanded={(record) => panelFor(record, tableOpen === record.id)}
           pageSize={20}
           searchable
-          searchPlaceholder="ค้นหาเลขที่ใบกำกับ / ชื่อ Sales"
+          searchPlaceholder="ค้นหาใบกำกับ / งาน / ลูกค้า / ชื่อ Sales"
           loading={loading}
           emptyState={{
             icon: 'badge',

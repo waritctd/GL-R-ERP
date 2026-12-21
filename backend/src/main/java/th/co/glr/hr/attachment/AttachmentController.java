@@ -55,7 +55,10 @@ public class AttachmentController {
     Map<String, List<AttachmentDto>> list(@PathVariable long ticketId, HttpSession session) {
         UserPrincipal user = sessions.requireUser(session);
         boolean grantOnly = requireTicketReadAccess(ticketId, user);
-        return Map.of("attachments", attachments.findByTicketId(ticketId, mayReadRoundFiles(user), !grantOnly));
+        return Map.of("attachments", attachments.findByTicketId(ticketId, mayReadRoundFiles(user), !grantOnly).stream()
+            // The Express AI file carries prices: import never sees it, like the notices it belongs to.
+            .filter(a -> mayReadRoundFiles(user) || !AttachType.AI_DOCUMENT.equals(a.attachType()))
+            .toList());
     }
 
     @PostMapping("/tickets/{ticketId}/attachments")
@@ -67,7 +70,13 @@ public class AttachmentController {
         HttpSession session
     ) {
         UserPrincipal user = sessions.requireUser(session);
-        requireTicketWriteAccess(ticketId, user);
+        // Accounting sets a notice's AI number on any deal (NoticeAiService) but writes no other deal document: it may
+        // add that one file, wherever it may set the number.
+        if ("account".equals(user.role()) && AttachType.AI_DOCUMENT.equalsIgnoreCase(attachType)) {
+            requireTicketSummary(ticketId);
+        } else {
+            requireTicketWriteAccess(ticketId, user);
+        }
         if (file.isEmpty()) throw new ApiException(HttpStatus.BAD_REQUEST, "ไฟล์ว่างเปล่า");
 
         FileStorageService.StoredFile storedFile = fileStorage.store("tickets", ticketId, file, Set.of());
@@ -81,8 +90,12 @@ public class AttachmentController {
         UserPrincipal user = sessions.requireUser(session);
         AttachmentDto dto = attachments.findById(id)
             .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "ไม่พบไฟล์"));
+        // Payment slips have their own route and readers (spec 0006).
+        if (attachments.isPaymentSlip(id)) {
+            throw new ApiException(HttpStatus.NOT_FOUND, "ไม่พบไฟล์");
+        }
         // A delivery round's files carry prices: refused as if absent, before any other gate.
-        if (!mayReadRoundFiles(user) && attachments.isRoundFile(id)) {
+        if (!mayReadRoundFiles(user) && (AttachType.AI_DOCUMENT.equals(dto.attachType()) || attachments.isRoundFile(id))) {
             throw new ApiException(HttpStatus.NOT_FOUND, "ไม่พบไฟล์");
         }
         boolean grantOnly = requireAttachmentReadAccess(dto, user);
@@ -118,13 +131,22 @@ public class AttachmentController {
         UserPrincipal user = sessions.requireUser(session);
         AttachmentDto dto = attachments.findById(id)
             .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "ไม่พบไฟล์"));
+        // A sent slip is evidence: nobody removes it (spec 0006).
+        if (attachments.isPaymentSlip(id)) {
+            throw new ApiException(HttpStatus.CONFLICT, "สลิปที่ส่งแล้วลบไม่ได้");
+        }
         requireAttachmentWriteAccess(dto, user);
-        if (AttachType.INVOICE.equals(dto.attachType())) {
+        // ai_attachment_id has no foreign key: deleting the file would leave a dead link on the notice.
+        if (attachments.backsNoticeAi(id)) {
+            throw new ApiException(HttpStatus.CONFLICT, "ไฟล์นี้ผูกกับเลข AI อยู่ เอาไฟล์ออกที่เลข AI ก่อน");
+        }
+        if (isIssuerFile(dto)) {
+            tickets.lockTicketForUpdate(dto.ticketId()); // serialize with the invoice confirm before reading the round status
             requireInvoiceFileDeletable(id, dto, user);
         }
         // A round's files are frozen once it is sent, except that the uploader of an extra file may still take it back
         // while the warehouse has not forwarded the round (a system-stored copy never; from FORWARDED on nothing).
-        attachments.roundStatus(id).filter(st -> !AttachType.INVOICE.equals(dto.attachType())).ifPresent(status -> {
+        attachments.roundStatus(id).filter(st -> !isIssuerFile(dto)).ifPresent(status -> {
             boolean editable = "DRAFT".equals(status) || "RETURNED".equals(status);
             boolean extra = !"SYSTEM_DOC".equals(dto.attachType());
             boolean own = user.id() == dto.uploadedBy();
@@ -134,7 +156,7 @@ public class AttachmentController {
             }
             boolean ownExtraOnSent = "SENT".equals(status) && own && extra;
             if (!editable && !ownExtraOnSent) {
-                throw new ApiException(HttpStatus.CONFLICT, "รอบนี้ส่งไปแล้ว ลบไฟล์ไม่ได้");
+                throw new ApiException(HttpStatus.CONFLICT, "คำขอนี้ส่งไปแล้ว ลบไฟล์ไม่ได้");
             }
         });
         String filePath = attachments.findFilePathById(id);
@@ -163,13 +185,18 @@ public class AttachmentController {
         return Map.of("ok", true);
     }
 
-    /** The issued tax invoice of a round: only the issuer who attached it, and only while the round is FORWARDED (nothing
+    /** The two files the invoice issuer attaches to a round: the issued tax invoice and the payment proof. */
+    private static boolean isIssuerFile(AttachmentDto dto) {
+        return AttachType.INVOICE.equals(dto.attachType()) || AttachType.PAYMENT_PROOF.equals(dto.attachType());
+    }
+
+    /** The issued tax invoice or the payment proof of a round: only the issuer who attached it, and only while the round is FORWARDED (nothing
      * confirmed, so replacing or removing it moves no money). Once the round is INVOICED the file backs the receipt it
-     * recorded and is frozen, as it is once a delivery rests on it. */
+     * recorded and is frozen, as it is once a delivery rests on it. The same holds for the payment proof. */
     private void requireInvoiceFileDeletable(long id, AttachmentDto dto, UserPrincipal user) {
         var status = attachments.roundStatus(id);
         if (status.isEmpty()) {
-            return; // an INVOICE file of the deal itself (commission evidence): the normal gates decide
+            return; // an INVOICE / PAYMENT_PROOF file of the deal itself (commission evidence): the normal gates decide
         }
         if (user.id() != dto.uploadedBy() || !tickets.holdsTaxInvoiceGrant(user.id())) {
             throw new ApiException(HttpStatus.FORBIDDEN, "ลบได้เฉพาะไฟล์ที่ตนเองแนบ");
@@ -234,7 +261,9 @@ public class AttachmentController {
             return false;
         }
         // The warehouse is refused every deal; it reads the files of a round sales has sent, and nothing else.
-        if (WarehouseStaff.is(actor) && attachments.roundStatus(dto.id()).filter(st -> !"DRAFT".equals(st)).isPresent()) {
+        // Never a payment proof: the warehouse sees no money.
+        if (WarehouseStaff.is(actor) && !AttachType.PAYMENT_PROOF.equals(dto.attachType())
+                && attachments.roundStatus(dto.id()).filter(st -> !"DRAFT".equals(st)).isPresent()) {
             return false;
         }
         // The invoice issuer (a per-person grant, any role) reads the files of a round forwarded to it, and nothing else.

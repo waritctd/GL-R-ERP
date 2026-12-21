@@ -663,7 +663,7 @@ export function buildDemoNotifications() {
     // Ticket 5's real ISSUED quotation is QT-2026-0002 (demoSales.js's PR10, ticketId: 5): only
     // QT-2026-0001..0008 ever get created.
     { id: 6, userId: 6, ticketId: 5, ticketCode: 'PR-2026-0005', type: 'CUSTOMER_QUOTATION_ISSUED', message: 'ใบเสนอราคา QT-2026-0002 ถูกออกแล้ว', read: true, createdAt: '2026-07-21T09:00:00Z' },
-    { id: 7, userId: 7, ticketId: 7, ticketCode: 'PR-2026-0007', type: 'ORDER_CONFIRMED', message: 'ลูกค้ายืนยันคำสั่งซื้อของดีล PR-2026-0007 แล้ว', read: false, createdAt: '2026-07-25T13:00:00Z' },
+    { id: 7, userId: 7, ticketId: 7, ticketCode: 'PR-2026-0007', type: 'ORDER_CONFIRMED', message: 'ลูกค้ายืนยันคำสั่งซื้อของงาน PR-2026-0007 แล้ว', read: false, createdAt: '2026-07-25T13:00:00Z' },
     { id: 8, userId: 12, ticketId: 16, ticketCode: 'PR-2026-0016', type: 'PRICING_REQUEST_SUBMITTED', message: 'คำขอราคาของคุณถูกส่งเข้าคิวฝ่ายนำเข้าแล้ว', read: false, createdAt: '2026-07-28T10:00:00Z' },
   ];
 }

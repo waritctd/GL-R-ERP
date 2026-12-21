@@ -27,6 +27,7 @@ import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Repository;
 import th.co.glr.hr.approval.PendingApproverSql;
 import th.co.glr.hr.attendance.schedule.HolidayCalendar;
+import th.co.glr.hr.attendance.schedule.ObservedHolidays;
 import th.co.glr.hr.attendance.schedule.WorkSchedule;
 import th.co.glr.hr.attendance.schedule.WorkScheduleResolver;
 
@@ -101,7 +102,7 @@ public class LeaveRepository {
      */
     public Predicate<LocalDate> workingDayPredicate(long employeeId, LocalDate fromDate, LocalDate toDate) {
         EmployeeScheduleContext context = findScheduleContext(employeeId);
-        Set<LocalDate> holidays = holidayCalendar.holidaysBetween(fromDate, toDate);
+        ObservedHolidays holidays = ObservedHolidays.between(holidayCalendar, fromDate, toDate);
         return LeaveDayMath.workingDayPredicate(
             scheduleResolver, employeeId, context.divisionId(), context.departmentId(), holidays);
     }
@@ -747,7 +748,8 @@ public class LeaveRepository {
         // One holiday read for the WHOLE month, shared by every span/employee below -- see this method's javadoc. A
         // payroll month is at most 31 days, so this is one bounded query no matter how many employees have an unpaid
         // span inside it.
-        Set<LocalDate> holidaysThisMonth = holidayCalendar.holidaysBetween(monthStart, monthEndInclusive);
+        ObservedHolidays holidaysThisMonth =
+            ObservedHolidays.between(holidayCalendar, monthStart, monthEndInclusive);
 
         Map<Long, BigDecimal> byEmployee = new LinkedHashMap<>();
         for (UnpaidLeaveSpan span : spans) {

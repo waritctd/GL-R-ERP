@@ -1,4 +1,4 @@
-import { apiRequest, csrfHeaders } from './client.js';
+import { apiFetch, apiRequest, csrfHeaders } from './client.js';
 import { API_ROUTES } from './routes.js';
 
 function withQuery(path, params = {}) {
@@ -8,6 +8,17 @@ function withQuery(path, params = {}) {
   });
   const text = query.toString();
   return text ? `${path}?${text}` : path;
+}
+
+// A payslip or salary certificate PDF. The server says why it refused (no signer set up, no English name,
+// period not processed), and the employee needs to read that.
+async function fetchSalaryDocument(path) {
+  const res = await apiFetch(path, { credentials: 'include' });
+  if (!res.ok) {
+    const payload = await res.json().catch(() => null);
+    throw new Error(payload?.message || 'ดาวน์โหลดไม่สำเร็จ');
+  }
+  return res.blob();
 }
 
 /** The H1 confirm flag as a query object: present only when true, so a normal call's URL is unchanged. */
@@ -48,14 +59,23 @@ export const api = {
     accounts: () => apiRequest(API_ROUTES.testSite.accounts),
     switchTo: (email) => apiRequest(API_ROUTES.testSite.switch, { method: 'POST', body: { email } }),
   },
-  // Admin-only cross-employee activity. Mirrors ActivityLogController; the gate is
+  // System admins only. Mirrors GrantAdminController.
+  adminGrants: {
+    people: (params) => apiRequest(withQuery(API_ROUTES.adminGrants.root, params)),
+    detail: (employeeId) => apiRequest(`${API_ROUTES.adminGrants.root}/${employeeId}`),
+    grant: (employeeId, payload) => apiRequest(`${API_ROUTES.adminGrants.root}/${employeeId}`, { method: 'POST', body: payload }),
+    revoke: (employeeId, capability) => apiRequest(`${API_ROUTES.adminGrants.root}/${employeeId}/${capability}`, { method: 'DELETE' }),
+  },
+  // Admin-only: who did what, and system errors. Mirrors ActivityLogController; the gate is
   // ActivityLogService.requireAdmin, which re-reads hr.employee.is_admin per request — a client that fakes
   // `admin` on the session gains nothing.
   activityLog: {
-    list: (params) => apiRequest(withQuery(API_ROUTES.activityLog.list, params)),
     audit: (params) => apiRequest(withQuery(API_ROUTES.activityLog.audit, params)),
     events: (params) => apiRequest(withQuery(API_ROUTES.activityLog.events, params)),
-    summary: (params) => apiRequest(withQuery(API_ROUTES.activityLog.summary, params)),
+  },
+  // Admin-only test send of one weekly digest. Mirrors WeeklyDigestController; the gate is server-side.
+  weeklyDigest: {
+    test: (payload) => apiRequest(API_ROUTES.weeklyDigest.test, { method: 'POST', body: payload }),
   },
   employees: {
     list: (params) => apiRequest(withQuery(API_ROUTES.employees.list, params)),
@@ -70,7 +90,7 @@ export const api = {
     uploadSignature: async (id, file) => {
       const formData = new FormData();
       formData.append('file', file);
-      const res = await fetch(API_ROUTES.employees.signature(id), {
+      const res = await apiFetch(API_ROUTES.employees.signature(id), {
         method: 'PUT',
         credentials: 'include',
         // csrfHeaders('PUT') is required, not decorative -- CsrfCookieFilter 403s any unsafe /api/ method missing
@@ -98,7 +118,7 @@ export const api = {
     // Probe-only existence check, used by SignatureCard.jsx to decide whether to render an image at all (#M1)
     // instead of finding out via the browser's onerror handler AFTER a broken-image box already flashed.
     hasSignature: async (id) => {
-      const res = await fetch(API_ROUTES.employees.signature(id), { method: 'HEAD', credentials: 'include' });
+      const res = await apiFetch(API_ROUTES.employees.signature(id), { method: 'HEAD', credentials: 'include' });
       return res.ok;
     },
     deleteSignature: (id) => apiRequest(API_ROUTES.employees.signature(id), { method: 'DELETE' }),
@@ -127,7 +147,7 @@ export const api = {
     // HR monthly attendance summary (xlsx). Plain fetch + res.blob(), same shape as payroll.exportFile above --
     // apiRequest's JSON handling is wrong for a binary download.
     monthlySummary: async (params) => {
-      const res = await fetch(withQuery(API_ROUTES.attendance.monthlySummary, params), { credentials: 'include' });
+      const res = await apiFetch(withQuery(API_ROUTES.attendance.monthlySummary, params), { credentials: 'include' });
       if (!res.ok) throw new Error('Download failed');
       return res.blob();
     },
@@ -187,7 +207,7 @@ export const api = {
     addAttachment: async (id, file) => {
       const formData = new FormData();
       formData.append('file', file);
-      const response = await fetch(API_ROUTES.specialMoney.attachments(id), {
+      const response = await apiFetch(API_ROUTES.specialMoney.attachments(id), {
         method: 'POST',
         credentials: 'include',
         headers: csrfHeaders(),
@@ -239,7 +259,7 @@ export const api = {
       // no file was chosen), so `hasOwnProperty('attachmentFile')` above is ALWAYS true and every
       // leave submit takes this branch. This bare fetch() must attach the XSRF header like
       // `apiRequest()` does, or the real backend 403s "Invalid CSRF token" (mocks never enforce CSRF).
-      const res = await fetch(API_ROUTES.leave.create, {
+      const res = await apiFetch(API_ROUTES.leave.create, {
         method: 'POST',
         credentials: 'include',
         headers: csrfHeaders('POST'),
@@ -296,7 +316,7 @@ export const api = {
     policyDocumentAvailable: async () => {
       let res;
       try {
-        res = await fetch(API_ROUTES.leave.policyDocument, { method: 'HEAD', credentials: 'include' });
+        res = await apiFetch(API_ROUTES.leave.policyDocument, { method: 'HEAD', credentials: 'include' });
       } catch {
         return 'unverified';
       }
@@ -306,7 +326,7 @@ export const api = {
       return contentType.includes('application/pdf') ? 'available' : 'unverified';
     },
     downloadPolicyDocument: async () => {
-      const res = await fetch(API_ROUTES.leave.policyDocument, { credentials: 'include' });
+      const res = await apiFetch(API_ROUTES.leave.policyDocument, { credentials: 'include' });
       if (!res.ok) throw new Error('Download failed');
       return res.blob();
     },
@@ -334,7 +354,7 @@ export const api = {
       const formData = new FormData();
       formData.append('file', file);
       formData.append('effectiveFrom', effectiveFrom);
-      const res = await fetch(API_ROUTES.leave.policyDocument, {
+      const res = await apiFetch(API_ROUTES.leave.policyDocument, {
         method: 'POST',
         credentials: 'include',
         headers: csrfHeaders('POST'),
@@ -349,7 +369,7 @@ export const api = {
     // Phase A4: certificate download for a review row (ReviewQueueTab.jsx) or the requester's own expanded row
     // (MyLeaveTab.jsx).
     downloadAttachment: async (attachmentId) => {
-      const res = await fetch(API_ROUTES.leave.attachmentDownload(attachmentId), { credentials: 'include' });
+      const res = await apiFetch(API_ROUTES.leave.attachmentDownload(attachmentId), { credentials: 'include' });
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
         throw new Error(err.message || 'ดาวน์โหลดเอกสารไม่สำเร็จ');
@@ -365,7 +385,7 @@ export const api = {
     // same fetch-not-apiRequest shape as downloadPayslip/downloadAttachment above. Mirrors
     // LeaveController#ownReportPdf / #teamReportPdf.
     downloadMyReport: async (params) => {
-      const res = await fetch(withQuery(API_ROUTES.leave.reportMe, params), { credentials: 'include' });
+      const res = await apiFetch(withQuery(API_ROUTES.leave.reportMe, params), { credentials: 'include' });
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
         throw new Error(err.message || 'ดาวน์โหลดรายงานใบลาไม่สำเร็จ');
@@ -373,7 +393,7 @@ export const api = {
       return res.blob();
     },
     downloadTeamReport: async (params) => {
-      const res = await fetch(withQuery(API_ROUTES.leave.reportTeam, params), { credentials: 'include' });
+      const res = await apiFetch(withQuery(API_ROUTES.leave.reportTeam, params), { credentials: 'include' });
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
         throw new Error(err.message || 'ดาวน์โหลดรายงานใบลาไม่สำเร็จ');
@@ -386,11 +406,19 @@ export const api = {
     create: (payload) => apiRequest(API_ROUTES.tickets.create, { method: 'POST', body: payload }),
     get: (id) => apiRequest(API_ROUTES.tickets.detail(id)),
     listPayments: (id) => apiRequest(API_ROUTES.tickets.payments(id)),
+    // S9: the Express AI number on an ISSUED notice, { aiNumber, aiDate, attachmentId? }; an empty aiNumber clears it.
+    // -> { depositNotice | remainingInvoice, otherJobs: [{ ticketId, displayCode }] } (the same number on other jobs: a warning, not a block).
+    saveDepositNoticeAi: (id, body) => apiRequest(API_ROUTES.depositNotices.ai(id), { method: 'PUT', body }),
+    saveRemainingInvoiceAi: (id, body) => apiRequest(API_ROUTES.storedRemainingInvoices.ai(id), { method: 'PUT', body }),
+    // S9: "ทำใน Express แล้ว" tick on a received payment -> the updated receipt.
+    setReceiptExpressDone: (receiptId) => apiRequest(API_ROUTES.tickets.receiptExpressDone(receiptId), { method: 'POST' }),
+    clearReceiptExpressDone: (receiptId) => apiRequest(API_ROUTES.tickets.receiptExpressDone(receiptId), { method: 'DELETE' }),
     // The four account-only money calls below go to the finance routes, not /api/tickets; the
     // method names are unchanged. Response shape is { deal } (the finance view), not { ticket }.
     recordPayment: (id, payload) => apiRequest(API_ROUTES.finance.action(id, 'payments'), { method: 'POST', body: payload }),
     setBilling: (id, payload) => apiRequest(API_ROUTES.tickets.billing(id), { method: 'POST', body: payload }),
     listDeliveries: (id) => apiRequest(API_ROUTES.tickets.deliveries(id)),
+    path: (id) => apiRequest(API_ROUTES.tickets.path(id)),
     incoming: (id) => apiRequest(API_ROUTES.tickets.incoming(id)),
     reserveStock: (id, payload) => apiRequest(API_ROUTES.tickets.reserveStock(id), { method: 'POST', body: payload }),
     // "จัดซื้อสินค้า" dialog: where each deal line comes from (stock vs import). GET -> { legacy,
@@ -430,8 +458,9 @@ export const api = {
     // Prefill + preview for the remaining-invoice download dialog. Mirrors
     // DepositNoticeService#getRemainingInvoiceOptions. `quotationId` (optional): live-preview a specific qualifying
     // quotation when several exist — see RemainingInvoiceOptionsDto's own quotationOptions/defaultQuotationId Javadoc.
-    remainingInvoiceOptions: (id, quotationId) =>
-      apiRequest(API_ROUTES.depositNotices.remainingInvoiceOptions(id, quotationId)),
+    // `deliveryRequestId` (optional): a sent round, whose quantities come back as each line's roundQty (spec 0029 rule 7).
+    remainingInvoiceOptions: (id, quotationId, deliveryRequestId, draftId) =>
+      apiRequest(API_ROUTES.depositNotices.remainingInvoiceOptions(id, quotationId, deliveryRequestId, draftId)),
     // There is no stateless remaining-invoice file download: RemainingInvoiceDialog downloads
     // through storedRemainingInvoices.file, an ISSUED/SUPERSEDED document's own frozen snapshot.
     confirmCustomer: (id) => apiRequest(API_ROUTES.tickets.action(id, 'confirm-customer'), { method: 'POST' }),
@@ -450,14 +479,22 @@ export const api = {
     resume: (id, payload = {}) => apiRequest(API_ROUTES.tickets.action(id, 'resume'), { method: 'POST', body: payload }),
     setTenderRequirement: (id, payload) => apiRequest(API_ROUTES.tickets.action(id, 'tender-requirement'), { method: 'POST', body: payload }),
     setEntryChannel: (id, payload) => apiRequest(API_ROUTES.tickets.action(id, 'entry-channel'), { method: 'POST', body: payload }),
+    getStageCorrection: (id) => apiRequest(API_ROUTES.tickets.action(id, 'stage-correction')),
+    requestStageCorrection: (id, payload) => apiRequest(API_ROUTES.tickets.action(id, 'stage-correction'), { method: 'POST', body: payload }),
+    decideStageCorrection: (id, payload) => apiRequest(API_ROUTES.tickets.action(id, 'stage-correction/decision'), { method: 'POST', body: payload }),
+    revertStageCorrection: (id, payload) => apiRequest(API_ROUTES.tickets.action(id, 'stage-correction/revert'), { method: 'POST', body: payload }),
+    getDepositWaiver: (id) => apiRequest(API_ROUTES.tickets.action(id, 'deposit-waiver')),
+    requestDepositWaiver: (id, payload) => apiRequest(API_ROUTES.tickets.action(id, 'deposit-waiver'), { method: 'POST', body: payload }),
+    decideDepositWaiver: (id, payload) => apiRequest(API_ROUTES.tickets.action(id, 'deposit-waiver/decision'), { method: 'POST', body: payload }),
+    receiveGoodsWithoutOrder: (id, payload) => apiRequest(API_ROUTES.tickets.action(id, 'goods-without-order'), { method: 'POST', body: payload }),
     setDepositPolicy: (id, payload) => apiRequest(API_ROUTES.tickets.action(id, 'deposit-policy'), { method: 'POST', body: payload }),
     downloadQuotationXlsx: async (id, quotationId) => {
-      const res = await fetch(API_ROUTES.tickets.quotationFile(id, quotationId, 'xlsx'), { credentials: 'include' });
+      const res = await apiFetch(API_ROUTES.tickets.quotationFile(id, quotationId, 'xlsx'), { credentials: 'include' });
       if (!res.ok) throw new Error('Download failed');
       return res.blob();
     },
     downloadQuotationPdf: async (id, quotationId) => {
-      const res = await fetch(API_ROUTES.tickets.quotationFile(id, quotationId, 'pdf'), { credentials: 'include' });
+      const res = await apiFetch(API_ROUTES.tickets.quotationFile(id, quotationId, 'pdf'), { credentials: 'include' });
       if (!res.ok) throw new Error('Download failed');
       return res.blob();
     },
@@ -482,6 +519,12 @@ export const api = {
     removeParty: (ticketId, partyId) => apiRequest(API_ROUTES.tickets.party(ticketId, partyId), { method: 'DELETE' }),
     recordBidOutcome: (ticketId, payload) =>
       apiRequest(API_ROUTES.tickets.bidOutcome(ticketId), { method: 'POST', body: payload }),
+    //   POST   undoBidOutcome     { reason?, outcomeId? } → { ticket }
+    undoBidOutcome: (ticketId, payload = {}) =>
+      apiRequest(API_ROUTES.tickets.undoBidOutcome(ticketId), { method: 'POST', body: payload }),
+    //   POST   undoSplitWinner    { reason? } on the split CHILD deal → { ticket } (the main deal)
+    undoSplitWinner: (childId, payload = {}) =>
+      apiRequest(API_ROUTES.tickets.undoSplitWinner(childId), { method: 'POST', body: payload }),
     orders: (ticketId) => apiRequest(API_ROUTES.tickets.orders(ticketId)),
     createAddOnOrder: (ticketId) => apiRequest(API_ROUTES.tickets.addOnOrders(ticketId), { method: 'POST' }),
     openForProject: (projectName) => apiRequest(API_ROUTES.tickets.openForProject(projectName)),
@@ -497,8 +540,10 @@ export const api = {
     preview: (id) => apiRequest(API_ROUTES.depositNotices.preview(id), { method: 'POST' }),
     // payload.expectedUpdatedAt (optional): the draft's updatedAt as the caller last read it; 409 if it moved on.
     issue: (id, payload) => apiRequest(API_ROUTES.depositNotices.issue(id), { method: 'POST', body: payload }),
+    // ISSUED -> CANCELLED (#77): owner / sales_manager / ceo, only while no money is recorded; `reason` 5-500 chars.
+    cancel: (id, reason) => apiRequest(API_ROUTES.depositNotices.cancel(id), { method: 'POST', body: { reason } }),
     downloadXlsx: async (id) => {
-      const res = await fetch(API_ROUTES.depositNotices.file(id, 'xlsx'), { credentials: 'include' });
+      const res = await apiFetch(API_ROUTES.depositNotices.file(id, 'xlsx'), { credentials: 'include' });
       if (!res.ok) throw new Error('Download failed');
       return res.blob();
     },
@@ -507,7 +552,7 @@ export const api = {
     saveBundleSelection: (id, selection) =>
       apiRequest(API_ROUTES.depositNotices.bundleSelection(id), { method: 'PUT', body: selection }),
     downloadPdf: async (id) => {
-      const res = await fetch(API_ROUTES.depositNotices.file(id, 'pdf'), { credentials: 'include' });
+      const res = await apiFetch(API_ROUTES.depositNotices.file(id, 'pdf'), { credentials: 'include' });
       if (!res.ok) {
         // e.g. 413 "chosen files too large": the server's own Thai message reaches the sheet
         const err = await res.json().catch(() => ({}));
@@ -549,7 +594,7 @@ export const api = {
     saveBundleSelection: (id, selection) =>
       apiRequest(API_ROUTES.storedRemainingInvoices.bundleSelection(id), { method: 'PUT', body: selection }),
     download: async (id) => {
-      const res = await fetch(API_ROUTES.storedRemainingInvoices.file(id), { credentials: 'include' });
+      const res = await apiFetch(API_ROUTES.storedRemainingInvoices.file(id), { credentials: 'include' });
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
         throw new Error(err.message || 'ดาวน์โหลดใบแจ้งหนี้ส่วนที่เหลือไม่สำเร็จ');
@@ -576,7 +621,7 @@ export const api = {
     remove: (id) => apiRequest(API_ROUTES.billingNotes.get(id), { method: 'DELETE' }),
     // Binary, so it goes through fetch directly — same shape as storedRemainingInvoices.download above.
     download: async (id) => {
-      const res = await fetch(API_ROUTES.billingNotes.file(id), { credentials: 'include' });
+      const res = await apiFetch(API_ROUTES.billingNotes.file(id), { credentials: 'include' });
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
         throw new Error(err.message || 'ดาวน์โหลดใบวางบิลไม่สำเร็จ');
@@ -593,7 +638,7 @@ export const api = {
     // Binary, so it goes through fetch directly rather than apiRequest — same shape as
     // tickets.downloadRemainingInvoice above, which is the other PDF this app hands over.
     download: async (ticketId, brand, ref, requiredBy) => {
-      const res = await fetch(API_ROUTES.importRequests.file(ticketId, brand, ref, requiredBy),
+      const res = await apiFetch(API_ROUTES.importRequests.file(ticketId, brand, ref, requiredBy),
         { credentials: 'include' });
       if (!res.ok) throw new Error('Download failed');
       return res.blob();
@@ -628,6 +673,12 @@ export const api = {
     deleteDraft: (id) => apiRequest(API_ROUTES.storedImportRequests.get(id), { method: 'DELETE' }),
     // import / CEO: an IR line that points at no deal line gets its deal line (the stuck-deal exit)
     linkLine: (lineId, ticketItemId) => apiRequest(API_ROUTES.storedImportRequests.linkLine(lineId), { method: 'POST', body: { ticketItemId } }),
+    // V293 (IrLineCodeService): correct the product code of one IR line in place -> { emailUpdated } (false = the unsent
+    // order email was edited by hand and still has the old code).
+    correctCode: (lineId, code) => apiRequest(API_ROUTES.storedImportRequests.lineCode(lineId), { method: 'POST', body: { code } }),
+    // Before the IR: type codes for deal lines (`codes` = [{ ticketItemId, code }]), or ask import for them. Both -> { lineCodes }.
+    saveLineCodes: (ticketId, codes) => apiRequest(API_ROUTES.storedImportRequests.dealLineCodes(ticketId), { method: 'POST', body: { codes } }),
+    askLineCodes: (ticketId, ticketItemIds) => apiRequest(API_ROUTES.storedImportRequests.askLineCodes(ticketId), { method: 'POST', body: { ticketItemIds } }),
     advanceStep: (id, payload) =>
       apiRequest(API_ROUTES.storedImportRequests.advanceStep(id), { method: 'POST', body: payload }),
     // V216 (slice 5): undo the caller's OWN latest advance within 30 s. `payload` is { expectedStep } — the step that
@@ -642,7 +693,7 @@ export const api = {
     // Binary, so it goes through fetch directly — same shape as importRequests.download above. `copy`: 'factory' |
     // undefined (internal, the default).
     download: async (id, copy) => {
-      const res = await fetch(API_ROUTES.storedImportRequests.file(id, copy), { credentials: 'include' });
+      const res = await apiFetch(API_ROUTES.storedImportRequests.file(id, copy), { credentials: 'include' });
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
         throw new Error(err.message || 'ดาวน์โหลดใบขอซื้อไม่สำเร็จ');
@@ -665,6 +716,68 @@ export const api = {
   myIncoming: {
     get: () => apiRequest(API_ROUTES.myIncoming.get),
   },
+  // Mirrors ImportTreasuryController (spec 0016): import writes, ceo and account read, every other role gets 403.
+  importTreasury: {
+    summary: () => apiRequest(API_ROUTES.importTreasury.summary),
+    fxRates: (days = 30) => apiRequest(`${API_ROUTES.importTreasury.fxRates}?days=${days}`),
+    saveFxRate: (body) => apiRequest(API_ROUTES.importTreasury.fxRates, { method: 'POST', body }),
+    readFxRatesNow: () => apiRequest(API_ROUTES.importTreasury.fxRatesReadNow, { method: 'POST' }),
+    factories: () => apiRequest(API_ROUTES.importTreasury.factories),
+    factoryFiles: (factoryId) => apiRequest(API_ROUTES.importTreasury.factoryFiles(factoryId)),
+    // kind: PRICE_LIST | CONDITIONS; note and validFrom (ISO date) optional.
+    uploadFactoryFile: async (factoryId, { kind, file, note, validFrom }) => {
+      const formData = new FormData();
+      formData.append('kind', kind);
+      formData.append('file', file);
+      if (note) formData.append('note', note);
+      if (validFrom) formData.append('validFrom', validFrom);
+      const res = await apiFetch(API_ROUTES.importTreasury.factoryFiles(factoryId), {
+        method: 'POST', credentials: 'include', headers: csrfHeaders('POST'), body: formData,
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.message || 'อัปโหลดไฟล์ไม่สำเร็จ');
+      }
+      return res.json();
+    },
+    removeFactoryFile: (fileId) => apiRequest(API_ROUTES.importTreasury.factoryFile(fileId), { method: 'DELETE' }),
+    setCreditDays: (factoryId, creditDays) => apiRequest(API_ROUTES.importTreasury.factoryCreditDays(factoryId), { method: 'PUT', body: { creditDays } }),
+    // status: OPEN | PAID | ALL
+    supplierInvoices: (status = 'OPEN') => apiRequest(`${API_ROUTES.importTreasury.supplierInvoices}?status=${status}`),
+    // fields: factoryId, invoiceNo, invoiceDate, amount, currency, dueDate?, note?, shipmentRoundId?, file?
+    createSupplierInvoice: async (fields) => {
+      const formData = new FormData();
+      Object.entries(fields).forEach(([k, v]) => { if (v !== undefined && v !== null && v !== '') formData.append(k, v); });
+      const res = await apiFetch(API_ROUTES.importTreasury.supplierInvoices, {
+        method: 'POST', credentials: 'include', headers: csrfHeaders('POST'), body: formData,
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.message || 'บันทึกใบแจ้งหนี้ไม่สำเร็จ');
+      }
+      return res.json();
+    },
+    updateSupplierInvoice: (id, body) => apiRequest(API_ROUTES.importTreasury.supplierInvoice(id), { method: 'PATCH', body }),
+    markSupplierInvoicePaid: (id, paidOn) => apiRequest(API_ROUTES.importTreasury.supplierInvoicePaid(id), { method: 'POST', body: { paidOn } }),
+    undoSupplierInvoicePaid: (id) => apiRequest(API_ROUTES.importTreasury.supplierInvoicePaid(id), { method: 'DELETE' }),
+    cancelSupplierInvoice: (id, reason) => apiRequest(API_ROUTES.importTreasury.supplierInvoiceCancel(id), { method: 'POST', body: { reason } }),
+    downloadSupplierInvoiceFile: async (id) => {
+      const res = await apiFetch(API_ROUTES.importTreasury.supplierInvoiceFile(id), { credentials: 'include' });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.message || 'ดาวน์โหลดไฟล์ไม่สำเร็จ');
+      }
+      return res.blob();
+    },
+    downloadFactoryFile: async (fileId) => {
+      const res = await apiFetch(API_ROUTES.importTreasury.factoryFileDownload(fileId), { credentials: 'include' });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.message || 'ดาวน์โหลดไฟล์ไม่สำเร็จ');
+      }
+      return res.blob();
+    },
+  },
   // Mirrors ShipmentRoundController (V239 rounds): reads import/CEO/sales_manager/read-all holders; writes and the round's
   // documents (proforma, invoice, ...) import and CEO only. `advance` payload: { targetStep, eventDate, expectedStep, note, facts,
   // documents: [{ kind, docNo }] }; `updateFacts` payload: { facts, stepDates }.
@@ -680,6 +793,8 @@ export const api = {
     moveLot: (id, lotId, payload) => apiRequest(API_ROUTES.shipmentRounds.moveLot(id, lotId), { method: 'POST', body: payload }),
     // a lot recorded as exactly 0 received goes back to รอจัดรอบ (answers { round: null } when the round is left empty)
     returnLotToWaiting: (id, lotId) => apiRequest(API_ROUTES.shipmentRounds.returnLotToWaiting(id, lotId), { method: 'POST' }),
+    addExtraLine: (id, payload) => apiRequest(API_ROUTES.shipmentRounds.extraLines(id), { method: 'POST', body: payload }),
+    removeExtraLine: (id, lineId) => apiRequest(API_ROUTES.shipmentRounds.extraLine(id, lineId), { method: 'DELETE' }),
     updateFacts: (id, payload) => apiRequest(API_ROUTES.shipmentRounds.facts(id), { method: 'PUT', body: payload }),
     advance: (id, payload) => apiRequest(API_ROUTES.shipmentRounds.advance(id), { method: 'POST', body: payload }),
     undo: (id, payload) => apiRequest(API_ROUTES.shipmentRounds.undo(id), { method: 'POST', body: payload }),
@@ -691,7 +806,7 @@ export const api = {
       if (docDate) formData.append('docDate', docDate);
       if (note) formData.append('note', note);
       if (file) formData.append('file', file);
-      const res = await fetch(API_ROUTES.shipmentRounds.documents(id), {
+      const res = await apiFetch(API_ROUTES.shipmentRounds.documents(id), {
         method: 'POST', credentials: 'include', headers: csrfHeaders('POST'), body: formData,
       });
       if (!res.ok) {
@@ -706,7 +821,7 @@ export const api = {
     attachFile: async (id, docId, file) => {
       const formData = new FormData();
       formData.append('file', file);
-      const res = await fetch(API_ROUTES.shipmentRounds.documentFile(id, docId), {
+      const res = await apiFetch(API_ROUTES.shipmentRounds.documentFile(id, docId), {
         method: 'POST', credentials: 'include', headers: csrfHeaders('POST'), body: formData,
       });
       if (!res.ok) {
@@ -717,7 +832,7 @@ export const api = {
     },
     removeFile: (id, docId) => apiRequest(API_ROUTES.shipmentRounds.documentFile(id, docId), { method: 'DELETE' }),
     downloadFile: async (id, docId) => {
-      const res = await fetch(API_ROUTES.shipmentRounds.documentFile(id, docId), { credentials: 'include' });
+      const res = await apiFetch(API_ROUTES.shipmentRounds.documentFile(id, docId), { credentials: 'include' });
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
         throw new Error(err.message || 'ดาวน์โหลดไฟล์ไม่สำเร็จ');
@@ -727,6 +842,8 @@ export const api = {
   },
   catalog: {
     search: (q) => apiRequest(API_ROUTES.catalog.search(q ?? '')),
+    // Product codes only, never a price (the IR code field).
+    codes: (q) => apiRequest(API_ROUTES.catalog.codes(q ?? '')),
     prices: (q, factoryId, limit) => apiRequest(API_ROUTES.catalog.prices(q, factoryId, limit)),
     addProduct: (input) => apiRequest(API_ROUTES.catalog.pricesBase, { method: 'POST', body: input }),
     updateProduct: (priceId, input) => apiRequest(API_ROUTES.catalog.price(priceId), { method: 'PUT', body: input }),
@@ -759,6 +876,8 @@ export const api = {
     snapshot: () => apiRequest(API_ROUTES.salesAnalytics.snapshot),
     // metrics: {weekStart, computedAt, metrics: [{key, dimension, label, value, previous}], checks: [{key, passed, detail}]}.
     metrics: () => apiRequest(API_ROUTES.salesAnalytics.metrics),
+    // erp: SalesErpRepository.ErpInsightDto, computed live from the sales tables on every call (spec 0020).
+    erp: () => apiRequest(API_ROUTES.salesAnalytics.erp),
   },
   // Mirrors PeopleInsightsController (peopleinsights/). get({ year?, scope? }): scope 'all' or a team id the caller may pick.
   peopleInsights: {
@@ -772,12 +891,14 @@ export const api = {
     myWork: () => apiRequest(API_ROUTES.salesBoard.myWork),
     teamOverview: () => apiRequest(API_ROUTES.salesBoard.teamOverview),
     teamBoard: () => apiRequest(API_ROUTES.salesBoard.teamBoard),
+    // The weekly report (WeeklyReportService): `week` = any date of the week, `ownerId` = one rep's report (sales_manager / ceo; a sales rep always gets their own).
+    weeklyReport: ({ week, ownerId } = {}) => apiRequest(withQuery(API_ROUTES.salesBoard.weeklyReport, { week, ownerId })),
     // Mirrors PipelineImportController: multipart `file` (.xlsx / UTF-8 .csv). dryRun=true previews and writes
     // nothing; dryRun=false commits the whole file in one transaction. sales_manager / ceo only (the service's gate).
     pipelineImport: async (file, dryRun) => {
       const formData = new FormData();
       formData.append('file', file);
-      const response = await fetch(withQuery(API_ROUTES.salesBoard.pipelineImports, { dryRun: dryRun !== false }), {
+      const response = await apiFetch(withQuery(API_ROUTES.salesBoard.pipelineImports, { dryRun: dryRun !== false }), {
         method: 'POST', credentials: 'include', headers: csrfHeaders('POST'), body: formData,
       });
       if (!response.ok) {
@@ -812,7 +933,7 @@ export const api = {
     upload: async (file) => {
       const formData = new FormData();
       formData.append('file', file);
-      const res = await fetch(API_ROUTES.receiptImports.upload, {
+      const res = await apiFetch(API_ROUTES.receiptImports.upload, {
         method: 'POST', credentials: 'include', headers: csrfHeaders('POST'), body: formData,
       });
       if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(err.message || 'อัปโหลดไม่สำเร็จ'); }
@@ -820,7 +941,7 @@ export const api = {
     },
     latest: () => apiRequest(API_ROUTES.receiptImports.latest),
     template: async () => {
-      const res = await fetch(API_ROUTES.receiptImports.template, { credentials: 'include' });
+      const res = await apiFetch(API_ROUTES.receiptImports.template, { credentials: 'include' });
       if (!res.ok) throw new Error('ดาวน์โหลดแม่แบบไม่สำเร็จ');
       return res.blob();
     },
@@ -882,6 +1003,8 @@ export const api = {
     // DealEntryAccess, like create().
     update: (id, payload) => apiRequest(API_ROUTES.customers.update(id), { method: 'PUT', body: payload }),
     search: (q) => apiRequest(API_ROUTES.customers.search(q ?? '')),
+    // every accounting customer code { code, name, taxId }, for the รหัสลูกค้า picker; update() takes customerCode
+    codes: () => apiRequest(API_ROUTES.customers.codes),
     contacts: (customerId) => apiRequest(API_ROUTES.customers.contacts(customerId)),
     createContact: (customerId, payload) => apiRequest(API_ROUTES.customers.createContact(customerId), { method: 'POST', body: payload }),
     // PATCH semantics on the PUT verb, as customers.update above: send ONLY the changed fields; an
@@ -917,13 +1040,68 @@ export const api = {
   // Finance-only deal read (account + ceo) -- mirrors FinanceDealController. account: row-scoped to its list
   // scope; deposit-paid / final-payment / payments / close-confirm are account-only, billing / close-revoke /
   // stage / comments are account + ceo.
+  // Payment slips (spec 0006), mirrors PaymentSlipController. The three finance money writes take the slipId of a
+  // waiting slip. fileUrl is a same-origin cookie link: `inline` to look, else a download.
+  paymentSlips: {
+    list: ({ ticketId, status } = {}) => {
+      const params = new URLSearchParams();
+      if (ticketId != null) params.set('ticketId', String(ticketId));
+      if (status) params.set('status', status);
+      const query = params.toString();
+      return apiRequest(query ? `${API_ROUTES.paymentSlips.list}?${query}` : API_ROUTES.paymentSlips.list);
+    },
+    openDeals: (q) => apiRequest(q ? `${API_ROUTES.paymentSlips.openDeals}?q=${encodeURIComponent(q)}` : API_ROUTES.paymentSlips.openDeals),
+    missing: () => apiRequest(API_ROUTES.paymentSlips.missing),
+    submit: async ({ ticketId, file, amount, transferDate, note, invoiceNumber }) => {
+      const formData = new FormData();
+      formData.append('ticketId', String(ticketId));
+      formData.append('file', file);
+      formData.append('amount', String(amount));
+      formData.append('transferDate', transferDate);
+      if (note) formData.append('note', note);
+      if (invoiceNumber) formData.append('invoiceNumber', invoiceNumber);
+      const res = await apiFetch(API_ROUTES.paymentSlips.list, {
+        method: 'POST', credentials: 'include', headers: csrfHeaders('POST'), body: formData,
+      });
+      if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(err.message || 'อัปโหลดไม่สำเร็จ'); }
+      return res.json();
+    },
+    fileUrl: (id, inline = false) => `${API_ROUTES.paymentSlips.file(id)}${inline ? '?inline=true' : ''}`,
+    sendBack: (id, reason) => apiRequest(API_ROUTES.paymentSlips.action(id, 'return'), { method: 'POST', body: { reason } }),
+    withdraw: (id) => apiRequest(API_ROUTES.paymentSlips.action(id, 'withdraw'), { method: 'POST' }),
+    link: (id, receiptId) => apiRequest(API_ROUTES.paymentSlips.action(id, 'link'), { method: 'POST', body: { receiptId } }),
+    editAmount: (id, amount) => apiRequest(API_ROUTES.paymentSlips.action(id, 'amount'), { method: 'POST', body: { amount } }),
+  },
+  // เอกสารขาย › การเงิน lists (spec 0015 S8), mirrors SalesDocumentsController. Read only: account, ceo, MANAGE_ALL holders.
+  salesDocuments: {
+    taxInvoices: (filters = {}) => apiRequest(withQuery(API_ROUTES.salesDocuments.taxInvoices, filters)),
+    // การรับเงิน (request #136): receipts plus AI / IV not yet paid. filters { from, to, q, docType: QT|AI|IV, status: AWAITING_NUMBER|AWAITING_MONEY|COMPLETE }
+    // -> { rows: [{ rowType: RECEIPT|DOCUMENT, status, docType, docNumber, receiptKind, ticketId, ticketCode, customerName, irNumber, irCount, amount, date, receivedAt,
+    // dueDate, overdue, moneyState, receiptId, docCode, expressDoneAt, expressDoneByName, fileId }], counts: { all, awaitingNumber, awaitingMoney, complete, overdue, notDue, noDueDate, todayCount, todayTotal } }
+    money: (filters = {}) => apiRequest(withQuery(API_ROUTES.salesDocuments.money, filters)),
+    // The same filters as money, every row, as an xlsx -> { blob }.
+    exportMoney: async (filters = {}) => {
+      const res = await apiFetch(withQuery(API_ROUTES.salesDocuments.moneyExport, filters), { credentials: 'include' });
+      if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(err.message || 'ดาวน์โหลดไม่สำเร็จ'); }
+      return { blob: await res.blob() };
+    },
+  },
+  creditNotes: {
+    list: (ticketId) => apiRequest(API_ROUTES.creditNotes.list(ticketId)),
+    create: (ticketId, body) => apiRequest(API_ROUTES.creditNotes.list(ticketId), { method: 'POST', body }),
+    cancel: (id, reason) => apiRequest(API_ROUTES.creditNotes.action(id, 'cancel'), { method: 'POST', body: { reason } }),
+    refund: (id, body) => apiRequest(API_ROUTES.creditNotes.action(id, 'refund'), { method: 'POST', body }),
+    fileUrl: (id) => API_ROUTES.creditNotes.file(id),
+  },
   finance: {
     getDeal: (id) => apiRequest(API_ROUTES.finance.deal(id)),
     addComment: (id, payload) => apiRequest(API_ROUTES.finance.action(id, 'comments'), { method: 'POST', body: payload }),
     // { confirmPossibleDuplicate: true } re-sends after the 409 POSSIBLE_DUPLICATE warning (a matching Express receipt
     // is already on the deal, review H1); it travels as a query parameter.
-    confirmDepositPaid: (id, options = {}) => apiRequest(withQuery(API_ROUTES.finance.action(id, 'deposit-paid'), duplicateQuery(options)), { method: 'POST' }),
-    confirmFinalPayment: (id, options = {}) => apiRequest(withQuery(API_ROUTES.finance.action(id, 'final-payment'), duplicateQuery(options)), { method: 'POST' }),
+    // body { amount }: what actually came in, any amount above 0 (omit: the notice total)
+    confirmDepositPaid: (id, options = {}, body) => apiRequest(withQuery(API_ROUTES.finance.action(id, 'deposit-paid'), duplicateQuery(options)), { method: 'POST', body }),
+    editDepositAmount: (id, body) => apiRequest(API_ROUTES.finance.action(id, 'deposit-amount'), { method: 'POST', body }),
+    confirmFinalPayment: (id, options = {}, body) => apiRequest(withQuery(API_ROUTES.finance.action(id, 'final-payment'), duplicateQuery(options)), { method: 'POST', body }),
     recordPayment: (id, payload) => {
       const { confirmPossibleDuplicate, ...body } = payload ?? {};
       return apiRequest(withQuery(API_ROUTES.finance.action(id, 'payments'), duplicateQuery({ confirmPossibleDuplicate })), { method: 'POST', body });
@@ -935,7 +1113,110 @@ export const api = {
   },
   // Delivery rounds (V236). list -> { order, rounds, approvedQuotations, canStart, startBlockedReason }; the writes
   // return { round }. A file is removed with attachments.delete (the uploader may) and opened with attachments.fileUrl.
+  // ใบจ่ายสินค้า (spec 0027, GoodsIssueController). The manager prefills, issues and cancels; readers list and open. file -> { blob }.
+  goodsIssues: {
+    list: (params = {}) => apiRequest(withQuery(API_ROUTES.goodsIssues.list, params)),
+    get: (id) => apiRequest(API_ROUTES.goodsIssues.byId(id)),
+    jobs: (q = '') => apiRequest(withQuery(API_ROUTES.goodsIssues.jobs, { q })),
+    prefill: (rid) => apiRequest(API_ROUTES.deliveryRequests.goodsIssuePrefill(rid)),
+    issue: (body) => apiRequest(API_ROUTES.goodsIssues.list, { method: 'POST', body }),
+    cancel: (id, reason) => apiRequest(API_ROUTES.goodsIssues.cancel(id), { method: 'POST', body: { reason } }),
+    nextNumber: () => apiRequest(API_ROUTES.goodsIssues.nextNumber),
+    setNextNumber: (next) => apiRequest(API_ROUTES.goodsIssues.nextNumber, { method: 'PUT', body: { next } }),
+    file: async (id, format = 'pdf') => {
+      const res = await apiFetch(withQuery(API_ROUTES.goodsIssues.file(id), { format }), { credentials: 'include' });
+      if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(err.message || 'ดาวน์โหลดไม่สำเร็จ'); }
+      return { blob: await res.blob() };
+    },
+  },
+  deliveryTrips: {
+    home: () => apiRequest(API_ROUTES.deliveryTrips.home),
+    // ส่งของออก as one list (request #140): view TODO (default) | ON_TRIP | DELIVERED | ALL, q searches the buyer, invoice number, job code, project
+    // and note, from/to (ISO, inclusive) cut by the day each row counts under; DELIVERED with no dates is the last 30 days
+    // -> { today, counts: { todo, onTrip, delivered, all }, from, to, items: [{ round (as in home), group, shipDay, tripId, tripDate, tripSlot, tripVehicleType }], truncated } (300 rows at most).
+    outbound: (params) => apiRequest(withQuery(API_ROUTES.deliveryTrips.outbound, params)),
+    // The delivery desk (request #141; spec 0026): params { view: ALL (default) | QUEUE | DELIVERED, q, from, to, sort: date | customer | doc | status, dir: asc | desc,
+    // page (0-based), size (50, 100 at most) } -> { today, counts: { all, queue, delivered }, page, size, total, items: [{ round (as in home), group: QUEUE | DELIVERED, day,
+    // tripId, tripDate, tripSlot, tripVehicleType, statusGroup, statusLabel, recordedSource: RECORDED | IMPORTED | STATUS | null, recordedByName, recordedOn }] }.
+    // exportOutbound: the same filters as an xlsx -> { blob, rows, truncated }.
+    exportOutbound: async (params) => {
+      const res = await apiFetch(withQuery(API_ROUTES.deliveryTrips.outboundExport, params), { credentials: 'include' });
+      if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(err.message || 'ดาวน์โหลดไม่สำเร็จ'); }
+      return { blob: await res.blob(), rows: Number(res.headers.get('X-Export-Rows')) || 0, truncated: res.headers.get('X-Export-Truncated') === 'true' };
+    },
+    // The trips tab (spec 0023 p6): range THIS_WEEK (every open trip and this week's finished ones) | NEXT_WEEK | ALL (newest first),
+    // q searches an invoice number, a customer or project, a job code, เอกสารอื่น ๆ or the driver -> { today, trips, truncated } (at most 300 trips).
+    list: (params) => apiRequest(withQuery(API_ROUTES.deliveryTrips.list, params)),
+    // Whom a typed คนขับ counts as, the manager's form -> { name }: the employee who will be told, null for an outsourced driver.
+    driverMatch: (name) => apiRequest(withQuery(API_ROUTES.deliveryTrips.driverMatch, { name })),
+    // body { deliveryDate, route?, timeSlot?, vehicle?, note?, roundIds, vehicleType? (one of the seven), driver? }
+    create: (body) => apiRequest(API_ROUTES.deliveryTrips.create, { method: 'POST', body }),
+    update: (id, body) => apiRequest(API_ROUTES.deliveryTrips.one(id), { method: 'PATCH', body }),
+    // บันทึกข้อมูลการจัดส่ง (spec 0023), the manager only. body { roundId, deliveryDate, timeSlot: เช้า | บ่าย, vehicleType, driver?,
+    // contactName?, contactPhone?, deliveryAddress?, deliveryMapUrl? } (the last four: null keeps what the request has, '' clears it)
+    // -> the Trip the round joined (same date, slot and vehicle type) or a new one. Sets the round to ตามรอบรถ; tells sales and a matched driver.
+    schedule: (body) => apiRequest(API_ROUTES.deliveryTrips.schedule, { method: 'POST', body }),
+    // เอกสารอื่น ๆ of one job on one trip, any warehouse person; '' clears -> Trip.
+    setOtherDocs: (id, ticketId, otherDocs) => apiRequest(API_ROUTES.deliveryTrips.otherDocs(id, ticketId), { method: 'PATCH', body: { otherDocs } }),
+    delay: (id, rid, delayed) => apiRequest(API_ROUTES.deliveryTrips.delay(id, rid), { method: 'POST', body: { delayed } }),
+    cancel: (id) => apiRequest(API_ROUTES.deliveryTrips.cancel(id), { method: 'POST' }),
+    deliver: (id) => apiRequest(API_ROUTES.deliveryTrips.deliver(id), { method: 'POST' }),
+  },
   deliveryRequests: {
+    // The ใบกำกับภาษี page (spec 0030): the issue grant, account inside its scope, and every warehouse person; others 403.
+    // params { q, repId } on all four -> the waiting rounds { items: [{ roundId, ticketId, roundNo, displayCode, buyerName, projectName,
+    // ownerName, forwardedAt, requestedDate, laterQty, plannedShipDate, invoiceFileUnconfirmed, facts, money }] }.
+    // facts { quotationNumber, irNumber, irCount, itemName, itemQty, itemCount, note, taxId, branch, repId, repName, shipDate, voidedBefore };
+    // money { state SLIP_PENDING|PAID|UNPAID|AFTER_DELIVERY|BILLING|null, slipId (null for the warehouse), amount, depositAmount, depositNumber }.
+    awaitingInvoice: (params) => apiRequest(withQuery(API_ROUTES.deliveryRequests.awaitingInvoice, params)),
+    // -> { waiting, issued, cancelled, reps: [{ id, name }] }: the size of each list under the same filters; reps ignore them.
+    invoiceCounts: (params) => apiRequest(withQuery(API_ROUTES.deliveryRequests.counts, params)),
+    // + page -> { items: [{ voidId, roundId (null once the round is gone), ticketId, roundNo, displayCode, buyerName, projectName, invoiceNumber, invoiceDate,
+    // invoiceTotal, paymentState, reason, voidedByName, voidedAt, facts }], page, size, total }, newest first, each as it was issued.
+    cancelled: (params) => apiRequest(withQuery(API_ROUTES.deliveryRequests.cancelled, params)),
+    // Shipping report (spec 0015 S3; the invoice total, no other money). params { from, to, status, q, page, size } -> { items: [{ deliveryRequestId, ticketId,
+    // roundNo, displayCode, invoiceNumber, customerName, projectName, sentOn, shipStatus, plannedShipDate, tripDate, shipDate,
+    // shipRemark, correctionCount, cancelled, sheet: { invoiceDate, customerCode, customerName, taxId, branch, jobCode, ownerName, shipDate, invoiceNumber, projectName, amount, placeAndContact } }], page, size, total }; `sheet` holds the export's twelve columns. Import is refused; a plain rep reads only their own jobs.
+    report: (params) => apiRequest(withQuery(API_ROUTES.deliveryRequests.report, params)),
+    // The same filters as report, at most 5,000 rows, as an xlsx (spec 0023). The amount is the invoice total for every reader.
+    // -> { blob, rows, truncated }: truncated says the filter matched more rows than the file holds.
+    exportReport: async (params) => {
+      const res = await apiFetch(withQuery(API_ROUTES.deliveryRequests.reportExport, params), { credentials: 'include' });
+      if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(err.message || 'ดาวน์โหลดไม่สำเร็จ'); }
+      return { blob: await res.blob(), rows: Number(res.headers.get('X-Export-Rows')) || 0, truncated: res.headers.get('X-Export-Truncated') === 'true' };
+    },
+    // A proof of delivery attached by mistake (spec 0023), whoever may attach it: replaced by `file`, or removed. The old file
+    // stays reachable as kind DELIVERY_PROOF_REMOVED -> { round }.
+    replaceProof: async (rid, attachmentId, file) => {
+      const formData = new FormData();
+      formData.append('file', file);
+      const res = await apiFetch(API_ROUTES.deliveryRequests.replaceProof(rid, attachmentId), {
+        method: 'POST', credentials: 'include', headers: csrfHeaders('POST'), body: formData,
+      });
+      if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(err.message || 'เปลี่ยนไฟล์ไม่สำเร็จ'); }
+      return res.json();
+    },
+    removeProof: (rid, attachmentId) => apiRequest(API_ROUTES.deliveryRequests.removeProof(rid, attachmentId), { method: 'POST' }),
+    // The round page (spec 0015 S4) -> { round (RoundDto as the reader sees it, no invoice amount for the warehouse), order (OrderRef),
+    // events: [{ kind STATUS_SET|DOC_CORRECTION|CANCEL|TRIP_PLANNED|TRIP_DELAYED|TRIP_EDITED|TRIP_CANCELLED|PROOF_REPLACED|PROOF_REMOVED,
+    // shipStatus, reason, actorName, at }] oldest first, paymentState, canAttachProof, canChangeProof }.
+    // Same readers as report; 404 for a draft, 403 for import and for a rep who does not own the job.
+    detail: (rid) => apiRequest(API_ROUTES.deliveryRequests.detail(rid)),
+    // The confirmed invoices, + page, newest first -> { page, size, total, items: [{ roundId, ticketId, roundNo, displayCode, buyerName, projectName,
+    // invoiceNumber, invoiceDate, attachmentId, fileName, invoiceTotal, paymentState, invoicedAt, canVoid, hasPaymentProof, invoiceIssuance, facts, money }] }.
+    issued: (params) => apiRequest(withQuery(API_ROUTES.deliveryRequests.issued, params)),
+    // Issuer only, FORWARDED or INVOICED: proof of payment -> { round, slip }. On an INVOICED round it also goes to account as a waiting slip and the round turns PAID; slip is SENT, ALREADY_WAITING or NONE (null on FORWARDED, record only). `invoiceIssuance` is the round's own value as
+    // shown; 409 once an invoice of the order has been voided since.
+    attachPaymentProof: async (rid, file, invoiceIssuance) => {
+      const formData = new FormData();
+      formData.append('file', file);
+      formData.append('invoiceIssuance', invoiceIssuance);
+      const res = await apiFetch(API_ROUTES.deliveryRequests.paymentProof(rid), {
+        method: 'POST', credentials: 'include', headers: csrfHeaders('POST'), body: formData,
+      });
+      if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(err.message || 'อัปโหลดไม่สำเร็จ'); }
+      return res.json();
+    },
     list: (ticketId) => apiRequest(API_ROUTES.deliveryRequests.list(ticketId)),
     createDraft: (ticketId, payload = {}) =>
       apiRequest(API_ROUTES.deliveryRequests.list(ticketId), { method: 'POST', body: payload }),
@@ -943,32 +1224,92 @@ export const api = {
     addFile: async (rid, file) => {
       const formData = new FormData();
       formData.append('file', file);
-      const res = await fetch(API_ROUTES.deliveryRequests.files(rid), {
+      const res = await apiFetch(API_ROUTES.deliveryRequests.files(rid), {
         method: 'POST', credentials: 'include', headers: csrfHeaders('POST'), body: formData,
       });
       if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(err.message || 'อัปโหลดไม่สำเร็จ'); }
       return res.json();
     },
-    // body: { systemDocs: [{ kind: QUOTATION | DEPOSIT_NOTICE | REMAINING_INVOICE | IMPORT_REQUEST, id }] }
+    // body: { systemDocs: [{ kind: QUOTATION | DEPOSIT_NOTICE | REMAINING_INVOICE | IMPORT_REQUEST, id }], customerCode? (null keeps, '' clears) }
     send: (rid, body = {}) => apiRequest(API_ROUTES.deliveryRequests.send(rid), { method: 'POST', body }),
     // Warehouse only, from SENT. sendBack body: { reasonCodes: [ADDRESS_TAX_ID | PAYMENT_PROOF | DELIVERY_DATE_PLACE], detail }.
-    forward: (rid) => apiRequest(API_ROUTES.deliveryRequests.forward(rid), { method: 'POST' }),
+    // body (optional): { plannedShipDate: 'YYYY-MM-DD' }, the date the warehouse plans to ship (today or later).
+    forward: (rid, body) => apiRequest(API_ROUTES.deliveryRequests.forward(rid), { method: 'POST', ...(body ? { body } : {}) }),
+    // Warehouse only, while FORWARDED: change the planned ship date ('YYYY-MM-DD', today or later) or clear it (null).
+    setPlannedShipDate: (rid, plannedShipDate) => apiRequest(API_ROUTES.deliveryRequests.plannedShipDate(rid), { method: 'PATCH', body: { plannedShipDate } }),
     sendBack: (rid, body) => apiRequest(API_ROUTES.deliveryRequests.sendBack(rid), { method: 'POST', body }),
     // The invoice issuer (a per-person grant), from FORWARDED. attachTaxInvoice -> { attachmentId, read: { invoiceNumber,
-    // invoiceDate, total }, readOk } (nothing recorded yet); confirmInvoice body { invoiceNumber, invoiceDate, total } -> { round }.
+    // invoiceDate, total }, readOk, buyerMismatch ({ pdfName, pdfTaxId, roundName, roundTaxId } or null) } (nothing recorded yet); confirmInvoice body { invoiceNumber, invoiceDate, total, paymentState? (PAID | AFTER_DELIVERY | BILLING) } -> { round }. Records no money; PAID with proof sends account a payment slip.
     attachTaxInvoice: async (rid, file) => {
       const formData = new FormData();
       formData.append('file', file);
-      const res = await fetch(API_ROUTES.deliveryRequests.taxInvoice(rid), {
+      const res = await apiFetch(API_ROUTES.deliveryRequests.taxInvoice(rid), {
         method: 'POST', credentials: 'include', headers: csrfHeaders('POST'), body: formData,
       });
       if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(err.message || 'อัปโหลดไม่สำเร็จ'); }
       return res.json();
     },
+    // Issuer picks a PDF already attached to the round (kind OTHER) as the invoice file: same response as attachTaxInvoice (spec 0028 slice 2).
+    attachTaxInvoiceFromAttachment: (rid, attachmentId) => apiRequest(API_ROUTES.deliveryRequests.taxInvoiceFromAttachment(rid), { method: 'POST', body: { attachmentId } }),
     confirmInvoice: (rid, body) => apiRequest(API_ROUTES.deliveryRequests.confirmInvoice(rid), { method: 'POST', body }),
-    // Cancels a confirmed invoice before any delivery (issuer grant or account); body { reason }; the round goes back to FORWARDED.
+    // Reads a PDF for a confirmed invoice with no file and compares it; writes nothing -> { read, numberMismatch, dateMismatch, totalMismatch, buyerName, buyerMismatch }.
+    checkInvoiceFile: async (rid, file) => {
+      const formData = new FormData();
+      formData.append('file', file);
+      const res = await apiFetch(API_ROUTES.deliveryRequests.checkInvoiceFile(rid), {
+        method: 'POST', credentials: 'include', headers: csrfHeaders('POST'), body: formData,
+      });
+      if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(err.message || 'อ่านไฟล์ไม่สำเร็จ'); }
+      return res.json();
+    },
+    // The first file of a confirmed invoice that has none -> { round }. A file of another invoice number is a 409.
+    attachInvoiceFile: async (rid, file) => {
+      const formData = new FormData();
+      formData.append('file', file);
+      const res = await apiFetch(API_ROUTES.deliveryRequests.attachInvoiceFile(rid), {
+        method: 'POST', credentials: 'include', headers: csrfHeaders('POST'), body: formData,
+      });
+      if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(err.message || 'แนบไฟล์ไม่สำเร็จ'); }
+      return res.json();
+    },
+    // Swaps only the PDF of a confirmed invoice (issuer grant or account); `replaces` = the file on screen, `reason` required (5 to 1,000 characters) -> { round, buyerMismatch }.
+    replaceInvoiceFile: async (rid, file, replaces, reason) => {
+      const formData = new FormData();
+      formData.append('file', file);
+      formData.append('replaces', String(replaces));
+      formData.append('reason', reason);
+      const res = await apiFetch(API_ROUTES.deliveryRequests.replaceInvoiceFile(rid), {
+        method: 'POST', credentials: 'include', headers: csrfHeaders('POST'), body: formData,
+      });
+      if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(err.message || 'เปลี่ยนไฟล์ไม่สำเร็จ'); }
+      return res.json();
+    },
+    // Cancels a confirmed invoice before any delivery (issuer grant or account); body { reason } (5 to 1,000 characters); the round goes back to FORWARDED.
     voidInvoice: (rid, body) => apiRequest(API_ROUTES.deliveryRequests.voidInvoice(rid), { method: 'POST', body }),
+    // The invoice issuer returns a FORWARDED round to sales; body { reason }.
+    sendBackForwarded: (rid, body) => apiRequest(API_ROUTES.deliveryRequests.sendBackForwarded(rid), { method: 'POST', body }),
     recordDelivery: (rid, body) => apiRequest(API_ROUTES.deliveryRequests.recordDelivery(rid), { method: 'POST', body }),
+    // Request #141: the newest delivery record of a request (the undo dialog reads it) and taking it back; the warehouse manager only.
+    latestDelivery: (rid) => apiRequest(API_ROUTES.deliveryRequests.latestDelivery(rid)),
+    undoDelivery: (rid) => apiRequest(API_ROUTES.deliveryRequests.undoDelivery(rid), { method: 'POST' }),
+    // Delivery status of a round (spec 0015 S2). body { shipStatus: UNSET (clears it, spec 0023) | BY_ROUND | PICKUP_WAREHOUSE | PICKUP_SHOWROOM | DELIVERED | DAMAGED | DOC_CORRECTED | CANCELLED | OTHER,
+    // reason? (5 to 1,000 characters; required for DOC_CORRECTED and CANCELLED), remark? (for the drivers, at most 500) } -> { round }.
+    // The warehouse manager only (request #141); a delivered-side status needs nothing left to deliver.
+    setShipStatus: (rid, body) => apiRequest(API_ROUTES.deliveryRequests.shipStatus(rid), { method: 'PATCH', body }),
+    // The delivery statuses (V286): the built-in eight and the warehouse manager's own -> { statuses: [{ code, label, group: QUEUE | DELIVERED, system, active, used }] }.
+    // Only the warehouse manager adds (body { label, group }) or changes an own status (body { label?, active?, group? }; the group is fixed once used).
+    shipStatuses: () => apiRequest(API_ROUTES.deliveryRequests.shipStatuses),
+    addShipStatus: (body) => apiRequest(API_ROUTES.deliveryRequests.shipStatuses, { method: 'POST', body }),
+    updateShipStatus: (code, body) => apiRequest(API_ROUTES.deliveryRequests.shipStatusOne(code), { method: 'PATCH', body }),
+    setPickup: (rid, customerPickup) => apiRequest(API_ROUTES.deliveryRequests.pickup(rid), { method: 'PATCH', body: { customerPickup } }),
+    // รหัสลูกค้า (spec 0022), optional everywhere. Who may: DeliveryRequestService#codeEdit (the job's delivery writers in any
+    // status, the warehouse manager, Sales Support; only the last two create). customerCodeOptions -> { suggested,
+    // used: [{ code, name, taxId, uses, lastUsedOn }], matches: [{ code, name, taxId, branch }], canCreate }.
+    customerCodeOptions: (rid, q) => apiRequest(API_ROUTES.deliveryRequests.customerCodeOptions(rid, q?.trim() ?? '')),
+    // customerCode null or '' clears it -> { round }
+    setCustomerCode: (rid, customerCode) => apiRequest(API_ROUTES.deliveryRequests.customerCode(rid), { method: 'PATCH', body: { customerCode } }),
+    // body { code, name, taxId?, branch?, apply? } -> { code: { code, name, taxId, branch }, round }; 409 for a code already there
+    createCustomerCode: (rid, body) => apiRequest(API_ROUTES.deliveryRequests.customerCodes(rid), { method: 'POST', body }),
   },
   attachments: {
     list: (ticketId) => apiRequest(API_ROUTES.attachments.list(ticketId)),
@@ -977,7 +1318,7 @@ export const api = {
       formData.append('file', file);
       formData.append('attachType', attachType || 'OTHER');
       if (quotationId) formData.append('quotationId', String(quotationId));
-      const res = await fetch(API_ROUTES.attachments.upload(ticketId), {
+      const res = await apiFetch(API_ROUTES.attachments.upload(ticketId), {
         method: 'POST', credentials: 'include', headers: csrfHeaders('POST'), body: formData,
       });
       if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(err.message || 'อัปโหลดไม่สำเร็จ'); }
@@ -986,7 +1327,7 @@ export const api = {
     fileUrl: (id) => API_ROUTES.attachments.file(id),
     // The file's bytes, to show in a tab (the route answers Content-Disposition: attachment, which only downloads).
     fileBlob: async (id) => {
-      const res = await fetch(API_ROUTES.attachments.file(id), { credentials: 'include' });
+      const res = await apiFetch(API_ROUTES.attachments.file(id), { credentials: 'include' });
       if (!res.ok) throw new Error('Download failed');
       return res.blob();
     },
@@ -1024,6 +1365,8 @@ export const api = {
     setRequesters: (id, employeeIds) => apiRequest(API_ROUTES.feedback.requesters(id), { method: 'PUT', body: { employeeIds } }),
   },
   commissions: {
+    // Returns the URL to GET (cookie auth), like attachments.fileUrl: the browser opens or saves the file.
+    invoiceFileUrl: (id) => API_ROUTES.commissions.invoiceFile(id),
     list: (params) => apiRequest(withQuery(API_ROUTES.commissions.list, params)),
     // sales_manager/ceo รออนุมัติ view: -> { commissions: [PendingCommissionDto] }.
     pendingApproval: () => apiRequest(API_ROUTES.commissions.pendingApproval),
@@ -1045,7 +1388,7 @@ export const api = {
       formData.append('cutFee', String(payload.cutFee ?? 0));
       formData.append('shortfall', String(payload.shortfall ?? 0));
       if (payload.invoiceAttachment) formData.append('invoiceAttachment', payload.invoiceAttachment);
-      const res = await fetch(API_ROUTES.commissions.create, {
+      const res = await apiFetch(API_ROUTES.commissions.create, {
         method: 'POST',
         credentials: 'include',
         headers: csrfHeaders('POST'),
@@ -1076,7 +1419,7 @@ export const api = {
       formData.append('withholdingTax', String(payload.withholdingTax ?? 0));
       formData.append('overpayment', String(payload.overpayment ?? 0));
       if (payload.invoiceAttachment) formData.append('invoiceAttachment', payload.invoiceAttachment);
-      const res = await fetch(API_ROUTES.commissions.createFromDeal, {
+      const res = await apiFetch(API_ROUTES.commissions.createFromDeal, {
         method: 'POST',
         credentials: 'include',
         headers: csrfHeaders('POST'),
@@ -1110,6 +1453,15 @@ export const api = {
     // Mirrors CommissionController#monthlySummary.
     monthlySummary: (params) => apiRequest(withQuery(API_ROUTES.commissions.monthlySummary, params)),
   },
+  salaryDocuments: {
+    myMonths: () => apiRequest(API_ROUTES.salaryDocuments.myMonths),
+    employeeMonths: (employeeId) => apiRequest(API_ROUTES.salaryDocuments.employeeMonths(employeeId)),
+    downloadMyCertificate: (periodId, lang) => fetchSalaryDocument(API_ROUTES.salaryDocuments.myCertificate(periodId, lang)),
+    downloadEmployeePayslip: (employeeId, periodId) =>
+      fetchSalaryDocument(API_ROUTES.salaryDocuments.employeePayslip(employeeId, periodId)),
+    downloadEmployeeCertificate: (employeeId, periodId, lang) =>
+      fetchSalaryDocument(API_ROUTES.salaryDocuments.employeeCertificate(employeeId, periodId, lang)),
+  },
   payroll: {
     current: (params) => apiRequest(withQuery(API_ROUTES.payroll.current, params)),
     // Pre-fill suggestions only: read-only, never feeds preview/process directly. Mirrors
@@ -1121,7 +1473,7 @@ export const api = {
     // CP874/TIS-620 Thai bytes survive intact; a UTF-8 text wrap would corrupt every fixed-width
     // offset after a Thai name.
     exportFile: async (periodId, kind, effectiveDate) => {
-      const res = await fetch(API_ROUTES.payroll.export(periodId, kind, effectiveDate), { credentials: 'include' });
+      const res = await apiFetch(API_ROUTES.payroll.export(periodId, kind, effectiveDate), { credentials: 'include' });
       if (!res.ok) throw new Error('Download failed');
       return res.blob();
     },
@@ -1129,7 +1481,7 @@ export const api = {
     // an unprocessed month) and reads the response as a binary blob so the xlsx bytes survive.
     // Mirrors PayrollController#exportPreview.
     exportPreviewFile: async (payload, kind, effectiveDate) => {
-      const res = await fetch(API_ROUTES.payroll.exportPreview(kind, effectiveDate), {
+      const res = await apiFetch(API_ROUTES.payroll.exportPreview(kind, effectiveDate), {
         method: 'POST',
         credentials: 'include',
         headers: {
@@ -1142,19 +1494,15 @@ export const api = {
       return res.blob();
     },
     downloadPayslip: async (periodId, lineId) => {
-      const res = await fetch(API_ROUTES.payroll.payslip(periodId, lineId), { credentials: 'include' });
+      const res = await apiFetch(API_ROUTES.payroll.payslip(periodId, lineId), { credentials: 'include' });
       if (!res.ok) throw new Error('Download failed');
       return res.blob();
     },
-    downloadOwnPayslip: async (periodId) => {
-      const res = await fetch(API_ROUTES.payroll.ownPayslip(periodId), { credentials: 'include' });
-      if (!res.ok) throw new Error('Download failed');
-      return res.blob();
-    },
+    downloadOwnPayslip: (periodId) => fetchSalaryDocument(API_ROUTES.payroll.ownPayslip(periodId)),
     // Bulk payslip ZIP: every payslip for a processed period, so HR can review the batch before
     // distributePayslips() emails it. Mirrors PayrollController#bulkPayslipZip.
     downloadPayslipsZip: async (periodId) => {
-      const res = await fetch(API_ROUTES.payroll.payslipsZip(periodId), { credentials: 'include' });
+      const res = await apiFetch(API_ROUTES.payroll.payslipsZip(periodId), { credentials: 'include' });
       if (!res.ok) throw new Error('Download failed');
       return res.blob();
     },
@@ -1181,7 +1529,7 @@ export const api = {
     // แบบ ล.ย.01 as a flattened PDF of the government's own form. Both return a Blob rather than JSON, so they use
     // fetch directly — the same shape downloadTaxAllowanceAttachment uses.
     renderMyTaxAllowanceForm: async (declaration) => {
-      const res = await fetch(API_ROUTES.payroll.taxAllowanceDeclarations.formDraft, {
+      const res = await apiFetch(API_ROUTES.payroll.taxAllowanceDeclarations.formDraft, {
         method: 'POST',
         credentials: 'include',
         headers: { 'Content-Type': 'application/json', ...csrfHeaders('POST') },
@@ -1191,7 +1539,7 @@ export const api = {
       return res.blob();
     },
     downloadTaxAllowanceForm: async (declarationId) => {
-      const res = await fetch(API_ROUTES.payroll.taxAllowanceDeclarations.form(declarationId), { credentials: 'include' });
+      const res = await apiFetch(API_ROUTES.payroll.taxAllowanceDeclarations.form(declarationId), { credentials: 'include' });
       if (!res.ok) throw new Error('ดาวน์โหลดแบบ ล.ย.01 ไม่สำเร็จ');
       return res.blob();
     },
@@ -1226,7 +1574,7 @@ export const api = {
       const formData = new FormData();
       formData.append('file', file);
       if (sectionKey) formData.append('sectionKey', sectionKey);
-      const res = await fetch(API_ROUTES.payroll.taxAllowanceDeclarations.attachments(declarationId), {
+      const res = await apiFetch(API_ROUTES.payroll.taxAllowanceDeclarations.attachments(declarationId), {
         method: 'POST',
         credentials: 'include',
         headers: { ...csrfHeaders('POST') },
@@ -1241,7 +1589,7 @@ export const api = {
     listTaxAllowanceAttachments: (declarationId) =>
       apiRequest(API_ROUTES.payroll.taxAllowanceDeclarations.attachments(declarationId)),
     downloadTaxAllowanceAttachment: async (attachmentId) => {
-      const res = await fetch(API_ROUTES.payroll.taxAllowanceAttachmentFile(attachmentId), { credentials: 'include' });
+      const res = await apiFetch(API_ROUTES.payroll.taxAllowanceAttachmentFile(attachmentId), { credentials: 'include' });
       if (!res.ok) throw new Error('Download failed');
       return res.blob();
     },
@@ -1338,7 +1686,7 @@ export const api = {
       const csrfToken = document.cookie.split('; ')
         .find((c) => c.startsWith('XSRF-TOKEN='))
         ?.split('=')[1];
-      const res = await fetch(API_ROUTES.priceImport.upload, {
+      const res = await apiFetch(API_ROUTES.priceImport.upload, {
         method: 'POST',
         credentials: 'include',
         headers: csrfToken ? { 'X-XSRF-TOKEN': csrfToken } : {},
@@ -1358,7 +1706,7 @@ export const api = {
       const csrfToken = document.cookie.split('; ')
         .find((c) => c.startsWith('XSRF-TOKEN='))
         ?.split('=')[1];
-      const res = await fetch(API_ROUTES.priceImport.uploadCommit, {
+      const res = await apiFetch(API_ROUTES.priceImport.uploadCommit, {
         method: 'POST',
         credentials: 'include',
         headers: csrfToken ? { 'X-XSRF-TOKEN': csrfToken } : {},
@@ -1385,6 +1733,11 @@ export const api = {
   pricingRequests: {
     listForTicket: (ticketId) => apiRequest(API_ROUTES.pricingRequests.listForTicket(ticketId)),
     create: (ticketId, payload) => apiRequest(API_ROUTES.pricingRequests.create(ticketId), { method: 'POST', body: payload }),
+    // The job's order is confirmed: opens a สั่งเพิ่ม order and creates the DRAFT there (summary.ticketId is the new order).
+    createInAddOn: (ticketId, payload) => apiRequest(API_ROUTES.pricingRequests.createInAddOn(ticketId), { method: 'POST', body: payload }),
+    // No job yet: the request is tied to one later with link ({ ticketId, partyId? }).
+    createWithoutJob: (payload) => apiRequest(API_ROUTES.pricingRequests.createWithoutJob(), { method: 'POST', body: payload }),
+    link: (id, payload) => apiRequest(API_ROUTES.pricingRequests.link(id), { method: 'POST', body: payload }),
     queue: (params) => apiRequest(API_ROUTES.pricingRequests.queue(params)),
     get: (id) => apiRequest(API_ROUTES.pricingRequests.detail(id)),
     update: (id, payload) => apiRequest(API_ROUTES.pricingRequests.detail(id), { method: 'PUT', body: payload }),
@@ -1396,6 +1749,11 @@ export const api = {
     // factoryId does not resolve (PricingRequestService#setItemFactory).
     setItemFactory: (id, itemId, payload) =>
       apiRequest(API_ROUTES.pricingRequests.itemFactory(id, itemId), { method: 'PUT', body: payload }),
+    // Import/CEO only, IMPORT_REVIEWING / AWAITING_FACTORY_RESPONSE only. `payload` is
+    // { items: [{ pricingRequestItemId, item: <PricingRequestItemRequest> }] }: existing lines are updated in place,
+    // none added or removed (PricingRequestService#editItems).
+    editItems: (id, payload) =>
+      apiRequest(API_ROUTES.pricingRequests.items(id), { method: 'PUT', body: payload }),
     generateFactoryEmailDrafts: (id) => apiRequest(API_ROUTES.pricingRequests.factoryEmailDrafts(id), { method: 'POST' }),
     listFactoryQuotes: (id) => apiRequest(API_ROUTES.pricingRequests.factoryQuotes(id)),
     getFactoryQuote: (id) => apiRequest(API_ROUTES.pricingRequests.factoryQuote(id)),
@@ -1458,12 +1816,12 @@ export const api = {
     confirmOrder: (id, payload = {}) => apiRequest(API_ROUTES.pricingRequests.confirmOrder(id), { method: 'POST', body: payload }),
     createDepositNoticeFromQuotation: (id, payload = {}) => apiRequest(API_ROUTES.pricingRequests.depositNoticeFromQuotation(id), { method: 'POST', body: payload }),
     downloadCustomerQuotationPdf: async (id) => {
-      const res = await fetch(API_ROUTES.pricingRequests.customerQuotationFile(id, 'pdf'), { credentials: 'include' });
+      const res = await apiFetch(API_ROUTES.pricingRequests.customerQuotationFile(id, 'pdf'), { credentials: 'include' });
       if (!res.ok) throw new Error('Download failed');
       return res.blob();
     },
     downloadCustomerQuotationXlsx: async (id) => {
-      const res = await fetch(API_ROUTES.pricingRequests.customerQuotationFile(id, 'xlsx'), { credentials: 'include' });
+      const res = await apiFetch(API_ROUTES.pricingRequests.customerQuotationFile(id, 'xlsx'), { credentials: 'include' });
       if (!res.ok) throw new Error('Download failed');
       return res.blob();
     },
@@ -1473,7 +1831,7 @@ export const api = {
     uploadFactoryQuoteAttachment: async (id, file) => {
       const formData = new FormData();
       formData.append('file', file);
-      const res = await fetch(API_ROUTES.pricingRequests.factoryQuoteAttachments(id), {
+      const res = await apiFetch(API_ROUTES.pricingRequests.factoryQuoteAttachments(id), {
         method: 'POST',
         credentials: 'include',
         headers: csrfHeaders('POST'),
@@ -1496,7 +1854,7 @@ export const api = {
     uploadAttachment: async (id, file) => {
       const formData = new FormData();
       formData.append('file', file);
-      const res = await fetch(API_ROUTES.pricingRequests.attachments(id), {
+      const res = await apiFetch(API_ROUTES.pricingRequests.attachments(id), {
         method: 'POST',
         credentials: 'include',
         headers: csrfHeaders('POST'),
@@ -1585,7 +1943,7 @@ export const api = {
     uploadAttachment: async (id, file) => {
       const formData = new FormData();
       formData.append('file', file);
-      const res = await fetch(API_ROUTES.dealQuotations.attachments(id), {
+      const res = await apiFetch(API_ROUTES.dealQuotations.attachments(id), {
         method: 'POST',
         credentials: 'include',
         headers: csrfHeaders('POST'),
@@ -1603,18 +1961,18 @@ export const api = {
     // A link's address, not a request. The server answers it as a download.
     attachmentUrl: (attachmentId) => API_ROUTES.dealQuotations.attachmentFile(attachmentId),
     downloadPdf: async (id) => {
-      const res = await fetch(API_ROUTES.dealQuotations.file(id, 'pdf'), { credentials: 'include' });
+      const res = await apiFetch(API_ROUTES.dealQuotations.file(id, 'pdf'), { credentials: 'include' });
       if (!res.ok) throw new Error('Download failed');
       return res.blob();
     },
     // The quotation as clean text for the "คัดลอกข้อมูล" button (same render model as the PDF).
     downloadText: async (id) => {
-      const res = await fetch(API_ROUTES.dealQuotations.file(id, 'text'), { credentials: 'include' });
+      const res = await apiFetch(API_ROUTES.dealQuotations.file(id, 'text'), { credentials: 'include' });
       if (!res.ok) throw new Error('Download failed');
       return res.text();
     },
     downloadXlsx: async (id) => {
-      const res = await fetch(API_ROUTES.dealQuotations.file(id, 'xlsx'), { credentials: 'include' });
+      const res = await apiFetch(API_ROUTES.dealQuotations.file(id, 'xlsx'), { credentials: 'include' });
       if (!res.ok) throw new Error('Download failed');
       return res.blob();
     },

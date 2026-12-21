@@ -88,7 +88,15 @@ public final class TicketEventKind {
     // FACTORY_NOT_AVAILABLE, CUSTOMER_QUOTATION_EXPIRED, PRICING_REQUEST_CANCELLED and
     // PRICING_REQUEST_REVISED (PricingRequestEventKind) are reused as types too.
     public static final String PAYMENT_RECEIVED = "PAYMENT_RECEIVED";
+    /** Spec 0011 bell types: the balance is due today, or has gone past its due date. */
+    public static final String PAYMENT_DUE_TODAY = "PAYMENT_DUE_TODAY";
+    public static final String PAYMENT_OVERDUE = "PAYMENT_OVERDUE";
     public static final String PAYMENT_FULLY_PAID = "PAYMENT_FULLY_PAID";
+    /** Spec 0006 bell types: a payment slip waiting for account, and one account sent back. */
+    public static final String PAYMENT_SLIP_SENT = "PAYMENT_SLIP_SENT";
+    public static final String PAYMENT_SLIP_RETURNED = "PAYMENT_SLIP_RETURNED";
+    /** Spec 0010 bell type: account issued a credit note on the deal. */
+    public static final String CREDIT_NOTE_ISSUED = "CREDIT_NOTE_ISSUED";
     public static final String DEAL_CLOSED = "DEAL_CLOSED";
     public static final String DEAL_OWNER_CHANGED = "DEAL_OWNER_CHANGED";
     public static final String CLOSE_CONFIRMATION_REVOKED = "CLOSE_CONFIRMATION_REVOKED";
@@ -150,6 +158,10 @@ public final class TicketEventKind {
     public static final String DEAL_PARTY_ADDED = "DEAL_PARTY_ADDED";
     /** "บันทึกผลประมูล": which contractors won, which lost or still wait. Written once on the primary deal. */
     public static final String BID_OUTCOME_RECORDED = "BID_OUTCOME_RECORDED";
+    /** "ยกเลิกผลประมูล": the latest bid result was taken back (DealPartyService#undoBidOutcome). On the primary deal. */
+    public static final String BID_OUTCOME_UNDONE = "BID_OUTCOME_UNDONE";
+    /** "ยกเลิกผลของรายนี้": one split winner taken back (DealPartyService#undoSplitWinner). On the main deal. */
+    public static final String BID_WINNER_UNDONE = "BID_WINNER_UNDONE";
     /** On a child deal forked for a second winner: cites the parent it was split from. */
     public static final String DEAL_SPLIT_FROM_PARENT = "DEAL_SPLIT_FROM_PARENT";
     /** On a container deal emptied by the V205 reconcile: cites the deal its quotation moved to. */
@@ -174,8 +186,20 @@ public final class TicketEventKind {
     public static final String TAX_INVOICE_CONFIRMED = "TAX_INVOICE_CONFIRMED";
     /** A confirmed round tax invoice was cancelled (before any delivery) and its receipt removed. */
     public static final String TAX_INVOICE_VOIDED = "TAX_INVOICE_VOIDED";
-    /** The issuer replaced an unconfirmed invoice file that someone else had attached. */
+    /** An unconfirmed invoice file someone else had attached was replaced, or the file of a confirmed invoice was swapped. */
+    /** S2: a round's delivery status changed (bell only). */
+    public static final String DELIVERY_STATUS_CHANGED = "DELIVERY_STATUS_CHANGED";
+    /** S2: the warehouse planner cancelled a round (bell and email). */
+    public static final String DELIVERY_CANCELLED = "DELIVERY_CANCELLED";
+    /** S2: a round's document was corrected: status set to document corrected, or an invoice voided or its file replaced (bell and email). */
+    public static final String DELIVERY_DOC_CORRECTED = "DELIVERY_DOC_CORRECTED";
     public static final String TAX_INVOICE_FILE_REPLACED = "TAX_INVOICE_FILE_REPLACED";
+    /** V280: a round's รหัสลูกค้า was picked, changed or cleared (history only, no notice). */
+    public static final String DELIVERY_CUSTOMER_CODE_SET = "DELIVERY_CUSTOMER_CODE_SET";
+    /** V282 (spec 0023): a round was put on a รอบรถ, delayed (เลื่อนส่ง), or its รอบรถ was edited or cancelled. */
+    public static final String DELIVERY_TRIP_CHANGED = "DELIVERY_TRIP_CHANGED";
+    /** V282 (spec 0023): a wrong proof of delivery was replaced or removed (the old file is kept). */
+    public static final String DELIVERY_PROOF_CHANGED = "DELIVERY_PROOF_CHANGED";
 
     private TicketEventKind() {}
 }

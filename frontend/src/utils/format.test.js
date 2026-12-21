@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import {
   addDaysIso,
   displayRole,
+  headerRoleLabel,
   roleLabel,
   bangkokMonthStartIso,
   depositNoticeStatusLabel,
@@ -31,7 +32,7 @@ describe('greetingName', () => {
 });
 
 // sales.deposit_notice.status only ever holds DRAFT (default) / ISSUED (#issue) / SUPERSEDED
-// (#supersede) -- see format.js's comment on depositNoticeStatusLabel. Guards against an inline
+// (#supersede) / CANCELLED (#77) -- see format.js's comment on depositNoticeStatusLabel. Guards against an inline
 // `status === 'ISSUED' ? 'ออกแล้ว' : 'ฉบับร่าง'` ternary, which rendered SUPERSEDED (and anything
 // else) as an untouched draft.
 describe('depositNoticeStatusLabel', () => {
@@ -39,8 +40,11 @@ describe('depositNoticeStatusLabel', () => {
     expect(depositNoticeStatusLabel('SUPERSEDED')).toMatchObject({ label: 'ถูกแทนที่', tone: 'neutral' });
   });
 
+  it('maps CANCELLED (#77) to ยกเลิก', () => {
+    expect(depositNoticeStatusLabel('CANCELLED')).toMatchObject({ label: 'ยกเลิก', tone: 'danger' });
+  });
+
   it('falls through to the raw status code for an unmapped value, never silently to ฉบับร่าง', () => {
-    expect(depositNoticeStatusLabel('CANCELLED')).toMatchObject({ label: 'CANCELLED', tone: 'neutral' });
     expect(depositNoticeStatusLabel('SOME_FUTURE_STATUS')).toMatchObject({ label: 'SOME_FUTURE_STATUS', tone: 'neutral' });
   });
 });
@@ -208,5 +212,8 @@ describe('displayRole', () => {
     expect(displayRole({ role: 'ceo', operator: true })).toBe('operator');
     expect(displayRole({ role: 'ceo' })).toBe('ceo');
     expect(roleLabel(displayRole({ role: 'ceo', operator: true }))).toBe('OPERATOR');
+    // A QC person treated as a sales rep still reads as QC in the header; an ordinary rep does not.
+    expect(headerRoleLabel({ role: 'sales' }, { divisionTh: 'QC&ISO' })).toBe('QC');
+    expect(headerRoleLabel({ role: 'sales' }, { divisionTh: 'SA-ฝ่ายขาย' })).toBe(roleLabel('sales'));
   });
 });

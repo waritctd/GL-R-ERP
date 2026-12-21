@@ -172,25 +172,37 @@ public class TicketRepository {
              WHERE ticket_id = :id AND created_by <> :rep
                AND lifecycle NOT IN ('CANCELLED', 'COMPLETED', 'CLOSED_LOST')
                AND status NOT IN ('closed', 'cancelled')
-               AND NOT EXISTS (SELECT 1 FROM sales.commission_record WHERE source_ticket_id = :id)
-            """, new MapSqlParameterSource().addValue("id", ticketId).addValue("rep", repId));
+               AND NOT EXISTS (SELECT 1 FROM sales.commission_record cr WHERE cr.source_ticket_id = :id
+                                  AND NOT %s)
+            """.formatted(th.co.glr.hr.commission.CommissionRepository.isPreErpLine("cr.invoice_id")), new MapSqlParameterSource().addValue("id", ticketId).addValue("rep", repId));
     }
 
+    /** Any status, VOID and REJECTED included: the same rows that stop {@link #moveOwnerToSalesRep}. A pre-ERP
+     * line linked to the job for display does not count. */
+    public boolean hasAnyCommissionRecord(long ticketId) {
+        return Boolean.TRUE.equals(jdbc.queryForObject(
+            "SELECT EXISTS(SELECT 1 FROM sales.commission_record cr WHERE cr.source_ticket_id = :id AND NOT "
+                + th.co.glr.hr.commission.CommissionRepository.isPreErpLine("cr.invoice_id") + ")",
+            Map.of("id", ticketId), Boolean.class));
+    }
     /** Tests' convenience: the default {@value QuietRule#DEFAULT_QUIET_DAYS}-day quiet rule. */
-    /** Live {@code can_manage_all_sales_documents} read, for the services that gate on deal ownership and hold no EmployeeAuthRepository. */
+    /** Live {@code MANAGE_ALL_SALES_DOCUMENTS} read, for the services that gate on deal ownership and hold no EmployeeAuthRepository. */
     public boolean holdsAllSalesDocumentsGrant(th.co.glr.hr.auth.UserPrincipal actor) {
         return th.co.glr.hr.auth.EmployeeAuthRepository.canManageAllSalesDocuments(jdbc, actor);
     }
 
-    /** Live {@code can_issue_tax_invoice} read, for services that hold no EmployeeAuthRepository (AttachmentController). */
+    /** Live {@code ISSUE_TAX_INVOICE} read, for services that hold no EmployeeAuthRepository (AttachmentController). */
     public boolean holdsTaxInvoiceGrant(long employeeId) {
         return th.co.glr.hr.auth.EmployeeAuthRepository.canIssueTaxInvoice(jdbc, employeeId);
     }
 
-    /** Live {@code can_read_all_sales} read, for services that hold no EmployeeAuthRepository (AttachmentController). */
     /** The showroom team's grant: reads every SHOWROOM no-project order. */
     public boolean holdsShowroomOrdersGrant(long employeeId) {
         return th.co.glr.hr.auth.EmployeeAuthRepository.canSeeShowroomOrders(jdbc, employeeId);
+    }
+
+    public boolean holdsManageAllSalesDocuments(th.co.glr.hr.auth.UserPrincipal actor) {
+        return th.co.glr.hr.auth.EmployeeAuthRepository.canManageAllSalesDocuments(jdbc, actor);
     }
 
     public boolean holdsReadAllSalesGrant(long employeeId) {
@@ -232,6 +244,13 @@ public class TicketRepository {
     public List<TicketSummaryDto> findSummaries(String status, String salesStage, Long createdByFilter,
                                                 String actorRole, PageRequest page,
                                                 LocalDate movementFrom, LocalDate movementTo) {
+        return findSummaries(status, salesStage, createdByFilter, actorRole, page, movementFrom, movementTo, null);
+    }
+
+    /** As above, plus the optional free-text {@code search} (see {@link #appendSearch}), applied after the role scope. */
+    public List<TicketSummaryDto> findSummaries(String status, String salesStage, Long createdByFilter,
+                                                String actorRole, PageRequest page,
+                                                LocalDate movementFrom, LocalDate movementTo, String search) {
         StringBuilder sql = new StringBuilder(SUMMARY_SELECT).append("""
              WHERE (:status::varchar IS NULL OR t.status = :status)
                AND (:salesStage::varchar IS NULL OR t.sales_stage = :salesStage)
@@ -244,6 +263,7 @@ public class TicketRepository {
             .addValue("movementFrom", movementFrom, Types.DATE)
             .addValue("movementTo", movementTo, Types.DATE);
         appendRoleScope(sql, params, actorRole);
+        appendSearch(sql, params, search);
         // The ticket_id tiebreaker is load-bearing, not decoration: created_at alone is not a
         // total order, and this query is paged with LIMIT/OFFSET below. Ties make each page a
         // separate arbitrary slice, so a row can appear on two pages while another never appears
@@ -270,6 +290,10 @@ public class TicketRepository {
     }
 
     public int countSummaries(String status, String salesStage, Long createdByFilter, String actorRole) {
+        return countSummaries(status, salesStage, createdByFilter, actorRole, null);
+    }
+
+    public int countSummaries(String status, String salesStage, Long createdByFilter, String actorRole, String search) {
         StringBuilder sql = new StringBuilder("""
             SELECT COUNT(*) FROM sales.ticket t
              WHERE (:status::varchar IS NULL OR t.status = :status)
@@ -281,6 +305,7 @@ public class TicketRepository {
             .addValue("salesStage", salesStage)
             .addValue("createdBy", createdByFilter);
         appendRoleScope(sql, params, actorRole);
+        appendSearch(sql, params, search);
         Integer total = jdbc.queryForObject(sql.toString(), params, Integer.class);
         return total == null ? 0 : total;
     }
@@ -297,6 +322,30 @@ public class TicketRepository {
         return n != null && n > 0;
     }
 
+    /** Additive WHERE fragment for the top-bar search: a case-insensitive contains match on the deal's code, title,
+     * customer or project name, or the number of any of its documents. AND-ed after {@link #appendRoleScope}, so it only
+     * ever narrows what the caller may already list. */
+    private void appendSearch(StringBuilder sql, MapSqlParameterSource params, String search) {
+        if (search == null) {
+            return;
+        }
+        params.addValue("search", "%" + search.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%");
+        sql.append("""
+               AND (t.code ILIKE :search OR t.title ILIKE :search OR t.customer_name ILIKE :search
+                    OR t.imported_quotation_no ILIKE :search
+                    OR EXISTS (SELECT 1 FROM customers.project sp WHERE sp.project_id = t.project_id AND sp.name ILIKE :search)
+                    OR EXISTS (SELECT 1 FROM sales.quotation sq WHERE sq.ticket_id = t.ticket_id AND sq.number ILIKE :search)
+                    OR EXISTS (SELECT 1 FROM sales.deposit_notice sd WHERE sd.ticket_id = t.ticket_id
+                               AND (sd.doc_number ILIKE :search OR sd.ai_number ILIKE :search))
+                    OR EXISTS (SELECT 1 FROM sales.remaining_invoice sr WHERE sr.ticket_id = t.ticket_id
+                               AND (sr.doc_number ILIKE :search OR sr.ai_number ILIKE :search))
+                    OR EXISTS (SELECT 1 FROM sales.delivery_request sdr WHERE sdr.ticket_id = t.ticket_id
+                               AND sdr.invoice_number ILIKE :search)
+                    OR EXISTS (SELECT 1 FROM sales.payment_receipt spr WHERE spr.ticket_id = t.ticket_id
+                               AND spr.receipt_ref ILIKE :search))
+            """);
+    }
+
     /** Additive WHERE fragment for import/account list-scoping — see the class-level comment. */
     private void appendRoleScope(StringBuilder sql, MapSqlParameterSource params, String actorRole) {
         if ("import".equals(actorRole)) {
@@ -310,6 +359,7 @@ public class TicketRepository {
                           AND pr.status NOT IN (:prTerminalStatuses)
                      )
                      OR t.sales_stage IN (:importStages)
+                     OR t.payment_status IS NOT NULL
                    )
                 """);
             params.addValue("prTerminalStatuses", PRICING_REQUEST_TERMINAL_STATUSES);
@@ -329,8 +379,9 @@ public class TicketRepository {
             (
               (t.lifecycle NOT IN ('CLOSED_LOST', 'CANCELLED')
                AND t.status <> 'cancelled'
-               AND t.sales_stage IN (:accountOrderStages))
+               AND (t.sales_stage IN (:accountOrderStages) OR t.payment_status IS NOT NULL))
               OR t.payment_status IN (:accountPendingStatuses)
+              OR EXISTS (SELECT 1 FROM sales.payment_slip ps WHERE ps.ticket_id = t.ticket_id AND ps.status = 'PENDING')
               OR (""" + paymentOverduePredicate("t.ticket_id") + "))\n";
     }
 
@@ -373,6 +424,15 @@ public class TicketRepository {
                  AND %s
                  AND EXISTS (SELECT 1 FROM sales.import_request ir WHERE ir.ticket_id = t.ticket_id AND ir.status = 'ISSUED'))
             """.formatted(DEAD_DEAL_SQL), Map.of("id", ticketId), Boolean.class));
+    }
+
+    /** V293: sales asked import for a line's product code on this live deal, which may be too early for import's list. Reads
+     * and the code itself only, like {@link #isDeadDealWithIssuedImportRequest}. */
+    public boolean hasIrCodeRequest(long ticketId) {
+        return Boolean.TRUE.equals(jdbc.queryForObject(
+            "SELECT EXISTS (SELECT 1 FROM sales.ir_line_code c JOIN sales.ticket t ON t.ticket_id = c.ticket_id"
+                + " WHERE c.ticket_id = :id AND c.asked_at IS NOT NULL AND t.lifecycle = 'ACTIVE')",
+            Map.of("id", ticketId), Boolean.class));
     }
 
     /** Account's counterpart of {@link #isDeadDealWithIssuedImportRequest}: a lost/cancelled deal with an ISSUED deposit notice. */
@@ -611,9 +671,36 @@ public class TicketRepository {
     }
 
     public void replaceItems(long ticketId, List<TicketItemRequest> items) {
+        deleteDraftRoundLines(ticketId);
         jdbc.update("DELETE FROM sales.ticket_item WHERE ticket_id = :id", Map.of("id", ticketId));
         insertItems(ticketId, items);
     }
+
+    /** A draft or returned round's picks point at order lines: they go with the lines (spec 0007). */
+    private void deleteDraftRoundLines(long ticketId) {
+        jdbc.update("""
+            DELETE FROM sales.delivery_request_line l USING sales.delivery_request r
+             WHERE r.delivery_request_id = l.delivery_request_id AND r.ticket_id = :id
+               AND r.status IN ('DRAFT', 'RETURNED')
+            """, Map.of("id", ticketId));
+    }
+
+    /** Links the order's lines to the quotation lines they were built from, matched by position (V259's rule). */
+    public void linkItemsToQuotation(long ticketId, long quotationId) {
+        jdbc.update("""
+            WITH q AS (SELECT quotation_item_id, row_number() OVER (ORDER BY seq) AS pos FROM sales.quotation_item
+                        WHERE quotation_id = :q AND line_type IS DISTINCT FROM 'ADJUSTMENT' AND qty > 0),
+                 t AS (SELECT item_id, row_number() OVER (ORDER BY sort_order, item_id) AS pos FROM sales.ticket_item
+                        WHERE ticket_id = :t)
+            UPDATE sales.ticket_item ti SET source_quotation_item_id = q.quotation_item_id
+              FROM t JOIN q ON q.pos = t.pos WHERE ti.item_id = t.item_id
+            """, Map.of("t", ticketId, "q", quotationId));
+    }
+
+    /** A product, without its quantity: a code typed for the IR (V293) stays with the product through an item edit. */
+    private static final String PRODUCT_KEY = "concat_ws('|', ti.brand, ti.model, ti.color, ti.texture, ti.size)";
+    private static final String CODE_OF_LINE = "(c.ticket_item_id = ti.item_id OR c.quotation_item_id = ti.source_quotation_item_id)";
+    private static final String LINK_KEY = "concat_ws('|', brand, model, color, texture, size, qty)";
 
     // Used by TicketService.editItems: unlike replaceItems (which is for proposePrice's
     // intentional wholesale price replacement), this preserves each item's pricing fields
@@ -623,6 +710,12 @@ public class TicketRepository {
     // approved/manual price.
     @Transactional
     public void replaceItemsPreservingPricing(long ticketId, List<TicketItemDto> items) {
+        deleteDraftRoundLines(ticketId);
+        // The re-INSERT below drops the quotation line link (spec 0007): keep it for lines whose product and qty are unchanged.
+        var links = jdbc.queryForList("SELECT source_quotation_item_id AS q, " + LINK_KEY + " AS k FROM sales.ticket_item"
+            + " WHERE ticket_id = :id AND source_quotation_item_id IS NOT NULL ORDER BY sort_order, item_id", Map.of("id", ticketId));
+        var typedCodes = jdbc.queryForList("SELECT c.ir_line_code_id AS c, " + PRODUCT_KEY + " AS k FROM sales.ir_line_code c"
+            + " JOIN sales.ticket_item ti ON " + CODE_OF_LINE + " WHERE ti.ticket_id = :id ORDER BY ti.sort_order, ti.item_id", Map.of("id", ticketId));
         jdbc.update("DELETE FROM sales.ticket_item WHERE ticket_id = :id", Map.of("id", ticketId));
         if (items.isEmpty()) {
             return;
@@ -686,6 +779,20 @@ public class TicketRepository {
                     :catalogPriceId, :catalogProductCode, :weightMultiplier,
                     :sourcedFromStock, :stockSalePrice)
             """, batch);
+        for (var link : links) {
+            jdbc.update("UPDATE sales.ticket_item SET source_quotation_item_id = :q WHERE item_id = (SELECT item_id FROM sales.ticket_item"
+                + " WHERE ticket_id = :id AND source_quotation_item_id IS NULL AND " + LINK_KEY + " = :k ORDER BY sort_order, item_id LIMIT 1)",
+                Map.of("id", ticketId, "q", link.get("q"), "k", link.get("k")));
+        }
+        for (var typed : typedCodes) { // a code whose line kept its quotation link still reaches it; the others move to the new line id
+            jdbc.update("UPDATE sales.ir_line_code SET quotation_item_id = NULL, ticket_item_id = (SELECT ti.item_id FROM sales.ticket_item ti"
+                + " WHERE ti.ticket_id = :id AND " + PRODUCT_KEY + " = :k AND NOT EXISTS (SELECT 1 FROM sales.ir_line_code c WHERE " + CODE_OF_LINE + ")"
+                + " ORDER BY ti.sort_order, ti.item_id LIMIT 1) WHERE ir_line_code_id = :c"
+                + " AND NOT EXISTS (SELECT 1 FROM sales.ticket_item ti, sales.ir_line_code c WHERE c.ir_line_code_id = :c AND " + CODE_OF_LINE + ")"
+                + " AND EXISTS (SELECT 1 FROM sales.ticket_item ti WHERE ti.ticket_id = :id AND " + PRODUCT_KEY + " = :k"
+                + " AND NOT EXISTS (SELECT 1 FROM sales.ir_line_code c WHERE " + CODE_OF_LINE + "))",
+                Map.of("id", ticketId, "c", typed.get("c"), "k", typed.get("k")));
+        }
     }
 
     public void approveItemPrices(long ticketId) {
@@ -1586,12 +1693,13 @@ public class TicketRepository {
     public static String hasRecordedCommission(String ticketIdRef) {
         return """
             EXISTS(
-                SELECT 1 FROM sales.commission_record
-                 WHERE source_ticket_id = %s
-                   AND kind = 'SALE'
-                   AND status NOT IN ('VOID', 'REJECTED')
+                SELECT 1 FROM sales.commission_record recorded_cr
+                 WHERE recorded_cr.source_ticket_id = %s
+                   AND recorded_cr.kind = 'SALE'
+                   AND recorded_cr.status NOT IN ('VOID', 'REJECTED')
+                   AND NOT %s
             )
-        """.formatted(ticketIdRef);
+        """.formatted(ticketIdRef, th.co.glr.hr.commission.CommissionRepository.isPreErpLine("recorded_cr.invoice_id"));
     }
 
     private record CommissionAndLiveQuotation(boolean commissionRecorded,
@@ -1876,7 +1984,8 @@ public class TicketRepository {
      * {@code policy} only while no person has set the policy ({@code deposit_policy_set_by IS NULL};
      * {@link #updateDepositPolicy} always records one) and the payment track is still at
      * CUSTOMER_CONFIRMED. It leaves {@code deposit_policy_set_by} NULL, so the row stays the
-     * system's. Returns the rowcount; 0 means leave the policy alone, e.g. a waiver committed first.
+     * system's. A policy that says the deposit was taken outside the portal ({@link #outsideDepositSql}) is never
+     * followed. Returns the rowcount; 0 means leave the policy alone, e.g. a waiver committed first.
      */
     public int syncDepositPolicyFromQuotation(long ticketId, String expected, String policy, String reason) {
         // Dropping to NOT_REQUIRED is refused once a deposit notice is ISSUED: money was asked for.
@@ -1892,7 +2001,7 @@ public class TicketRepository {
                AND deposit_policy = :expected
                AND deposit_policy_set_by IS NULL
                AND payment_status = 'CUSTOMER_CONFIRMED'
-            """ + noIssuedNotice,
+               AND NOT """ + outsideDepositSql("sales.ticket") + noIssuedNotice,
             new MapSqlParameterSource()
                 .addValue("policy", policy)
                 .addValue("reason", reason)
@@ -2001,6 +2110,37 @@ public class TicketRepository {
         }
     }
 
+    /** The ยืนยันรับมัดจำ receipt accounting may still correct, with its notice's total and its stored expected-payment
+     * deltas (null when recorded before V254). */
+    public record EditableDepositReceipt(long receiptId, BigDecimal amount, BigDecimal noticeTotal, String expectedDeltas) {}
+
+    /** The deal's latest typed ยืนยันรับมัดจำ receipt, empty once any remaining-balance invoice has been issued. */
+    public java.util.Optional<EditableDepositReceipt> editableDepositReceipt(long ticketId) {
+        return jdbc.query("""
+            SELECT r.receipt_id, r.amount, d.total_payable, r.expected_deltas::text
+              FROM sales.payment_receipt r
+              LEFT JOIN sales.deposit_notice d ON d.deposit_notice_id = r.deposit_notice_id
+             WHERE r.ticket_id = :t AND r.kind = 'DEPOSIT' AND r.source = 'MANUAL'
+               AND r.note LIKE 'ยืนยันรับมัดจำ%'
+               AND NOT EXISTS (SELECT 1 FROM sales.remaining_invoice ri WHERE ri.ticket_id = :t AND ri.status <> 'DRAFT')
+             ORDER BY r.receipt_id DESC LIMIT 1
+            """, Map.of("t", ticketId), (rs, n) -> new EditableDepositReceipt(rs.getLong(1), rs.getBigDecimal(2),
+                rs.getBigDecimal(3), rs.getString(4))).stream().findFirst();
+    }
+
+    /** True when the deal already holds a ยืนยันรับมัดจำ receipt (a no-notice confirm leaves payment_status null). */
+    public boolean hasDepositConfirmReceipt(long ticketId) {
+        return Boolean.TRUE.equals(jdbc.queryForObject("""
+            SELECT EXISTS (SELECT 1 FROM sales.payment_receipt
+                            WHERE ticket_id = :t AND kind = 'DEPOSIT' AND source = 'MANUAL' AND note LIKE 'ยืนยันรับมัดจำ%')
+            """, Map.of("t", ticketId), Boolean.class));
+    }
+
+    public void updateDepositReceiptAmount(long receiptId, BigDecimal amount, String note) {
+        jdbc.update("UPDATE sales.payment_receipt SET amount = :a, note = :n WHERE receipt_id = :r",
+            new MapSqlParameterSource().addValue("a", amount).addValue("n", note).addValue("r", receiptId));
+    }
+
     /**
      * Review H1, reverse order: the Express document number of an EXPRESS receipt already on this deal with the exact
      * same amount, received within ±{@code days} days of {@code day} (Bangkok) — the payment account is about to type
@@ -2086,27 +2226,56 @@ public class TicketRepository {
                    reason = CASE WHEN reason = 'POSSIBLE_MANUAL_DUPLICATE' THEN 'NO_CANDIDATE' ELSE reason END
              WHERE suggested_receipt_id = :r
             """, Map.of("r", receiptId));
-        if (deltasJson != null) {
-            for (Map<String, Object> d : jdbc.queryForList("""
-                SELECT (e->>'id')::bigint AS id, (e->>'added')::numeric AS added, (e->>'closed')::boolean AS closed
-                  FROM jsonb_array_elements(CAST(:j AS jsonb)) e
-                """, Map.of("j", deltasJson))) {
-                jdbc.update("""
-                    UPDATE sales.expected_payment
-                       SET received_amount = GREATEST(0, received_amount - :added),
-                           status = CASE WHEN :closed AND status = 'RECEIVED' AND receipt_id = :r THEN 'OPEN' ELSE status END,
-                           receipt_id = CASE WHEN :closed AND status = 'RECEIVED' AND receipt_id = :r THEN NULL ELSE receipt_id END,
-                           updated_at = now()
-                     WHERE expected_payment_id = :id AND ticket_id = :t AND status <> 'CANCELLED'
-                    """, new MapSqlParameterSource().addValue("added", d.get("added")).addValue("closed", d.get("closed"))
-                        .addValue("r", receiptId).addValue("id", d.get("id")).addValue("t", ticketId));
-            }
-        }
+        reverseExpectedDeltas(ticketId, receiptId, deltasJson);
+        // Spec 0006: a slip linked to the voided receipt goes back to waiting.
+        jdbc.update("UPDATE sales.payment_slip SET status = 'PENDING', decided_by = NULL, decided_at = NULL, receipt_id = NULL"
+            + " WHERE receipt_id = :r AND status = 'CONFIRMED'", Map.of("r", receiptId));
         int n = jdbc.update("DELETE FROM sales.payment_receipt WHERE receipt_id = :r AND ticket_id = :t AND source = 'TAX_INVOICE'",
             Map.of("t", ticketId, "r", receiptId));
         if (n != 1) {
             throw new th.co.glr.hr.common.ApiException(org.springframework.http.HttpStatus.CONFLICT, "ไม่พบรายการรับเงินของใบกำกับนี้");
         }
+    }
+
+    /** After taking {@code :added} off, the row is short of its amount by more than the matcher's tolerance (±1% or ±฿10,
+     * as {@link #applyReceiptToExpectedPayments}). */
+    private static final String SHORT_AFTER =
+        "GREATEST(0, received_amount - :added) < amount - GREATEST(amount * 0.01, 10)";
+
+    /** Moves the expected payments back by a receipt's stored deltas (never below 0); the rows the receipt closed reopen and
+     * lose it, and so does a row another receipt closed that is now short; rows now cancelled or gone are skipped. Null or
+     * empty deltas: nothing. */
+    public void reverseExpectedDeltas(long ticketId, long receiptId, String deltasJson) {
+        if (deltasJson == null) {
+            return;
+        }
+        for (Map<String, Object> d : jdbc.queryForList("""
+            SELECT (e->>'id')::bigint AS id, (e->>'added')::numeric AS added, (e->>'closed')::boolean AS closed
+              FROM jsonb_array_elements(CAST(:j AS jsonb)) e
+            """, Map.of("j", deltasJson))) {
+            jdbc.update("""
+                UPDATE sales.expected_payment
+                   SET received_amount = GREATEST(0, received_amount - :added),
+                       status = CASE WHEN status = 'RECEIVED' AND ((:closed AND receipt_id = :r) OR %1$s)
+                                     THEN 'OPEN' ELSE status END,
+                       receipt_id = CASE WHEN status = 'RECEIVED' AND ((:closed AND receipt_id = :r) OR %1$s)
+                                         THEN NULL ELSE receipt_id END,
+                       updated_at = now()
+                 WHERE expected_payment_id = :id AND ticket_id = :t AND status <> 'CANCELLED'
+                """.formatted(SHORT_AFTER), new MapSqlParameterSource().addValue("added", d.get("added")).addValue("closed", d.get("closed"))
+                    .addValue("r", receiptId).addValue("id", d.get("id")).addValue("t", ticketId));
+        }
+    }
+
+    /** {@link #applyReceiptToExpectedPayments} for a typed receipt, keeping what it did on the receipt (V254) so a
+     * correction can reverse exactly that. */
+    public void applyReceiptRecordingDeltas(long ticketId, String kind, BigDecimal amount, java.time.LocalDate day,
+                                            long receiptId) {
+        Map<Long, ExpectedState> before = expectedSnapshot(ticketId);
+        applyReceiptToExpectedPayments(ticketId, kind, amount, day, receiptId);
+        String deltas = expectedDeltasJson(before, expectedSnapshot(ticketId));
+        jdbc.update("UPDATE sales.payment_receipt SET expected_deltas = CAST(:j AS jsonb) WHERE receipt_id = :r",
+            new MapSqlParameterSource().addValue("j", deltas == null ? "[]" : deltas).addValue("r", receiptId));
     }
 
     /** A void's payment-status step back: {@code expected} to {@code previous} only if the row still holds {@code expected}. */
@@ -2146,9 +2315,12 @@ public class TicketRepository {
             SELECT r.receipt_id, r.ticket_id, r.kind, r.amount, r.currency,
                    r.received_at, r.recorded_by,
                    NULLIF(TRIM(CONCAT_WS(' ', e.first_name_th, e.last_name_th)), '') AS recorded_by_name,
-                   r.note, r.deposit_notice_id, r.receipt_ref, r.created_at, r.source, r.customer_name
+                   r.note, r.deposit_notice_id, r.receipt_ref, r.created_at, r.source, r.customer_name,
+                   r.express_done_at, r.express_done_by,
+                   NULLIF(TRIM(CONCAT_WS(' ', xe.first_name_th, xe.last_name_th)), '') AS express_done_by_name
               FROM sales.payment_receipt r
               JOIN hr.employee e ON e.employee_id = r.recorded_by
+              LEFT JOIN hr.employee xe ON xe.employee_id = r.express_done_by
              WHERE r.ticket_id = :ticketId
              ORDER BY r.received_at ASC, r.receipt_id ASC
             """,
@@ -2170,7 +2342,10 @@ public class TicketRepository {
                     rs.getString("receipt_ref"),
                     rs.getTimestamp("created_at").toInstant(),
                     rs.getString("source"),
-                    rs.getString("customer_name")
+                    rs.getString("customer_name"),
+                    rs.getTimestamp("express_done_at") == null ? null : rs.getTimestamp("express_done_at").toInstant(),
+                    (Long) rs.getObject("express_done_by"),
+                    rs.getString("express_done_by_name")
                 );
             });
     }
@@ -2181,6 +2356,12 @@ public class TicketRepository {
         return value == null ? BigDecimal.ZERO : value;
     }
 
+    /** {@link #sumPaid} without delivery-round tax invoice receipts: those are billed inside the remaining balance. */
+    public BigDecimal sumPaidOutsideRoundInvoices(long ticketId) {
+        return jdbc.queryForObject(paidAmountSelect(":ticketId") + " AND source <> 'TAX_INVOICE'",
+            Map.of("ticketId", ticketId), BigDecimal.class);
+    }
+
     /**
      * The PRE-VAT quotation total (the payable amount itself is VAT-inclusive). COMMISSION reads this and only this: commission is
      * computed on the ex-VAT figure and must not move when payable does.
@@ -2189,6 +2370,42 @@ public class TicketRepository {
         BigDecimal value = jdbc.queryForObject(payableAmountExVatSelect(":ticketId"),
             Map.of("ticketId", ticketId), BigDecimal.class);
         return value == null ? BigDecimal.ZERO : value;
+    }
+
+    /** What the documents say, before any credit note (spec 0010): the cap for tax invoices of later rounds. */
+    public BigDecimal payableBeforeCredits(long ticketId) {
+        BigDecimal value = jdbc.queryForObject(payableAmountSelect(":ticketId", true, false),
+            Map.of("ticketId", ticketId), BigDecimal.class);
+        return value == null ? BigDecimal.ZERO : value;
+    }
+
+    /** True when the quotation the payable follows (same pick order as payableAmountSelect) carries no VAT. */
+    public boolean payableIsVatFree(long ticketId) {
+        return jdbc.queryForList("""
+            SELECT q.document_language FROM sales.quotation q
+             WHERE q.ticket_id = :ticketId AND (ANSWERED OR q.doc_status IN ('ISSUED','SENT'))
+             ORDER BY CASE WHEN ANSWERED THEN 0 ELSE 1 END,
+                      CASE WHEN q.doc_status = 'ACCEPTED' THEN 0 ELSE 1 END,
+                      CASE q.recipient_type WHEN 'BUYER' THEN 0 WHEN 'OWNER' THEN 1 ELSE 2 END,
+                      CASE WHEN ANSWERED THEN q.accepted_at END DESC NULLS LAST,
+                      q.issued_at DESC, q.quotation_id DESC
+             LIMIT 1
+            """.replace("ANSWERED", ANSWERED_QUOTATION_SQL),
+            Map.of("ticketId", ticketId), String.class).contains("EN");
+    }
+
+    /** Money paid back against credit notes: it was invoiced and received, so a later invoice does not book it again. */
+    public BigDecimal creditRefundTotal(long ticketId) {
+        return jdbc.queryForObject("""
+            SELECT COALESCE(SUM(amount), 0) FROM sales.payment_receipt
+             WHERE ticket_id = :t AND credit_note_id IS NOT NULL
+            """, Map.of("t", ticketId), BigDecimal.class);
+    }
+
+    /** Spec 0010: Σ of the deal's ISSUED credit notes, as a scalar SQL expression. */
+    private static String creditNotesTotal(String ticketIdRef) {
+        return "COALESCE((SELECT SUM(cn.total_amount) FROM sales.credit_note cn WHERE cn.ticket_id = " + ticketIdRef
+            + " AND cn.status = 'ISSUED'), 0)";
     }
 
     public BigDecimal payableAmount(long ticketId) {
@@ -2221,10 +2438,21 @@ public class TicketRepository {
     private static String issuedDocumentsPayable(String ticketIdRef) {
         return "(SELECT COALESCE(CASE WHEN ri.deposit_deduction IS NULL OR ri.deposit_deduction = dn.deposit_amount"
             + " THEN dn.total_payable"
-            + " ELSE ROUND(ri.deposit_deduction * 1.07, 2) END, 0)"
+            // An EN quotation carries no VAT, so its deduction takes none either. Read the language, not the rounded VAT.
+            + " ELSE ROUND(ri.deposit_deduction * CASE WHEN ri.deposit_notice_id IS NULL AND ri.vat_amount = 0 AND COALESCE("
+            // the quotation the invoice cites; only an invoice that cites none follows the deal's answered one
+            + " (SELECT COALESCE(cq.document_language, 'TH') FROM sales.quotation cq WHERE cq.quotation_id = ri.customer_quotation_id),"
+            + " (SELECT q.document_language"
+            + " FROM sales.quotation q WHERE q.ticket_id = ri.ticket_id AND " + ANSWERED_QUOTATION_SQL
+            + " ORDER BY CASE WHEN q.doc_status = 'ACCEPTED' THEN 0 ELSE 1 END,"
+            + " CASE q.recipient_type WHEN 'BUYER' THEN 0 WHEN 'OWNER' THEN 1 ELSE 2 END,"
+            + " q.accepted_at DESC NULLS LAST, q.issued_at DESC, q.quotation_id DESC LIMIT 1)) = 'EN'"
+            + " THEN 1 ELSE 1.07 END, 2)"
+            + " END, 0)"
             + " + ri.grand_total FROM sales.remaining_invoice ri"
             + " LEFT JOIN sales.deposit_notice dn ON dn.deposit_notice_id = ri.deposit_notice_id"
             + " WHERE ri.ticket_id = " + ticketIdRef + " AND ri.status = 'ISSUED' AND ri.grand_total IS NOT NULL"
+            + " AND ri.delivery_request_id IS NULL AND NOT ri.partial"
             + " ORDER BY ri.issued_at DESC, ri.id DESC LIMIT 1),";
     }
 
@@ -2250,6 +2478,10 @@ public class TicketRepository {
     /** Every branch is made VAT-inclusive the same way the quotation DTOs compute their grand total: total_amount
      * is the persisted SUBTOTAL for every origin, VAT = round2, rate 0 for an EN document. */
     private static String payableAmountSelect(String ticketIdRef, boolean inclVat) {
+        return payableAmountSelect(ticketIdRef, inclVat, inclVat);
+    }
+
+    private static String payableAmountSelect(String ticketIdRef, boolean inclVat, boolean netOfCredits) {
         String quotationAmount = inclVat
             ? "q.total_amount + ROUND(q.total_amount * CASE WHEN q.document_language = 'EN' THEN 0 ELSE " + THAI_VAT_RATE + " END, 2)"
             : "q.total_amount";
@@ -2257,8 +2489,9 @@ public class TicketRepository {
         String itemsAmount = inclVat
             ? "(SELECT " + itemsSum + " + ROUND(" + itemsSum + " * " + THAI_VAT_RATE + ", 2)"
             : "(SELECT " + itemsSum;
+        // Spec 0010: the VAT-inclusive payable is net of issued credit notes (commission's ex-VAT figure is not).
         return """
-            SELECT COALESCE(
+            SELECT GREATEST(COALESCE(
                 ISSUED_DOCUMENTS
                 (SELECT QUOTATION_AMOUNT
                    FROM sales.quotation q
@@ -2293,8 +2526,9 @@ public class TicketRepository {
                    FROM sales.ticket_item ti
                   WHERE ti.ticket_id = %1$s),
                 0
-            )
+            ) CREDIT_NOTES, 0)
             """.formatted(ticketIdRef)
+            .replace("CREDIT_NOTES", netOfCredits ? "- " + creditNotesTotal(ticketIdRef) : "")
             .replace("ISSUED_DOCUMENTS", inclVat ? issuedDocumentsPayable(ticketIdRef) : "")
             .replace("ANSWERED", ANSWERED_QUOTATION_SQL)
             .replace("QUOTATION_AMOUNT", quotationAmount)
@@ -2360,7 +2594,7 @@ public class TicketRepository {
     }
 
     /** The derived due DATE as a scalar subquery (NULL when there is none) -- the list-scope predicate's twin. */
-    private static String paymentDueDateScalarSql(String ticketIdRef) {
+    public static String paymentDueDateScalarSql(String ticketIdRef) {
         return "(SELECT x.delivered_on + x.days FROM (" + paymentTermsRowSql(ticketIdRef) + ") x)";
     }
 
@@ -2397,6 +2631,14 @@ public class TicketRepository {
         "COALESCE(SUM(CASE WHEN kind = 'ADJUSTMENT' THEN -amount ELSE amount END), 0)";
 
     public record DepositNoticePaymentInfo(long id, BigDecimal depositAmount, BigDecimal totalPayable) {}
+
+    /** The deal's goods were recorded as received with nothing ordered ({@code TicketService#receiveGoodsWithoutOrder}). */
+    public boolean hasNoOrderReceipt(long ticketId) {
+        return Boolean.TRUE.equals(jdbc.queryForObject(
+            "SELECT EXISTS (SELECT 1 FROM sales.ticket_event WHERE ticket_id = :id AND kind = 'POLICY_CHANGED'"
+                + " AND message LIKE 'สินค้าถึงแล้ว ไม่ต้องสั่งซื้อ — %')",
+            Map.of("id", ticketId), Boolean.class));
+    }
 
     /** True when the deal has at least one ISSUED ใบขอซื้อ (IR) row: import has work in flight on it. */
     public boolean hasIssuedImportRequest(long ticketId) {
@@ -2440,6 +2682,94 @@ public class TicketRepository {
                 .addValue("creditTermDays", creditTermDays)
                 .addValue("lastFollowUpAt", lastFollowUpAt)
                 .addValue("nextFollowUpAt", nextFollowUpAt));
+    }
+
+    public Optional<StageCorrectionDto> latestStageCorrection(long ticketId) {
+        return stageCorrection(ticketId, "");
+    }
+
+    /** The one a move back undoes: a later rejected request does not hide it. */
+    public Optional<StageCorrectionDto> latestApprovedStageCorrection(long ticketId) {
+        return stageCorrection(ticketId, " AND c.status = 'APPROVED'");
+    }
+
+    private Optional<StageCorrectionDto> stageCorrection(long ticketId, String filter) {
+        return jdbc.query("""
+            SELECT c.*,
+                   NULLIF(TRIM(COALESCE(r.first_name_th, '') || ' ' || COALESCE(r.last_name_th, '')), '') AS requested_name,
+                   NULLIF(TRIM(COALESCE(d.first_name_th, '') || ' ' || COALESCE(d.last_name_th, '')), '') AS decided_name,
+                   NULLIF(TRIM(COALESCE(o.first_name_th, '') || ' ' || COALESCE(o.last_name_th, '')), '') AS owner_name
+              FROM sales.stage_correction_request c
+              LEFT JOIN hr.employee r ON r.employee_id = c.requested_by
+              LEFT JOIN hr.employee d ON d.employee_id = c.decided_by
+              LEFT JOIN hr.employee o ON o.employee_id = c.to_owner_id
+             WHERE c.ticket_id = :id%s
+             ORDER BY c.request_id DESC
+             LIMIT 1
+            """.formatted(filter), Map.of("id", ticketId), (rs, i) -> new StageCorrectionDto(rs.getLong("request_id"), rs.getString("status"),
+                rs.getString("kase"), rs.getString("from_stage"), rs.getString("to_stage"), rs.getLong("from_owner_id"),
+                rs.getObject("to_owner_id", Long.class), rs.getString("owner_name"), rs.getString("reason"),
+                rs.getLong("requested_by"), rs.getString("requested_name"), rs.getTimestamp("requested_at").toInstant(),
+                rs.getString("decided_name"),
+                rs.getTimestamp("decided_at") == null ? null : rs.getTimestamp("decided_at").toInstant(),
+                rs.getString("decision_note")))
+            .stream().findFirst();
+    }
+
+    public void insertStageCorrection(long ticketId, String kase, String fromStage, String toStage, long fromOwnerId,
+                                      Long toOwnerId, String reason, long requestedBy) {
+        jdbc.update("""
+            INSERT INTO sales.stage_correction_request
+                   (ticket_id, kase, from_stage, to_stage, from_owner_id, to_owner_id, reason, requested_by)
+            VALUES (:ticketId, :kase, :from, :to, :fromOwner, :toOwner, :reason, :by)
+            """, new MapSqlParameterSource().addValue("ticketId", ticketId).addValue("kase", kase)
+                .addValue("from", fromStage).addValue("to", toStage).addValue("fromOwner", fromOwnerId)
+                .addValue("toOwner", toOwnerId).addValue("reason", reason).addValue("by", requestedBy));
+    }
+
+    /** {@code PENDING -> APPROVED/REJECTED}, or {@code APPROVED -> REVERTED}. */
+    public void decideStageCorrection(long requestId, String status, long decidedBy, String note) {
+        jdbc.update("""
+            UPDATE sales.stage_correction_request
+               SET status = :status, decided_by = :by, decided_at = now(), decision_note = :note
+             WHERE request_id = :id
+            """, new MapSqlParameterSource().addValue("id", requestId).addValue("status", status)
+                .addValue("by", decidedBy).addValue("note", note));
+    }
+
+    public Optional<DepositWaiverDto> latestDepositWaiver(long ticketId) {
+        return jdbc.query("""
+            SELECT w.*,
+                   NULLIF(TRIM(COALESCE(r.first_name_th, '') || ' ' || COALESCE(r.last_name_th, '')), '') AS requested_name,
+                   NULLIF(TRIM(COALESCE(d.first_name_th, '') || ' ' || COALESCE(d.last_name_th, '')), '') AS decided_name
+              FROM sales.deposit_waiver_request w
+              LEFT JOIN hr.employee r ON r.employee_id = w.requested_by
+              LEFT JOIN hr.employee d ON d.employee_id = w.decided_by
+             WHERE w.ticket_id = :id
+             ORDER BY w.request_id DESC
+             LIMIT 1
+            """, Map.of("id", ticketId), (rs, i) -> new DepositWaiverDto(rs.getLong("request_id"), rs.getString("status"),
+                rs.getString("reason"), rs.getLong("requested_by"), rs.getString("requested_name"),
+                rs.getTimestamp("requested_at").toInstant(), rs.getString("decided_name"),
+                rs.getTimestamp("decided_at") == null ? null : rs.getTimestamp("decided_at").toInstant(),
+                rs.getString("decision_note")))
+            .stream().findFirst();
+    }
+
+    public void insertDepositWaiver(long ticketId, String reason, long requestedBy) {
+        jdbc.update("""
+            INSERT INTO sales.deposit_waiver_request (ticket_id, reason, requested_by)
+            VALUES (:ticketId, :reason, :by)
+            """, Map.of("ticketId", ticketId, "reason", reason, "by", requestedBy));
+    }
+
+    public void decideDepositWaiver(long requestId, String status, long decidedBy, String note) {
+        jdbc.update("""
+            UPDATE sales.deposit_waiver_request
+               SET status = :status, decided_by = :by, decided_at = now(), decision_note = :note
+             WHERE request_id = :id AND status = 'PENDING'
+            """, new MapSqlParameterSource().addValue("id", requestId).addValue("status", status)
+                .addValue("by", decidedBy).addValue("note", note));
     }
 
     @Transactional
@@ -2487,12 +2817,26 @@ public class TicketRepository {
      * (DocumentChainRepository#findOrderConfirmedAt) and the delivery-date floor (TicketService, slice 6d) both run
      * this statement. Binds {@code :id}, {@code :promoted}, {@code :confirmed} — see {@link #orderConfirmedAtParams}.
      */
-    public static final String ORDER_CONFIRMED_AT_SQL = """
-        SELECT created_at FROM sales.ticket_event
-         WHERE ticket_id = :id AND kind IN (:promoted, :confirmed)
-         ORDER BY (kind = :promoted) DESC, created_at DESC, event_id DESC
-         LIMIT 1
-        """;
+    public static final String ORDER_CONFIRMED_AT_SQL = orderConfirmedAtSelect(":id");
+
+    /** {@link #ORDER_CONFIRMED_AT_SQL} for any ticket reference: {@code :id}, or a column of an outer query
+     * ({@code t.ticket_id}) to use it as a correlated scalar subquery. Binds {@code :promoted} and {@code :confirmed}. */
+    public static String orderConfirmedAtSelect(String ticketIdRef) {
+        return """
+            SELECT created_at FROM sales.ticket_event
+             WHERE ticket_id = %s AND kind IN (:promoted, :confirmed)
+             ORDER BY (kind = :promoted) DESC, created_at DESC, event_id DESC
+             LIMIT 1
+            """.formatted(ticketIdRef);
+    }
+
+    /** The order's confirmation time as an expression on ticket alias {@code t}: its own, else (an add-on that never
+     * wrote one) its root deal's. Null when neither exists. Binds {@code :promoted} and {@code :confirmed}. */
+    public static String orderConfirmedAtExpr(String t) {
+        return "COALESCE((" + orderConfirmedAtSelect(t + ".ticket_id") + "), ("
+            + orderConfirmedAtSelect("CASE WHEN " + t + ".child_kind = 'ADD_ON' THEN " + t + ".parent_ticket_id END")
+            + "))";
+    }
 
     public static MapSqlParameterSource orderConfirmedAtParams(long ticketId) {
         return new MapSqlParameterSource().addValue("id", ticketId)
@@ -2513,17 +2857,20 @@ public class TicketRepository {
     @Transactional
     public long insertDeliveryRecord(long ticketId, String source, long deliveredBy, String note,
                                      String recipientName, List<RecordDeliveryRequest.Line> lines,
-                                     java.time.Instant deliveredAt, Long deliveryRequestId, String noInvoiceNote) {
+                                     java.time.Instant deliveredAt, Long deliveryRequestId, String noInvoiceNote,
+                                     String prevFulfillmentStatus, String prevSalesStage) {
         GeneratedKeyHolder keyHolder = new GeneratedKeyHolder();
         jdbc.update("""
             INSERT INTO sales.delivery_record (ticket_id, source, delivered_by, note, recipient_name, delivered_at,
-                                               delivery_request_id, no_invoice_note)
+                                               delivery_request_id, no_invoice_note, prev_fulfillment_status, prev_sales_stage)
             VALUES (:ticketId, :source, :deliveredBy, :note, :recipientName,
-                    COALESCE(CAST(:deliveredAt AS timestamptz), now()), :roundId, :noInvoiceNote)
+                    COALESCE(CAST(:deliveredAt AS timestamptz), now()), :roundId, :noInvoiceNote, :prevFulfilment, :prevStage)
             """,
             new MapSqlParameterSource()
                 .addValue("roundId", deliveryRequestId)
                 .addValue("noInvoiceNote", noInvoiceNote)
+                .addValue("prevFulfilment", prevFulfillmentStatus)
+                .addValue("prevStage", prevSalesStage)
                 .addValue("ticketId", ticketId)
                 .addValue("source", source)
                 .addValue("deliveredBy", deliveredBy)
@@ -2582,10 +2929,38 @@ public class TicketRepository {
         }
     }
 
+    /** Rounds of this order marked invoiced outside that the warehouse has not checked yet (spec 0028): no goods leave on them. */
+    public java.util.Set<Long> uncheckedOutsideRoundIds(long ticketId) {
+        return new java.util.HashSet<>(jdbc.queryForList(
+            "SELECT delivery_request_id FROM sales.delivery_request WHERE ticket_id = :t AND invoiced_outside AND warehouse_checked_at IS NULL",
+            Map.of("t", ticketId), Long.class));
+    }
+
     /** The status of delivery round {@code rid} when it belongs to this order, else empty. */
     public java.util.Optional<String> findRoundStatus(long ticketId, long rid) {
         return jdbc.query("SELECT status FROM sales.delivery_request WHERE delivery_request_id = :r AND ticket_id = :t",
             Map.of("r", rid, "t", ticketId), (rs, n) -> rs.getString(1)).stream().findFirst();
+    }
+
+    /** The order's owner, keyer and the person who sent the round: the sales people told of a pickup (the trip notices' rule). */
+    public java.util.Set<Long> roundSalesPeople(long rid) {
+        var ids = new java.util.LinkedHashSet<Long>();
+        jdbc.query("""
+            SELECT t.created_by, t.keyed_by, r.requested_by FROM sales.delivery_request r
+              JOIN sales.ticket t ON t.ticket_id = r.ticket_id WHERE r.delivery_request_id = :r
+            """, Map.of("r", rid), rs -> {
+                for (int i = 1; i <= 3; i++) {
+                    long v = rs.getLong(i);
+                    if (!rs.wasNull()) ids.add(v);
+                }
+            });
+        return ids;
+    }
+
+    /** A customer-pickup round (ลูกค้ามารับเอง): its delivery must name the collector, and the sales people hear it. */
+    public boolean isCustomerPickupRound(Long rid) {
+        return rid != null && Boolean.TRUE.equals(jdbc.queryForObject(
+            "SELECT customer_pickup FROM sales.delivery_request WHERE delivery_request_id = :r", Map.of("r", rid), Boolean.class));
     }
 
     /** The order's INVOICED rounds, oldest first, each with covered and delivered quantities per line. */
@@ -2720,30 +3095,6 @@ public class TicketRepository {
         return Boolean.TRUE.equals(value);
     }
 
-    /** Whether any lot of the deal's ISSUED import requests is on a RECEIVED shipment round with something received
-     * (COALESCE(received_qty, qty) &gt; 0): goods physically in the warehouse, even if the rest has not arrived. */
-    public boolean hasReceivedLot(long ticketId) {
-        return Boolean.TRUE.equals(jdbc.queryForObject("""
-            SELECT EXISTS (
-                SELECT 1 FROM sales.shipment_lot l
-                  JOIN sales.shipment_round r ON r.shipment_round_id = l.shipment_round_id
-                  JOIN sales.import_request ir ON ir.import_request_id = l.import_request_id
-                  JOIN sales.import_request_item i ON i.import_request_item_id = l.import_request_item_id
-                 WHERE ir.ticket_id = :t AND ir.status = 'ISSUED' AND r.import_step = 'RECEIVED'
-                   AND i.ticket_item_id IS NOT NULL -- a lot no deal line can claim must not open the warehouse gate
-                   AND COALESCE(l.received_qty, l.qty) > 0)
-            """, Map.of("t", ticketId), Boolean.class));
-    }
-
-    /** Per deal line an ISSUED IR line points at: the IR quantity and how much of it sits on RECEIVED rounds (lot
-     * quantities as planned; a short arrival is NOT subtracted, so it can never stop a deal from being delivered). */
-    public record LineReceipt(BigDecimal irQty, BigDecimal wantedQty, BigDecimal onRounds, BigDecimal arrived, long receivedLots, boolean lotReturned, boolean sameUnit) {}
-    // receivedLots: the line's lots on RECEIVED rounds, INCLUDING ones that received 0 (the GOODS_RECEIVED bypass is for lines with none)
-
-    /** {@code dealHasLots}: any ISSUED IR of the deal has a lot at all; without it nothing is capped (pre-portal, stock-only
-     * and lot-less deals behave as before). */
-    public record LotReceipts(boolean dealHasLots, Map<Long, LineReceipt> byItem, boolean unlinkedGoods) {}
-
     /** An ISSUED IR line that points at no deal line: goods the deal ordered but cannot deliver. */
     public record UnlinkedGoods(String docNumber, String product, BigDecimal qty, String unit) {}
 
@@ -2757,55 +3108,6 @@ public class TicketRepository {
              ORDER BY ir.import_request_id, iri.seq
             """, Map.of("t", ticketId), (rs, n) -> new UnlinkedGoods(rs.getString("doc_number"), rs.getString("product"),
                 rs.getBigDecimal("qty"), rs.getString("unit")));
-    }
-
-    public LotReceipts lotReceipts(long ticketId) {
-        Map<Long, LineReceipt> byItem = new java.util.HashMap<>();
-        boolean[] anyLots = {false};
-        boolean[] unlinked = {false};
-        jdbc.query("""
-            SELECT iri.ticket_item_id AS item_id, SUM(iri.qty) AS ir_qty,
-                   COALESCE(SUM((SELECT SUM(l.qty) FROM sales.shipment_lot l
-                                   JOIN sales.shipment_round r ON r.shipment_round_id = l.shipment_round_id
-                                  WHERE l.import_request_item_id = iri.import_request_item_id
-                                    AND r.import_step = 'RECEIVED'
-                                    AND COALESCE(l.received_qty, l.qty) > 0)), 0) AS on_rounds, -- a lot that received 0 holds nothing to deliver
-                   COALESCE(SUM((SELECT SUM(COALESCE(l4.received_qty, l4.qty)) FROM sales.shipment_lot l4
-                                   JOIN sales.shipment_round r4 ON r4.shipment_round_id = l4.shipment_round_id
-                                  WHERE l4.import_request_item_id = iri.import_request_item_id
-                                    AND r4.import_step = 'RECEIVED')), 0) AS arrived,
-                   COALESCE(SUM((SELECT COUNT(*) FROM sales.shipment_lot l3
-                                   JOIN sales.shipment_round r3 ON r3.shipment_round_id = l3.shipment_round_id
-                                  WHERE l3.import_request_item_id = iri.import_request_item_id
-                                    AND r3.import_step = 'RECEIVED')), 0) AS received_lots,
-                   COALESCE(SUM((SELECT COUNT(*) FROM sales.shipment_lot l2
-                                  WHERE l2.import_request_item_id = iri.import_request_item_id)), 0) AS lots,
-                   COALESCE(BOOL_OR(ti.had_returned_lot), false) AS lot_returned,
-                   COALESCE(BOOL_OR(iri.closed_out_at IS NULL), false) AS open_line,
-                   COALESCE(SUM(COALESCE(w.wanted_qty, iri.qty)), 0) AS wanted_qty, -- less what was marked not delivered
-                   -- a blank IR unit is the deal line's own (a portal IR copies ti.unit, usually NULL). raw_unit is a price basis,
-                   -- never the quantity's unit: a line counted in pieces has ti.unit, or no unit text at all.
-                   COALESCE(BOOL_AND(NULLIF(btrim(iri.unit), '') IS NULL
-                                     OR (ti.unit_basis = 'PIECE'
-                                         AND regexp_replace(lower(btrim(iri.unit)), '^(pcs?|pieces?)$', 'แผ่น')
-                                             = regexp_replace(lower(COALESCE(NULLIF(btrim(ti.unit), ''), 'แผ่น')), '^(pcs?|pieces?)$', 'แผ่น'))), false) AS same_unit
-              FROM sales.import_request ir
-              JOIN sales.import_request_item iri ON iri.import_request_id = ir.import_request_id
-              LEFT JOIN sales.ticket_item ti ON ti.item_id = iri.ticket_item_id
-              LEFT JOIN sales.import_item_wanted w ON w.import_request_item_id = iri.import_request_item_id
-             WHERE ir.ticket_id = :t AND ir.status = 'ISSUED'
-             GROUP BY iri.ticket_item_id
-            """, Map.of("t", ticketId), rs -> {
-                if (rs.getObject("item_id") == null) { // an unlinked line still counts toward dealHasLots
-                    unlinked[0] |= rs.getBoolean("open_line"); // a closed-out one holds nothing
-                } else {
-                    byItem.put(rs.getLong("item_id"), new LineReceipt(rs.getBigDecimal("ir_qty"), rs.getBigDecimal("wanted_qty"), rs.getBigDecimal("on_rounds"), rs.getBigDecimal("arrived"), rs.getLong("received_lots"), rs.getBoolean("lot_returned"), rs.getBoolean("same_unit")));
-                }
-                if (rs.getLong("lots") > 0 || rs.getBoolean("lot_returned")) { // a returned last lot keeps the deal capped
-                    anyLots[0] = true;
-                }
-            });
-        return new LotReceipts(anyLots[0], byItem, unlinked[0]);
     }
 
     /** Validated ticket-status transition — the ONE way sales.ticket.status is written (ticket creation's INSERT
@@ -2971,20 +3273,21 @@ public class TicketRepository {
     /** One read of every downstream row an undo must not orphan. "Bid or split" = the bid path wrote its
      * BID_OUTCOME_RECORDED right AFTER the promotion event in the same transaction (DealPartyService#recordBidOutcome),
      * so an outcome recorded EARLIER on the deal does not count; or the deal is a split child (DEAL_SPLIT_FROM_PARENT)
-     * or has split children (a child with no kind counts as a split; only ADD_ON children are exempt: an undo
+     * or has split children not cancelled (a child with no kind counts as a split; only ADD_ON children are exempt: an undo
      * deletes only this deal's own ticket_item rows, never a quotation item an add-on reuses). "Manual stock decision" = a STOCK_RESERVED or
      * PROCUREMENT_SOURCE_DECIDED event after the (latest) promotion event, or the V208 latch; the confirmation's own
      * cover of จากสต็อก lines writes neither. */
     public UndoFacts undoConfirmationFacts(long ticketId) {
         return jdbc.queryForObject("""
             SELECT
-              (EXISTS(SELECT 1 FROM sales.ticket_event WHERE ticket_id = :t AND kind = 'BID_OUTCOME_RECORDED'
+              (EXISTS(SELECT 1 FROM sales.ticket_event e WHERE ticket_id = :t AND kind = 'BID_OUTCOME_RECORDED'
+                        AND NOT EXISTS(SELECT 1 FROM sales.bid_outcome o WHERE o.outcome_id = e.event_id AND o.undone_at IS NOT NULL)
                         AND event_id > COALESCE((SELECT MAX(event_id) FROM sales.ticket_event
                                                   WHERE ticket_id = :t AND kind = 'DEAL_PROMOTED_FROM_QUOTATION'), 0))
                OR EXISTS(SELECT 1 FROM sales.ticket_event WHERE ticket_id = :t AND kind = 'DEAL_SPLIT_FROM_PARENT')
                OR EXISTS(SELECT 1 FROM sales.ticket WHERE parent_ticket_id = :t
-                          AND COALESCE(child_kind, 'BID_SPLIT') = 'BID_SPLIT')) AS bid_or_split,
-              EXISTS(SELECT 1 FROM sales.deposit_notice WHERE ticket_id = :t AND status <> 'DRAFT') AS notice,
+                          AND COALESCE(child_kind, 'BID_SPLIT') = 'BID_SPLIT' AND lifecycle <> 'CANCELLED')) AS bid_or_split,
+              EXISTS(SELECT 1 FROM sales.deposit_notice WHERE ticket_id = :t AND status NOT IN ('DRAFT', 'CANCELLED')) AS notice,
               EXISTS(SELECT 1 FROM sales.payment_receipt WHERE ticket_id = :t
                       AND NOT (source = 'PRE_PORTAL' AND kind = 'DEPOSIT')) AS receipt,
               EXISTS(SELECT 1 FROM sales.payment_receipt r WHERE r.ticket_id = :t AND r.source = 'PRE_PORTAL'
@@ -3184,6 +3487,7 @@ public class TicketRepository {
     }
 
     public void deleteItems(long ticketId) {
+        deleteDraftRoundLines(ticketId);
         jdbc.update("DELETE FROM sales.ticket_item WHERE ticket_id = :t", Map.of("t", ticketId));
     }
 
@@ -3260,6 +3564,51 @@ public class TicketRepository {
         Boolean v = jdbc.queryForObject("SELECT pre_portal FROM sales.ticket WHERE ticket_id = :id",
             Map.of("id", ticketId), Boolean.class);
         return Boolean.TRUE.equals(v);
+    }
+
+    /**
+     * Was the deposit taken outside the portal? The pre_portal mark, or the policy a hand data move set (NOT_REQUIRED
+     * with the pre-portal reason), which may lack the mark. A real ไม่รับมัดจำ job carries a quotation reason: false.
+     */
+    public boolean depositTakenOutsidePortal(long ticketId) {
+        return Boolean.TRUE.equals(jdbc.queryForObject(
+            "SELECT " + outsideDepositSql("t") + " FROM sales.ticket t WHERE t.ticket_id = :id",
+            Map.of("id", ticketId), Boolean.class));
+    }
+
+    /** The one SQL test for {@link #depositTakenOutsidePortal}, for a ticket table or alias (never NULL). */
+    public static String outsideDepositSql(String alias) {
+        // The constant holds no quote characters.
+        return "(" + alias + ".pre_portal OR (" + alias + ".deposit_policy = 'NOT_REQUIRED' AND starts_with(COALESCE("
+            + alias + ".deposit_policy_reason, ''), '" + PRE_PORTAL_POLICY_REASON + "')))";
+    }
+
+    /** Does the deal already hold lines (copied from the quotation when the order was confirmed)? */
+    public boolean hasItems(long ticketId) {
+        return Boolean.TRUE.equals(jdbc.queryForObject(
+            "SELECT EXISTS (SELECT 1 FROM sales.ticket_item WHERE ticket_id = :id)", Map.of("id", ticketId), Boolean.class));
+    }
+
+    /** New deal line id by the quotation line it was copied from. */
+    public Map<Long, Long> itemIdByQuotationItem(long ticketId) {
+        Map<Long, Long> out = new java.util.HashMap<>();
+        jdbc.query("SELECT source_quotation_item_id, item_id FROM sales.ticket_item"
+            + " WHERE ticket_id = :t AND source_quotation_item_id IS NOT NULL", Map.of("t", ticketId),
+            rs -> { out.put(rs.getLong(1), rs.getLong(2)); });
+        return out;
+    }
+
+    /** The deal's direct quotations in status APPROVED, oldest first (the candidates for the automatic order confirm). */
+    public List<Long> approvedDirectQuotationIds(long ticketId) {
+        return jdbc.queryForList("SELECT quotation_id FROM sales.quotation WHERE ticket_id = :id AND origin = 'DEAL_DIRECT'"
+            + " AND doc_status = 'APPROVED' ORDER BY quotation_id", Map.of("id", ticketId), Long.class);
+    }
+
+    /** The customer accepted a pricing-request quotation (either writer) of this deal. */
+    public boolean hasAcceptedPricingQuotation(long ticketId) {
+        return Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS (SELECT 1 FROM sales.quotation WHERE ticket_id = :id"
+            + " AND doc_status = 'ACCEPTED' AND (origin = 'PRICING_REQUEST' OR (origin IS NULL AND pricing_request_id IS NOT NULL)))",
+            Map.of("id", ticketId), Boolean.class));
     }
 
     /** The deposit entered as pre-portal receipts (source PRE_PORTAL), for the cap against the quotation total. */
@@ -3462,17 +3811,41 @@ public class TicketRepository {
                 .addValue("currentId", currentPricingRequestId));
     }
 
+    /**
+     * The customer ordered from a price request on a deal that also carried a direct quotation (request #129): the
+     * lines typed on the deal before either, which no price request still standing names, are not part of that order. Closed the way
+     * {@link #closeOutDroppedChainItems} closes a dropped line, and for the same reason. The direct-quotation
+     * confirmation needs no twin: it replaces every line. {@code originalItemIds}: the lines the deal had before this
+     * confirmation wrote its own.
+     */
+    public int closeOutUnorderedPreliminaryItems(long ticketId, java.util.Collection<Long> originalItemIds) {
+        if (originalItemIds.isEmpty()) {
+            return 0;
+        }
+        return jdbc.update("""
+            UPDATE sales.ticket_item ti
+               SET qty = ti.qty_delivered, qty_not_delivered = 0
+             WHERE ti.ticket_id = :ticketId AND ti.item_id IN (:ids)
+               AND ti.qty IS DISTINCT FROM ti.qty_delivered
+               AND EXISTS (SELECT 1 FROM sales.quotation q WHERE q.ticket_id = :ticketId AND q.origin = 'DEAL_DIRECT')
+               AND NOT EXISTS (SELECT 1 FROM sales.pricing_request_item pri
+                                 JOIN sales.pricing_request pr ON pr.pricing_request_id = pri.pricing_request_id
+                                WHERE pri.source_ticket_item_id = ti.item_id AND pr.status <> 'CANCELLED')
+            """, Map.of("ticketId", ticketId, "ids", originalItemIds));
+    }
+
     /** Inserts a brand-new ticket_item row for a pricing_request_item that has NO sourceTicketItemId — a line added
-     * entirely within a customer-change revision, with no original ticket_item to reconcile against. */
+     * entirely within a customer-change revision, with no original ticket_item to reconcile against. {@code qtyUnit}
+     * (raw_unit) is set only when qty is not a piece count (boxes, metres); null leaves the IR prefill's แผ่น. */
     public long insertReconciledItem(long ticketId, String brand, String model, String color, String texture,
                                      String size, String factory, BigDecimal qty, BigDecimal qtySqm,
-                                     String unitBasis, BigDecimal qtyFromStock) {
+                                     String unitBasis, String qtyUnit, BigDecimal qtyFromStock) {
         return jdbc.queryForObject("""
             INSERT INTO sales.ticket_item
-                (ticket_id, brand, model, color, texture, size, factory, qty, qty_sqm, unit_basis,
+                (ticket_id, brand, model, color, texture, size, factory, qty, qty_sqm, unit_basis, raw_unit,
                  qty_from_stock, currency, sort_order)
             VALUES (:ticketId, :brand, :model, :color, :texture, :size, :factory, :qty, :qtySqm,
-                    :unitBasis, COALESCE(CAST(:qtyFromStock AS numeric), 0), 'THB',
+                    :unitBasis, :qtyUnit, COALESCE(CAST(:qtyFromStock AS numeric), 0), 'THB',
                     (SELECT COALESCE(MAX(sort_order), -1) + 1 FROM sales.ticket_item WHERE ticket_id = :ticketId))
             RETURNING item_id
             """,
@@ -3487,8 +3860,22 @@ public class TicketRepository {
                 .addValue("qty", qty)
                 .addValue("qtySqm", qtySqm)
                 .addValue("unitBasis", unitBasis)
+                .addValue("qtyUnit", qtyUnit)
                 .addValue("qtyFromStock", qtyFromStock),
             Long.class);
+    }
+
+    /** Gives an order line its line on the pricing request's accepted quotation (either engine), so a delivery round of
+     * it has a money value. No accepted line for it: the link is cleared. */
+    public void linkItemToPricingQuotationLine(long itemId, long pricingRequestItemId) {
+        jdbc.update("""
+            UPDATE sales.ticket_item SET source_quotation_item_id =
+                (SELECT qi.quotation_item_id FROM sales.quotation_item qi
+                   JOIN sales.quotation q ON q.quotation_id = qi.quotation_id
+                  WHERE qi.pricing_request_item_id = :prItem AND q.doc_status = 'ACCEPTED'
+                  ORDER BY qi.quotation_item_id DESC LIMIT 1)
+             WHERE item_id = :item
+            """, Map.of("item", itemId, "prItem", pricingRequestItemId));
     }
 
     // ── Deal tracking + activity (V83) ──────
@@ -3595,6 +3982,14 @@ public class TicketRepository {
                AND (SELECT COUNT(*) FROM sales.deal_party p WHERE p.ticket_id = :ticketId) = 1
             """, new MapSqlParameterSource().addValue("ticketId", ticketId).addValue("customerId", customerId)
                 .addValue("contactId", contactId));
+    }
+
+    /** A quotation the customer can have: past drafting and approval. */
+    public boolean hasQuotationOut(long ticketId) {
+        return Boolean.TRUE.equals(jdbc.queryForObject(
+            "SELECT EXISTS(SELECT 1 FROM sales.quotation WHERE ticket_id = :ticketId"
+                + " AND doc_status NOT IN ('DRAFT','CANCELLED','PENDING_APPROVAL','READY_TO_ISSUE'))",
+            Map.of("ticketId", ticketId), Boolean.class));
     }
 
     /**

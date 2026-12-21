@@ -26,7 +26,6 @@ import th.co.glr.hr.procurement.ProcurementRequests.RecordGoodsReceivedRequest;
 import th.co.glr.hr.procurement.ProcurementRequests.RecordShippingDetailRequest;
 import th.co.glr.hr.procurement.ProcurementRequests.RecordSupplierProformaRequest;
 import th.co.glr.hr.notification.NotificationRepository;
-import th.co.glr.hr.ticket.DealStage;
 import th.co.glr.hr.ticket.TicketRepository;
 import th.co.glr.hr.ticket.TicketService;
 import th.co.glr.hr.ticket.TicketSummaryDto;
@@ -79,11 +78,7 @@ public class ProcurementService {
             throw new ApiException(HttpStatus.CONFLICT,
                 "สร้างใบสั่งซื้อโรงงานได้เฉพาะคำขอราคาที่ลูกค้ายอมรับใบเสนอราคาแล้วเท่านั้น (ปัจจุบัน: " + summary.status() + ")");
         }
-        TicketSummaryDto ticket = requireTicketSummary(summary.ticketId());
-        if (!DealStage.PROCUREMENT.equals(ticket.salesStage())) {
-            throw new ApiException(HttpStatus.CONFLICT,
-                "สร้างใบสั่งซื้อโรงงานได้หลังจากออกคำขอนำเข้า (Import Request) แล้วเท่านั้น (สถานะงานปัจจุบัน: " + ticket.salesStage() + ")");
-        }
+        requireTicketSummary(summary.requireTicketId());
 
         long pricingCostingId = purchaseOrders.findApprovedPricingCostingId(pricingRequestId)
             .orElseThrow(() -> new ApiException(HttpStatus.CONFLICT,
@@ -107,7 +102,7 @@ public class ProcurementService {
             long poId = purchaseOrders.findOpenIdByFactory(pricingRequestId, factoryName).orElseGet(() -> {
                 Long factoryId = factoryItems.get(0).factoryId();
                 String currency = factoryItems.get(0).rawCurrency();
-                long created = purchaseOrders.insertPo(pricingRequestId, summary.ticketId(), factoryId, factoryName,
+                long created = purchaseOrders.insertPo(pricingRequestId, summary.requireTicketId(), factoryId, factoryName,
                     currency, clientRequestId, actor.id());
                 List<Long> costingItemIds = factoryItems.stream().map(CostingItemForPo::pricingCostingItemId).toList();
                 int inserted = purchaseOrders.insertItems(created, pricingRequestId, costingItemIds);
@@ -119,7 +114,7 @@ public class ProcurementService {
                         "สร้างรายการใบสั่งซื้อโรงงานไม่ครบถ้วน — กรุณาลองใหม่");
                 }
                 purchaseOrders.recalcTotal(created);
-                pricingRequests.addEvent(pricingRequestId, summary.ticketId(), actor.id(), actor.name(),
+                pricingRequests.addEvent(pricingRequestId, summary.requireTicketId(), actor.id(), actor.name(),
                     PricingRequestEventKind.FACTORY_PO_CREATED, summary.status(), summary.status(),
                     "สร้างใบสั่งซื้อโรงงาน " + factoryName, null);
                 return created;

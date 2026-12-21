@@ -43,6 +43,19 @@ class CommissionRecordedFlagIntegrationTest extends AbstractPostgresIntegrationT
         insertSaleCommission(ticketId, CommissionStatus.SUBMITTED);
 
         assertThat(commissionRecordedOf(ticketId)).isTrue();
+        assertThat(commissions.hasActiveCommissionForTicket(ticketId)).isTrue();
+    }
+
+    /** A line from the pre-ERP sheets, linked to its job for display, is not the job's live line: the job can
+     * still get its own line and its owner can still move. */
+    @Test
+    void linkedPreErpLine_isNotTheJobsLiveLine() {
+        long ticketId = closedPaidDeal();
+        insertSaleCommission(ticketId, CommissionStatus.APPROVED, "PRE_ERP_PAPER_APPROVAL");
+
+        assertThat(commissionRecordedOf(ticketId)).isFalse();
+        assertThat(commissions.hasActiveCommissionForTicket(ticketId)).isFalse();
+        assertThat(tickets.hasAnyCommissionRecord(ticketId)).isFalse();
     }
 
     private boolean commissionRecordedOf(long ticketId) {
@@ -65,14 +78,14 @@ class CommissionRecordedFlagIntegrationTest extends AbstractPostgresIntegrationT
 
     /** V102's chk_invoice_details_evidence_present requires every row to carry either a real attachment or a
      * closed-vocabulary evidence_provenance. */
-    private long insertInvoice() {
+    private long insertInvoice(String provenance) {
         String invoiceNumber = "COMMFLAG-" + System.nanoTime();
         return jdbc.queryForObject("""
             INSERT INTO sales.invoice_details (invoice_number, invoice_date, gross_amount, evidence_provenance)
-            VALUES (:invoiceNumber, CURRENT_DATE, 1000.00, 'PRE_ERP_PAPER_APPROVAL')
+            VALUES (:invoiceNumber, CURRENT_DATE, 1000.00, :provenance)
             RETURNING invoice_id
             """,
-            new MapSqlParameterSource().addValue("invoiceNumber", invoiceNumber),
+            new MapSqlParameterSource().addValue("invoiceNumber", invoiceNumber).addValue("provenance", provenance),
             Long.class);
     }
 
@@ -80,7 +93,11 @@ class CommissionRecordedFlagIntegrationTest extends AbstractPostgresIntegrationT
      * the application (VOID) can still be fixtured, and so REJECTED/APPROVED don't need to be walked through the
      * real manager/CEO approval chain just to set up a read-only assertion. */
     private long insertSaleCommission(long ticketId, String status) {
-        long invoiceId = insertInvoice();
+        return insertSaleCommission(ticketId, status, "UAT_SEED");
+    }
+
+    private long insertSaleCommission(long ticketId, String status, String provenance) {
+        long invoiceId = insertInvoice(provenance);
         return jdbc.queryForObject("""
             INSERT INTO sales.commission_record
                 (invoice_id, source_ticket_id, sales_rep_id, submitted_by_id, kind, status,

@@ -31,14 +31,14 @@ import th.co.glr.hr.pricingrequest.PricingRequestRequests.UpdatePricingRequestRe
 @Repository
 public class PricingRequestRepository {
     private static final String SUMMARY_SELECT = """
-        SELECT pr.*, t.code AS ticket_code, t.title AS ticket_title, t.created_by AS ticket_created_by, t.keyed_by AS ticket_keyed_by,
+        SELECT pr.*, t.code AS ticket_code, t.title AS ticket_title, COALESCE(t.created_by, pr.requested_by) AS ticket_created_by, t.keyed_by AS ticket_keyed_by,
                p.name AS project_name, t.customer_name, t.customer_id, t.status AS ticket_status, t.payment_status AS ticket_payment_status,
                er.first_name_th AS requested_by_first_name_th, er.last_name_th AS requested_by_last_name_th,
                ei.first_name_th AS assigned_import_first_name_th, ei.last_name_th AS assigned_import_last_name_th,
                (SELECT COUNT(*) FROM sales.pricing_request_item i
                  WHERE i.pricing_request_id = pr.pricing_request_id) AS item_count
           FROM sales.pricing_request pr
-          JOIN sales.ticket t ON t.ticket_id = pr.ticket_id
+          LEFT JOIN sales.ticket t ON t.ticket_id = pr.ticket_id
           LEFT JOIN customers.project p ON p.project_id = t.project_id
           JOIN hr.employee er ON er.employee_id = pr.requested_by
           LEFT JOIN hr.employee ei ON ei.employee_id = pr.assigned_import_id
@@ -70,7 +70,7 @@ public class PricingRequestRepository {
         return "PCR-" + Year.now() + "-" + String.format("%04d", seq);
     }
 
-    public long create(long ticketId, String requestCode, CreatePricingRequestRequest request, long actorId) {
+    public long create(Long ticketId, String requestCode, CreatePricingRequestRequest request, long actorId) {
         String targetCurrency = normalizeCurrency(request.targetCurrency());
         List<Long> ids = jdbc.query("""
             INSERT INTO sales.pricing_request
@@ -78,13 +78,13 @@ public class PricingRequestRepository {
                  status, requested_by, required_date, customer_target_price, target_currency, note,
                  client_request_id, payment_term_mode, credit_days, validity_days,
                  printed_by_display_id, sales_rep_display_id, dept_code, unit_code,
-                 omit_contact_honorific)
+                 omit_contact_honorific, party_id)
             VALUES
                 (:requestCode, :ticketId, :recipientType, :recipientContactId, :recipientLabel,
                  'DRAFT', :requestedBy, :requiredDate, :customerTargetPrice, :targetCurrency, :note,
                  CAST(:clientRequestId AS uuid), :paymentTermMode, :creditDays, :validityDays,
                  :printedByDisplayId, :salesRepDisplayId, :deptCode, :unitCode,
-                 :omitContactHonorific)
+                 :omitContactHonorific, :partyId)
             ON CONFLICT (requested_by, client_request_id)
             WHERE client_request_id IS NOT NULL
             DO NOTHING
@@ -97,6 +97,7 @@ public class PricingRequestRepository {
                 .addValue("recipientContactId", request.recipientContactId())
                 .addValue("recipientLabel", request.recipientLabel())
                 .addValue("requestedBy", actorId)
+                .addValue("partyId", request.partyId())
                 .addValue("requiredDate", request.requiredDate())
                 .addValue("customerTargetPrice", request.customerTargetPrice())
                 .addValue("targetCurrency", targetCurrency)
@@ -206,6 +207,67 @@ public class PricingRequestRepository {
                  :leadTimeMinDays, :leadTimeMaxDays, :originCountryOther, :stockSource,
                  :requestedCurrency, :requestedPriceUnitBasis)
             """, batch);
+    }
+
+    /** Import/CEO line correction: UPDATE one line in place so its id (and every FK into it) survives. Identity and
+     * routing columns (source/product/variant, stock_source, sort_order, catalog snapshot) are left as they are.
+     * Returns false when the line is not on this request. */
+    public boolean updateItemInPlace(long pricingRequestId, long itemId, PricingRequestItemRequest item) {
+        return jdbc.update("""
+            UPDATE sales.pricing_request_item
+               SET brand = :brand, model = :model, product_description = :productDescription,
+                   color = :color, texture = :texture, size = :size,
+                   requested_qty = :requestedQty, requested_qty_sqm = :requestedQtySqm,
+                   requested_unit = :requestedUnit, requested_unit_basis = :requestedUnitBasis,
+                   quantity_type = :quantityType, target_delivery_date = :targetDeliveryDate,
+                   delivery_location = :deliveryLocation, special_requirement = :specialRequirement,
+                   product_code = :productCode, thickness_mm = :thicknessMm, sqm_per_piece = :sqmPerPiece,
+                   quantity_mode = :quantityMode, area_sqm = :areaSqm, pieces_input = :piecesInput,
+                   wastage_mode = :wastageMode, wastage_value = :wastageValue,
+                   pieces_per_box = :piecesPerBox, sqm_per_box = :sqmPerBox,
+                   pieces_before_wastage = :piecesBeforeWastage, pieces_after_wastage = :piecesAfterWastage,
+                   boxes = :boxes, round_to_full_box = :roundToFullBox, origin_country = :originCountry,
+                   lead_time_min_days = :leadTimeMinDays, lead_time_max_days = :leadTimeMaxDays,
+                   origin_country_other = :originCountryOther,
+                   requested_currency = :requestedCurrency, requested_price_unit_basis = :requestedPriceUnitBasis
+             WHERE pricing_request_item_id = :itemId AND pricing_request_id = :id
+            """,
+            new MapSqlParameterSource()
+                .addValue("id", pricingRequestId).addValue("itemId", itemId)
+                .addValue("brand", item.brand()).addValue("model", item.model())
+                .addValue("productDescription", item.productDescription())
+                .addValue("color", item.color()).addValue("texture", item.texture())
+                .addValue("size", item.size())
+                .addValue("requestedQty", item.requestedQty()).addValue("requestedQtySqm", item.requestedQtySqm())
+                .addValue("requestedUnit", item.requestedUnit())
+                .addValue("requestedUnitBasis", item.requestedUnitBasis())
+                .addValue("quantityType", item.quantityType())
+                .addValue("targetDeliveryDate", item.targetDeliveryDate())
+                .addValue("deliveryLocation", item.deliveryLocation())
+                .addValue("specialRequirement", item.specialRequirement())
+                .addValue("productCode", item.productCode()).addValue("thicknessMm", item.thicknessMm())
+                .addValue("sqmPerPiece", item.sqmPerPiece()).addValue("quantityMode", item.quantityMode())
+                .addValue("areaSqm", item.areaSqm()).addValue("piecesInput", item.piecesInput())
+                .addValue("wastageMode", item.wastageMode()).addValue("wastageValue", item.wastageValue())
+                .addValue("piecesPerBox", item.piecesPerBox()).addValue("sqmPerBox", item.sqmPerBox())
+                .addValue("piecesBeforeWastage", item.piecesBeforeWastage())
+                .addValue("piecesAfterWastage", item.piecesAfterWastage())
+                .addValue("boxes", item.boxes())
+                .addValue("roundToFullBox", item.roundToFullBox() == null || item.roundToFullBox())
+                .addValue("originCountry", item.originCountry())
+                .addValue("leadTimeMinDays", item.leadTimeMinDays())
+                .addValue("leadTimeMaxDays", item.leadTimeMaxDays())
+                .addValue("originCountryOther", item.originCountryOther())
+                .addValue("requestedCurrency", item.requestedCurrency())
+                .addValue("requestedPriceUnitBasis", item.requestedPriceUnitBasis())) == 1;
+    }
+
+    /** Bumps updated_at only while the request is still in one of {@code statuses}; 0 rows = someone moved it. */
+    public boolean touchWhileIn(long id, java.util.Collection<String> statuses) {
+        return jdbc.update("""
+            UPDATE sales.pricing_request SET updated_at = now()
+             WHERE pricing_request_id = :id AND status IN (:statuses)
+            """, new MapSqlParameterSource().addValue("id", id).addValue("statuses", statuses)) == 1;
     }
 
     /** Compare-and-set status transition. Returns the rowcount (0 or 1); the caller (service) must throw a 409 when
@@ -356,13 +418,13 @@ public class PricingRequestRepository {
                  parent_pricing_request_id, root_pricing_request_id, revision_no, revision_reason,
                  client_request_id, payment_term_mode, credit_days, validity_days,
                  printed_by_display_id, sales_rep_display_id, dept_code, unit_code,
-                 omit_contact_honorific)
+                 omit_contact_honorific, party_id)
             VALUES
                 (:requestCode, :ticketId, :recipientType, :recipientContactId, :recipientLabel,
                  'DRAFT', :requestedBy, :requiredDate, :customerTargetPrice, :targetCurrency, :note,
                  :parentId, :rootId, :revisionNo, :revisionReason, CAST(:clientRequestId AS uuid),
                  :paymentTermMode, :creditDays, :validityDays, :printedByDisplayId,
-                 :salesRepDisplayId, :deptCode, :unitCode, :omitContactHonorific)
+                 :salesRepDisplayId, :deptCode, :unitCode, :omitContactHonorific, :partyId)
             ON CONFLICT (requested_by, client_request_id)
             WHERE client_request_id IS NOT NULL
             DO NOTHING
@@ -380,6 +442,7 @@ public class PricingRequestRepository {
                 .addValue("targetCurrency", targetCurrency)
                 .addValue("note", request.note())
                 .addValue("parentId", parent.id())
+                .addValue("partyId", parent.partyId()) // a revision is for the same contractor
                 .addValue("rootId", rootId)
                 .addValue("revisionNo", nextRevision)
                 .addValue("revisionReason", request.revisionReason())
@@ -404,6 +467,19 @@ public class PricingRequestRepository {
         long pricingRequestId = ids.get(0);
         replaceItems(pricingRequestId, request.items());
         return pricingRequestId;
+    }
+
+    /** The contractor a request may name (V281), read here because this package never calls the deal party one. */
+    public record RequestParty(long customerId, String customerName, String role, String status) {}
+
+    public Optional<RequestParty> findParty(long ticketId, long partyId) {
+        return jdbc.query("""
+            SELECT p.customer_id, c.name, p.role, p.status
+              FROM sales.deal_party p JOIN customers.customer c ON c.customer_id = p.customer_id
+             WHERE p.party_id = :partyId AND p.ticket_id = :ticketId
+            """, Map.of("partyId", partyId, "ticketId", ticketId),
+            (rs, rowNum) -> new RequestParty(rs.getLong("customer_id"), rs.getString("name"),
+                rs.getString("role"), rs.getString("status"))).stream().findFirst();
     }
 
     public Optional<Long> findRootPricingRequestId(long pricingRequestId) {
@@ -470,7 +546,7 @@ public class PricingRequestRepository {
         return rows;
     }
 
-    public void addEvent(long pricingRequestId, long ticketId, Long actorId, String actorName,
+    public void addEvent(long pricingRequestId, Long ticketId, Long actorId, String actorName,
                          String eventKind, String fromStatus, String toStatus, String message,
                          String metadataJson) {
         jdbc.update("""
@@ -840,16 +916,18 @@ public class PricingRequestRepository {
             params.addValue("assignedImportId", assignedImportId);
         }
         if (createdByFilter != null) {
-            sql.append(" AND (t.created_by = :createdByFilter OR t.keyed_by = :createdByFilter) ");
+            sql.append(" AND (t.created_by = :createdByFilter OR t.keyed_by = :createdByFilter"
+                + " OR (pr.ticket_id IS NULL AND pr.requested_by = :createdByFilter)) ");
             params.addValue("createdByFilter", createdByFilter);
         }
         if (activeDealsOnly) {
-            sql.append(" AND t.lifecycle = 'ACTIVE' ");
+            sql.append(" AND (pr.ticket_id IS NULL OR t.lifecycle = 'ACTIVE') ");
         }
         // A DRAFT is the owning rep's private scratchpad (see PricingRequestService's class Javadoc) — it must never
         // surface in any list for anyone else, no matter what status/assignedImportId/createdByFilter/activeDealsOnly
         // the caller passed.
-        sql.append(" AND (pr.status <> 'DRAFT' OR :draftOversight = TRUE OR t.created_by = :draftOwnerId OR t.keyed_by = :draftOwnerId) ");
+        sql.append(" AND (pr.status <> 'DRAFT' OR :draftOversight = TRUE OR t.created_by = :draftOwnerId OR t.keyed_by = :draftOwnerId"
+            + " OR (pr.ticket_id IS NULL AND pr.requested_by = :draftOwnerId)) ");
         params.addValue("draftOversight", draftOversight);
         params.addValue("draftOwnerId", draftOwnerId);
         sql.append(" ORDER BY pr.created_at DESC, pr.pricing_request_id DESC ");
@@ -861,6 +939,26 @@ public class PricingRequestRepository {
             SUMMARY_SELECT + " WHERE pr.ticket_id = :ticketId ORDER BY pr.created_at DESC, pr.pricing_request_id DESC",
             Map.of("ticketId", ticketId),
             (rs, rowNum) -> mapSummary(rs));
+    }
+
+    /** Ties a request with no job (V283), and every revision in its chain, to a job; its events follow. Returns
+     * the rows linked, 0 when the request already has a job. */
+    public int linkToTicket(long pricingRequestId, long ticketId, Long partyId) {
+        Long rootId = findRootPricingRequestId(pricingRequestId).orElse(pricingRequestId);
+        int rows = jdbc.update("""
+            UPDATE sales.pricing_request
+               SET ticket_id = :ticketId, party_id = :partyId, updated_at = now()
+             WHERE ticket_id IS NULL
+               AND (pricing_request_id = :rootId OR root_pricing_request_id = :rootId)
+            """, new MapSqlParameterSource().addValue("ticketId", ticketId).addValue("partyId", partyId)
+                .addValue("rootId", rootId));
+        jdbc.update("""
+            UPDATE sales.pricing_request_event e SET ticket_id = :ticketId
+              FROM sales.pricing_request pr
+             WHERE e.pricing_request_id = pr.pricing_request_id AND e.ticket_id IS NULL
+               AND pr.ticket_id = :ticketId
+            """, Map.of("ticketId", ticketId));
+        return rows;
     }
 
     public List<Long> findOpenIdsForTicket(long ticketId) {
@@ -977,7 +1075,7 @@ public class PricingRequestRepository {
             UPDATE sales.quotation
                SET doc_status = 'SUPERSEDED'
              WHERE pricing_request_id = :pricingRequestId
-               AND doc_status IN ('DRAFT', 'ISSUED', 'READY_TO_ISSUE', 'SENT', 'REVISION_REQUESTED')
+               AND doc_status IN ('DRAFT', 'PENDING_APPROVAL', 'ISSUED', 'READY_TO_ISSUE', 'SENT', 'REVISION_REQUESTED')
             """, Map.of("pricingRequestId", pricingRequestId));
     }
 
@@ -1255,7 +1353,7 @@ public class PricingRequestRepository {
         return new PricingRequestSummaryDto(
             rs.getLong("pricing_request_id"),
             rs.getString("request_code"),
-            rs.getLong("ticket_id"),
+            nullableLong(rs, "ticket_id"),
             rs.getString("ticket_code"),
             rs.getString("project_name"),
             rs.getString("customer_name"),
@@ -1294,7 +1392,8 @@ public class PricingRequestRepository {
             nullableLong(rs, "customer_id"),
             rs.getString("ticket_status"),
             rs.getString("ticket_payment_status"),
-            nullableLong(rs, "ticket_keyed_by")
+            nullableLong(rs, "ticket_keyed_by"),
+            nullableLong(rs, "party_id")
         );
     }
 
@@ -1388,7 +1487,7 @@ public class PricingRequestRepository {
         return new PricingRequestEventDto(
             rs.getLong("pricing_request_event_id"),
             rs.getLong("pricing_request_id"),
-            rs.getLong("ticket_id"),
+            nullableLong(rs, "ticket_id"),
             actorId,
             rs.getString("actor_name"),
             rs.getString("event_kind"),
