@@ -185,7 +185,7 @@ public class PayslipRenderer {
 
             // --- Notes --------------------------------------------------------------------
             // Wrapped: PDFBox draws past the page edge without complaining, and text off the edge is gone.
-            List<String> notes = notes(line, period);
+            List<String> notes = notes(line);
             if (!notes.isEmpty()) {
                 pdf.textAt(regular, 9, left, "หมายเหตุ");
                 pdf.moveTo(pdf.cursorY() - 12f);
@@ -206,7 +206,7 @@ public class PayslipRenderer {
     /** What the employee reads under หมายเหตุ: short Thai lines. The stored calculation note is the calculator's own
      * English working note, kept for HR, so only the parts that matter to the employee are said here. A note the
      * calculator did not write (an imported month) is printed as it is. */
-    static List<String> notes(PayrollLineDto line, PayrollPeriodDto period) {
+    static List<String> notes(PayrollLineDto line) {
         List<String> notes = new ArrayList<>();
         String stored = line.calculationNote() == null ? "" : line.calculationNote().trim();
         if (stored.startsWith("Classified per-component withholding") || stored.startsWith("ป.96/2543 withholding")) {
@@ -221,15 +221,6 @@ public class PayslipRenderer {
             }
         } else if (!stored.isEmpty()) {
             notes.add(stored);
-        }
-        // More tax remitted this year than the year is assessed at. The amount is never printed (owner's rule). Before
-        // December it is an estimate later periods can still absorb; December is final, and names both forms because
-        // the employee's other income is unknown here.
-        if (line.excessWithheldToDate() != null && line.excessWithheldToDate().signum() != 0) {
-            boolean finalPeriodOfYear = period.payrollMonth() != null && period.payrollMonth().getMonthValue() >= 12;
-            notes.add(finalPeriodOfYear
-                ? "ภาษีเดือนธันวาคมเป็นการปรับยอดปลายปี พนักงานยังต้องยื่น ภ.ง.ด.90 หรือ ภ.ง.ด.91 ด้วยตนเอง"
-                : "ภาษีงวดนี้เป็นยอดประมาณการ อาจเปลี่ยนตามเงินได้และค่าลดหย่อน");
         }
         return notes;
     }
