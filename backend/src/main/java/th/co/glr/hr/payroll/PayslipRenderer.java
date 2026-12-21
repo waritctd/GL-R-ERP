@@ -219,9 +219,6 @@ public class PayslipRenderer {
             if (stored.contains("Withholding tax overridden by HR")) {
                 notes.add("ภาษีงวดนี้ฝ่ายบุคคลเป็นผู้กำหนด");
             }
-            if (stored.contains("Net set to the amount actually transferred")) {
-                notes.add("เงินรับสุทธิแสดงตามยอดที่โอนจริง ส่วนต่างจ่ายคืนแยกแล้ว");
-            }
         } else if (!stored.isEmpty()) {
             notes.add(stored);
         }
