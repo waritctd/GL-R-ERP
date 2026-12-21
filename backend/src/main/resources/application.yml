@@ -244,7 +244,7 @@ app:
     # A PNG, as a file path or classpath: resource.
     signature-location: ${APP_SALARY_SIGNATURE:}
     # The company stamp printed under the signature on the salary certificate, a PNG like the signature.
-    # Without it the certificate has no stamp.
+    # Without it no salary certificate is issued.
     stamp-location: ${APP_SALARY_STAMP:}
   payroll:
     # Employer registration constants stamped into the statutory export files (KBank PCT, PND1,

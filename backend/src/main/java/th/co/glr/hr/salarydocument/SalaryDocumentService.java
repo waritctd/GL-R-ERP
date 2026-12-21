@@ -78,6 +78,9 @@ public class SalaryDocumentService {
         if (signatory.signature().isEmpty() || signatory.name(lang).isBlank()) {
             throw refused("ระบบยังไม่ได้ตั้งค่าผู้ลงนาม กรุณาติดต่อ HR");
         }
+        if (signatory.stamp().isEmpty()) {
+            throw refused("ระบบยังไม่ได้ตั้งค่าตราประทับบริษัท กรุณาติดต่อ HR");
+        }
         // The letter says the person IS employed and states a monthly base salary, so anyone it would be untrue
         // of is refused.
         if (!row.active()) {
