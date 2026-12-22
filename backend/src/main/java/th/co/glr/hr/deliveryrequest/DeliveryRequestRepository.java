@@ -218,7 +218,7 @@ public class DeliveryRequestRepository {
     public record RowFacts(String quotationNumber, String irNumber, int irCount, String irAll, String itemName, BigDecimal itemQty,
                            int itemCount, String note, long repId, String repName, Long keyedById, String keyedByName,
                            java.time.LocalDate shipDate, boolean voidedBefore, Long pendingSlipId, Long confirmedSlipId,
-                           Long invoiceSlipId, boolean hasDeposit, String depositNumber) {
+                           Long invoiceSlipId, boolean hasDeposit, String depositNumber, boolean invoiceSlipPending) {
         public boolean isRep(long id) {
             return repId == id || (keyedById != null && keyedById == id);
         }
@@ -249,6 +249,8 @@ public class DeliveryRequestRepository {
                    (SELECT MAX(s.slip_id) FROM sales.payment_slip s WHERE s.ticket_id = t.ticket_id AND s.status = 'CONFIRMED') AS confirmed_slip,
                    (SELECT MAX(s.slip_id) FROM sales.payment_slip s WHERE s.ticket_id = t.ticket_id AND s.status IN ('PENDING', 'CONFIRMED')
                        AND s.source_invoice_number = r.invoice_number) AS invoice_slip,
+                   EXISTS (SELECT 1 FROM sales.payment_slip s WHERE s.ticket_id = t.ticket_id AND s.status = 'PENDING'
+                       AND s.source_invoice_number = r.invoice_number) AS invoice_slip_pending,
                    (d.deposit_notice_id IS NOT NULL
                      OR EXISTS (SELECT 1 FROM sales.payment_receipt pr WHERE pr.ticket_id = t.ticket_id AND pr.source = 'PRE_PORTAL')) AS has_deposit,
                    d.ai_number
@@ -277,7 +279,8 @@ public class DeliveryRequestRepository {
                     rs.getLong("created_by"), rs.getString("rep_name"), rs.getObject("keyed_by", Long.class), rs.getString("keyed_name"),
                     rs.getObject("ship_date", java.time.LocalDate.class), rs.getBoolean("voided_before"),
                     rs.getObject("pending_slip", Long.class), rs.getObject("confirmed_slip", Long.class),
-                    rs.getObject("invoice_slip", Long.class), rs.getBoolean("has_deposit"), rs.getString("ai_number"))));
+                    rs.getObject("invoice_slip", Long.class), rs.getBoolean("has_deposit"), rs.getString("ai_number"),
+                    rs.getBoolean("invoice_slip_pending"))));
         return out;
     }
 
@@ -847,6 +850,12 @@ public class DeliveryRequestRepository {
                 .addValue("date", date).addValue("total", total).addValue("rec", recorded)
                 .addValue("receipt", receiptId).addValue("att", attachmentId).addValue("deltas", expectedDeltasJson)
                 .addValue("ps", paymentState)) == 1;
+    }
+
+    /** Corrects a confirmed invoice's total; false when the round is not INVOICED. */
+    public boolean setInvoiceTotal(long id, BigDecimal total) {
+        return jdbc.update("UPDATE sales.delivery_request SET invoice_total = :total WHERE delivery_request_id = :id AND status = 'INVOICED'",
+            Map.of("id", id, "total", total)) == 1;
     }
 
     /** How many invoices have been voided on this order, read off the event each void writes. A void of any round counts:

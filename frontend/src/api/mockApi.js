@@ -5468,6 +5468,9 @@ function mockInvoicePage({ q, repId } = {}) {
       invoiceNumber: round.invoice.number, invoiceDate: round.invoice.date, attachmentId: file?.id ?? null, fileName: file?.fileName ?? null,
       invoiceTotal: round.invoice.total, recordedAmount: warehouse ? null : round.invoice.recordedAmount ?? null, paymentState: round.invoice.paymentState ?? null, invoicedAt: round.invoice.invoicedAt,
       canVoid: holder && mockMayVoidHere(user, ticket) && mockVoidBlock(round) == null,
+      // The mock has no round values, so no expected total (RoundValueRepository).
+      canEditTotal: holder && (ticket.lifecycle ?? 'ACTIVE') === 'ACTIVE' && !mockRecordedMoney(round), expected: null,
+      slipPending: slipOf(round, ['PENDING'], round.invoice.number) != null,
       hasPaymentProof: mockAttachments.some((a) => a.deliveryRequestId === round.id && a.attachType === 'PAYMENT_PROOF'
         && (!round.forwardedAt || a.uploadedAt >= round.forwardedAt)),
       invoiceIssuance: mockInvoiceVoids(ticket),
@@ -5479,6 +5482,17 @@ function mockInvoicePage({ q, repId } = {}) {
     .map((row) => ({ ...row, facts: { ...row.facts, taxId, branch } }))).reverse();
   return { waiting, issued, cancelled };
 }
+
+// DeliveryRequestService#validInvoiceTotal: 0.00 is real (the deposit covers the round in full).
+function mockInvoiceTotal(value) {
+  const raw = value == null || value === '' ? NaN : Number(value);
+  if (!(raw >= 0) || raw > 999999999999 || Math.abs(raw * 100 - Math.round(raw * 100)) > 1e-6) {
+    fail('ยอดรวมใบกำกับต้องไม่ติดลบ และไม่เกิน 2 ตำแหน่งทศนิยม', 400);
+  }
+  return moneyValue(raw);
+}
+
+const mockRecordedMoney = (round) => round.invoice.receiptId != null || Number(round.invoice.recordedAmount) > 0;
 
 function mockVoidBlock(round) {
   if ((findTicketRaw(round.ticketId).lifecycle ?? 'ACTIVE') !== 'ACTIVE') return 'งานนี้ไม่ได้เปิดอยู่ จึงยกเลิกใบกำกับไม่ได้';
@@ -20689,9 +20703,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       const number = String(body?.invoiceNumber ?? '').trim();
       if (!number || number.length > 60) fail('ระบุเลขที่ใบกำกับ (ไม่เกิน 60 ตัวอักษร)', 400);
       if (!body?.invoiceDate || body.invoiceDate > mockTodayIso()) fail('วันที่ใบกำกับต้องไม่เป็นวันในอนาคต', 400);
-      const raw = Number(body?.total);
-      if (!(raw > 0) || Math.abs(raw * 100 - Math.round(raw * 100)) > 1e-6) fail('ยอดรวมใบกำกับต้องมากกว่า 0 และไม่เกิน 2 ตำแหน่งทศนิยม', 400);
-      const total = moneyValue(raw);
+      const total = mockInvoiceTotal(body?.total);
       const file = mockAttachments.find((a) => a.deliveryRequestId === round.id && a.attachType === 'INVOICE'
         && (!round.forwardedAt || a.uploadedAt >= round.forwardedAt));
       if (!file) fail('แนบไฟล์ใบกำกับภาษีก่อนยืนยัน', 409);
@@ -20813,6 +20825,38 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
         ...db.users.filter((u) => ['account', 'sales_manager'].includes(u.role) && u.active).map((u) => u.id),
       ].filter((id) => id != null && id !== user.id));
       told.forEach((id) => addNotification(id, ticket.id, ticket.code, 'TAX_INVOICE_VOIDED', message, `/tickets/${ticket.id}?tab=ship`));
+      return delay({ round: mockRoundDto(round, ticket, user) });
+    },
+    // DeliveryRequestService#editInvoiceTotal: the void's people; only the total changes, and the invoice's waiting slip follows it.
+    async editInvoiceTotal(rid, body = {}) {
+      const user = requireSession();
+      if (user.role === 'import') fail(MOCK_IMPORT_CANNOT_ISSUE, 403);
+      const round = mockRoundOf(rid);
+      const ticket = findTicketRaw(round.ticketId);
+      if (!mockMayVoidHere(user, ticket)) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
+      if (round.status !== 'INVOICED') fail('คำขอนี้ไม่ได้อยู่ในสถานะออกใบกำกับแล้ว', 409);
+      if ((ticket.lifecycle ?? 'ACTIVE') !== 'ACTIVE') fail('งานนี้ไม่ได้เปิดอยู่ จึงแก้ยอดใบกำกับไม่ได้', 409);
+      const total = mockInvoiceTotal(body?.total);
+      const reason = String(body?.reason ?? '').trim();
+      if (!reason || reason.length > 500) fail('ระบุเหตุผล (ไม่เกิน 500 ตัวอักษร)', 400);
+      const { number, total: old } = round.invoice;
+      if (total !== old) {
+        if (mockRecordedMoney(round)) fail('ใบกำกับนี้บันทึกรับเงินแล้ว แก้ยอดไม่ได้ ใช้ยกเลิกใบกำกับแทน', 409);
+        const invoicedAfter = mockDeliveryRequests.filter((r) => r.ticketId === ticket.id && r.status === 'INVOICED')
+          .reduce((sum, r) => sum + r.invoice.total, 0) - old + total;
+        const cap = documentAmount(ticket);
+        if (cap > 0 && invoicedAfter > cap + 1) {
+          fail(`ยอดใบกำกับรวมของออเดอร์นี้เกินมูลค่างาน ออกใบกำกับได้อีกไม่เกิน ฿${mockBaht(mockInvoiceable(ticket))}`, 400);
+        }
+        round.invoice.total = total;
+        const owed = payableAmount(ticket) - sumPaid(ticket.id);
+        const amount = moneyValue(Math.min(total, owed));
+        mockSlips.filter((s) => s.ticketId === ticket.id && s.sourceInvoiceNumber === number && s.status === 'PENDING')
+          .forEach((s) => { if (amount > 0) s.amount = amount; else s.status = 'WITHDRAWN'; });
+        mockDocCorrection(round, ticket, user, reason, `แก้ยอดใบกำกับ ${number}`);
+        pushEvent(ticket, user, 'TAX_INVOICE_CONFIRMED', null, null,
+          `แก้ยอดใบกำกับ ${number} จาก ${mockBaht(old)} เป็น ${mockBaht(total)} บาท · ${reason}`);
+      }
       return delay({ round: mockRoundDto(round, ticket, user) });
     },
     // DeliveryRequestService#sendBackForwarded: the issuer only, FORWARDED to RETURNED with a reason; nothing is cleared.

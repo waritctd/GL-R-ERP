@@ -11,6 +11,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
 import th.co.glr.hr.attachment.AttachmentRepository;
 import th.co.glr.hr.attachment.FileStorageService;
+import th.co.glr.hr.audit.AuditService;
 import th.co.glr.hr.auth.DealEntryAccess;
 import th.co.glr.hr.auth.EmployeeAuthRepository;
 import th.co.glr.hr.auth.OversightReader;
@@ -91,6 +92,7 @@ public class DeliveryRequestService {
     private final RemainingInvoiceService remainingInvoices;
     private final ImportRequestService importRequests;
     private final PaymentSlipService paymentSlips;
+    private final AuditService audit;
 
     public DeliveryRequestService(DeliveryRequestRepository rounds, TicketRepository tickets, TicketService ticketService,
                                   NotificationRepository notifications, AttachmentRepository attachments,
@@ -98,8 +100,10 @@ public class DeliveryRequestService {
                                   DealQuotationService quotations, DepositNoticeService depositNotices,
                                   RemainingInvoiceService remainingInvoices, ImportRequestService importRequests,
                                   PrePortal prePortal,
-                                  PaymentSlipService paymentSlips) {
+                                  PaymentSlipService paymentSlips,
+                                  AuditService audit) {
         this.paymentSlips = paymentSlips;
+        this.audit = audit;
         this.rounds = rounds;
         this.tickets = tickets;
         this.ticketService = ticketService;
@@ -1754,12 +1758,7 @@ public class DeliveryRequestService {
         if (request.invoiceDate() == null || request.invoiceDate().isAfter(today)) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "วันที่ใบกำกับต้องไม่เป็นวันในอนาคต");
         }
-        BigDecimal total = request.total();
-        if (total == null || total.signum() <= 0 || total.scale() > 2 && total.stripTrailingZeros().scale() > 2
-            || total.compareTo(new BigDecimal("999999999999")) > 0) {
-            throw new ApiException(HttpStatus.BAD_REQUEST, "ยอดรวมใบกำกับต้องมากกว่า 0 และไม่เกิน 2 ตำแหน่งทศนิยม");
-        }
-        total = total.setScale(2, java.math.RoundingMode.UNNECESSARY);
+        BigDecimal total = validInvoiceTotal(request.total());
         // Only a file attached since the round's latest forward: one attached before a send back carries the old pick.
         Long fileId = rounds.invoiceFileIdSinceForward(rid)
             .orElseThrow(() -> new ApiException(HttpStatus.CONFLICT, "แนบไฟล์ใบกำกับภาษีก่อนยืนยัน"));
@@ -1774,15 +1773,7 @@ public class DeliveryRequestService {
         if (paymentState != null && !DeliveryRequestDtos.PAYMENT_STATES.contains(paymentState)) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "สถานะการชำระเงินไม่ถูกต้อง");
         }
-        BigDecimal invoicedSoFar = rounds.invoicedTotal(s.id()).add(total);
-        // ฿1.00 over is allowed: Express rounds VAT per line, so an invoice can sit a satang or two above the quotation.
-        BigDecimal ordered = tickets.payableBeforeCredits(s.id());
-        if (ordered.signum() > 0 && invoicedSoFar.compareTo(ordered.add(INVOICE_ROUNDING_TOLERANCE)) > 0) {
-            // The amount left is a money figure: only the invoice issuers see it. The warehouse manager is told what to do instead.
-            throw new ApiException(HttpStatus.BAD_REQUEST, holdsGrant(actor)
-                ? "ยอดใบกำกับรวมของออเดอร์นี้เกินมูลค่างาน ออกใบกำกับได้อีกไม่เกิน ฿" + baht(invoiceable(s.id()))
-                : "ยอดใบกำกับรวมของออเดอร์นี้เกินมูลค่างาน กรุณาตรวจยอดกับใบกำกับ หรือติดต่อผู้ออกใบกำกับภาษี");
-        }
+        requireWithinOrderValue(s.id(), rounds.invoicedTotal(s.id()).add(total), actor);
         boolean marked;
         try {
             marked = rounds.markInvoiced(rid, actor.id(), number, request.invoiceDate(), total, BigDecimal.ZERO, null, fileId, null, paymentState);
@@ -1845,6 +1836,27 @@ public class DeliveryRequestService {
             return toDto(rounds.findById(rid).orElseThrow(), s, false, true, false, VoidCtx.NONE, memoFor(actor));
         }
         return toDto(rounds.findById(rid).orElseThrow(), s, false, false, true, voidCtx(s.id(), true));
+    }
+
+    /** A tax invoice's grand total. 0.00 is real: a round the deposit covers in full prints it, and then nothing is collected. */
+    private static BigDecimal validInvoiceTotal(BigDecimal total) {
+        if (total == null || total.signum() < 0 || total.scale() > 2 && total.stripTrailingZeros().scale() > 2
+            || total.compareTo(new BigDecimal("999999999999")) > 0) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "ยอดรวมใบกำกับต้องไม่ติดลบ และไม่เกิน 2 ตำแหน่งทศนิยม");
+        }
+        return total.setScale(2, java.math.RoundingMode.UNNECESSARY);
+    }
+
+    /** The order's invoices together may not exceed what it is worth ({@code invoicedAfter}: their sum once this write is in). */
+    private void requireWithinOrderValue(long ticketId, BigDecimal invoicedAfter, UserPrincipal actor) {
+        // ฿1.00 over is allowed: Express rounds VAT per line, so an invoice can sit a satang or two above the quotation.
+        BigDecimal ordered = tickets.payableBeforeCredits(ticketId);
+        if (ordered.signum() > 0 && invoicedAfter.compareTo(ordered.add(INVOICE_ROUNDING_TOLERANCE)) > 0) {
+            // The amount left is a money figure: only the invoice issuers see it. The warehouse manager is told what to do instead.
+            throw new ApiException(HttpStatus.BAD_REQUEST, holdsGrant(actor)
+                ? "ยอดใบกำกับรวมของออเดอร์นี้เกินมูลค่างาน ออกใบกำกับได้อีกไม่เกิน ฿" + baht(invoiceable(ticketId))
+                : "ยอดใบกำกับรวมของออเดอร์นี้เกินมูลค่างาน กรุณาตรวจยอดกับใบกำกับ หรือติดต่อผู้ออกใบกำกับภาษี");
+        }
     }
 
     /**
@@ -1926,6 +1938,51 @@ public class DeliveryRequestService {
         notifyInvoiced(s, round, TicketEventKind.TAX_INVOICE_VOIDED, displayCode(s) + " คำขอส่งของ ครั้งที่ " + round.roundNo()
             + " · ยกเลิกใบกำกับ " + round.invoiceNumber() + " แล้ว รอออกใบกำกับใหม่ · " + reason, actor);
         return toDto(rounds.findById(rid).orElseThrow(), s, false, false, holder, voidCtx(s.id(), true));
+    }
+
+    /**
+     * Corrects a mistyped total on a confirmed invoice, without a void (the invoice was not cancelled). Same people as the
+     * void. Only the total changes, and the invoice's WAITING slip follows it (a confirmed one is never touched). A delivery
+     * resting on the invoice does not block this. A legacy round that recorded money still needs the void.
+     */
+    @Transactional
+    public RoundDto editInvoiceTotal(long rid, DeliveryRequestDtos.InvoiceTotalRequest request, UserPrincipal actor) {
+        boolean holder = requireInvoiceCorrector(rid, actor);
+        var round = lockedRound(rid);
+        if (!DeliveryRequestDtos.INVOICED.equals(round.status())) {
+            throw new ApiException(HttpStatus.CONFLICT, "คำขอนี้ไม่ได้อยู่ในสถานะออกใบกำกับแล้ว");
+        }
+        TicketSummaryDto s = summary(round.ticketId());
+        if (!DealLifecycle.ACTIVE.equals(s.lifecycle())) {
+            throw new ApiException(HttpStatus.CONFLICT, "งานนี้ไม่ได้เปิดอยู่ จึงแก้ยอดใบกำกับไม่ได้");
+        }
+        BigDecimal total = validInvoiceTotal(request == null ? null : request.total());
+        String reason = request.reason() == null ? "" : request.reason().trim();
+        if (reason.isEmpty() || reason.length() > 500) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "ระบุเหตุผล (ไม่เกิน 500 ตัวอักษร)");
+        }
+        BigDecimal old = round.invoiceTotal() == null ? BigDecimal.ZERO : round.invoiceTotal();
+        if (round.invoiceTotal() == null || total.compareTo(old) != 0) {
+            if (recordedMoney(round)) {
+                throw new ApiException(HttpStatus.CONFLICT, "ใบกำกับนี้บันทึกรับเงินแล้ว แก้ยอดไม่ได้ ใช้ยกเลิกใบกำกับแทน");
+            }
+            requireWithinOrderValue(s.id(), rounds.invoicedTotal(s.id()).subtract(old).add(total), actor);
+            if (!rounds.setInvoiceTotal(rid, total)) {
+                throw new ApiException(HttpStatus.CONFLICT, "เรื่องนี้ถูกดำเนินการแล้ว");
+            }
+            paymentSlips.followInvoiceTotal(s.id(), round.invoiceNumber(),
+                total.min(tickets.payableAmount(s.id()).subtract(tickets.sumPaid(s.id()))), actor);
+            tickets.addEvent(s.id(), actor.id(), actor.name(), TicketEventKind.TAX_INVOICE_CONFIRMED, null, null,
+                "แก้ยอดใบกำกับ " + round.invoiceNumber() + " จาก " + baht(old) + " เป็น " + baht(total) + " บาท · " + reason);
+            recordDocCorrection(s, round, reason, "แก้ยอดใบกำกับ " + round.invoiceNumber(), actor);
+            audit.record(actor, "INVOICE_TOTAL_EDITED", "delivery_request", rid, Map.of("total", old), Map.of("total", total));
+        }
+        return toDto(rounds.findById(rid).orElseThrow(), s, false, false, holder, voidCtx(s.id(), true));
+    }
+
+    /** A round from before the portal stopped recording money at confirm: its total is tied to a receipt. */
+    private static boolean recordedMoney(DeliveryRequestRepository.Row r) {
+        return r.receiptId() != null || r.recordedAmount() != null && r.recordedAmount().signum() > 0;
     }
 
     private static String baht(BigDecimal v) {
@@ -2234,26 +2291,29 @@ public class DeliveryRequestService {
             // This invoice's own slip; one confirmed as paid without it falls back to the order's newest confirmed slip.
             Long slip = warehouse ? null : f.invoiceSlipId() != null ? f.invoiceSlipId()
                 : "PAID".equals(r.paymentState()) ? f.confirmedSlipId() : null;
-            BigDecimal deposit = deductedDeposit(r, f);
+            boolean canEditTotal = reader == InvoiceReader.HOLDER && DealLifecycle.ACTIVE.equals(s.lifecycle()) && !recordedMoney(r);
+            // Read only when there is a deposit: that is what the expected total is worth showing for.
+            var expected = values == null || !f.hasDeposit() ? null : values.expected(r.ticketId(), r.id()).orElse(null);
+            BigDecimal deposit = deductedDeposit(r, expected);
             return new DeliveryRequestDtos.IssuedInvoiceItem(r.id(), r.ticketId(), r.roundNo(), displayCode(s),
                 buyer.name(), s.projectName(), r.invoiceNumber(), r.invoiceDate(),
                 r.invoiceAttachmentId(), names.get(r.invoiceAttachmentId()), r.invoiceTotal(),
                 warehouse ? null : r.recordedAmount(), r.paymentState(), r.invoicedAt(), canVoid, withProof.contains(r.id()),
                 issuances.computeIfAbsent(r.ticketId(), rounds::invoiceVoids), f.toDto(buyer.taxId(), buyer.branch()),
-                new DeliveryRequestDtos.InvoiceMoney(r.paymentState(), slip, r.invoiceTotal(), deposit, deposit == null ? null : f.depositNumber()));
+                new DeliveryRequestDtos.InvoiceMoney(r.paymentState(), slip, r.invoiceTotal(), deposit, deposit == null ? null : f.depositNumber()),
+                canEditTotal, canEditTotal ? expected : null, f.invoiceSlipPending());
         }).toList();
         return new DeliveryRequestDtos.IssuedInvoicesResponse(items, pr.page(), pr.size(), rounds.countIssued(q, repId, account));
     }
 
     /** The deposit an issued invoice took off, only when its total is the round's value less that share (a typed total that is
      * something else says nothing about the deposit). Within a baht, for hand rounding. */
-    private BigDecimal deductedDeposit(DeliveryRequestRepository.Row r, DeliveryRequestRepository.RowFacts f) {
-        if (values == null || !f.hasDeposit() || r.invoiceTotal() == null) {
+    private static BigDecimal deductedDeposit(DeliveryRequestRepository.Row r, DeliveryRequestDtos.ExpectedDto e) {
+        if (e == null || r.invoiceTotal() == null) {
             return null;
         }
-        return values.expected(r.ticketId(), r.id())
-            .filter(e -> e.depositShare().signum() > 0 && e.amount().subtract(r.invoiceTotal()).abs().compareTo(BigDecimal.ONE) <= 0)
-            .map(DeliveryRequestDtos.ExpectedDto::depositShare).orElse(null);
+        return e.depositShare().signum() > 0 && e.amount().subtract(r.invoiceTotal()).abs().compareTo(BigDecimal.ONE) <= 0
+            ? e.depositShare() : null;
     }
 
     /** The cancelled invoices, newest first, a page at a time (ยกเลิก): each as it was issued, from the copy its void kept. */

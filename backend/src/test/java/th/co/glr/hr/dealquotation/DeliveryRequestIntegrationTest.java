@@ -71,7 +71,8 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
             new th.co.glr.hr.paymentslip.PaymentSlipService(new th.co.glr.hr.paymentslip.PaymentSlipRepository(jdbc), tickets,
                 new th.co.glr.hr.deposit.DepositNoticeRepository(jdbc), new AttachmentRepository(jdbc), storage,
                 new NotificationRepository(jdbc, SalesNotificationMailer.NO_OP), new th.co.glr.hr.auth.EmployeeAuthRepository(jdbc),
-                new th.co.glr.hr.audit.AuditService(new th.co.glr.hr.audit.AuditLogRepository(jdbc), new com.fasterxml.jackson.databind.ObjectMapper())));
+                new th.co.glr.hr.audit.AuditService(new th.co.glr.hr.audit.AuditLogRepository(jdbc), new com.fasterxml.jackson.databind.ObjectMapper())),
+            new th.co.glr.hr.audit.AuditService(new th.co.glr.hr.audit.AuditLogRepository(jdbc), new com.fasterxml.jackson.databind.ObjectMapper()));
         // The status list is setter-injected (package-private); wire the real catalog the way Spring does.
         var wire = DeliveryRequestService.class.getDeclaredMethod("wireShipStatuses", th.co.glr.hr.deliveryrequest.ShipStatusCatalog.class);
         wire.setAccessible(true);
@@ -456,6 +457,50 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
             .isEqualTo("NONE");
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM sales.payment_slip WHERE ticket_id = :t AND status IN ('PENDING','CONFIRMED')", Map.of("t", ticketId), Integer.class))
             .isEqualTo(1);
+    }
+
+    @Test
+    void invoiceTotal_mayBeZero_andACorrectionMovesOrWithdrawsTheWaitingSlip_withinTheOrderValue_byCorrectorsOnly() throws Exception {
+        long ticketId = confirmedDeal();
+        jdbc.update("UPDATE sales.quotation SET total_amount = 79500 WHERE ticket_id = :t", Map.of("t", ticketId));
+        UserPrincipal issuer = issuer("issuer-total@glr.co.th");
+        long rid = rounds.createDraft(ticketId, null, salesActor).id();
+        rounds.send(picked(rid), null, salesActor);
+        rounds.forward(rid, warehouse);
+        rounds.attachTaxInvoice(rid, new MockMultipartFile("file", "iv.pdf", "application/pdf",
+            TaxInvoicePdfReaderTest.pdf("No. IV2611-0501", "Grand Total 0.00")), issuer);
+        rounds.attachPaymentProof(rid, new MockMultipartFile("file", "slip.pdf", "application/pdf", new byte[] {1}), 0, issuer);
+        String slips = "SELECT COUNT(*) FROM sales.payment_slip WHERE ticket_id = :t";
+        String slip = "SELECT status, amount FROM sales.payment_slip WHERE ticket_id = :t";
+
+        RoundDto done = rounds.confirmInvoice(rid, new DeliveryRequestDtos.ConfirmInvoiceRequest("IV2611-0501",
+            java.time.LocalDate.now(), BigDecimal.ZERO, "PAID"), issuer);
+        assertThat(done.invoice().total()).isEqualByComparingTo("0");
+        assertThat(jdbc.queryForObject(slips, Map.of("t", ticketId), Integer.class)).as("nothing to collect, no slip").isZero();
+
+        // A slip waiting for this invoice follows a corrected total.
+        jdbc.update("UPDATE sales.delivery_request SET invoice_total = 500 WHERE delivery_request_id = :r", Map.of("r", rid));
+        rounds.attachPaymentProof(rid, new MockMultipartFile("file", "slip2.pdf", "application/pdf", new byte[] {1}), 0, issuer);
+        assertThat(rounds.issuedInvoices(null, null, null, issuer).items().get(0).slipPending()).isTrue();
+        rounds.editInvoiceTotal(rid, total("400.00"), issuer);
+        assertThat(jdbc.queryForMap(slip, Map.of("t", ticketId))).containsEntry("status", "PENDING").containsEntry("amount", new BigDecimal("400.00"));
+        assertThat(eventKinds(ticketId)).contains("TAX_INVOICE_CONFIRMED");
+
+        assertThat(refusal(() -> rounds.editInvoiceTotal(rid, total("90000"), issuer), HttpStatus.BAD_REQUEST).getMessage()).contains("เกินมูลค่างาน");
+        refusal(() -> rounds.editInvoiceTotal(rid, total("-1"), issuer), HttpStatus.BAD_REQUEST);
+        refusal(() -> rounds.editInvoiceTotal(rid, total("1"), salesActor), HttpStatus.FORBIDDEN);
+        refusal(() -> rounds.editInvoiceTotal(rid, total("1"), warehouse), HttpStatus.FORBIDDEN);
+
+        rounds.editInvoiceTotal(rid, total("0"), issuer);
+        assertThat(jdbc.queryForMap(slip, Map.of("t", ticketId))).containsEntry("status", "WITHDRAWN");
+        assertThat(rounds.issuedInvoices(null, null, null, issuer).items()).singleElement().satisfies(i -> {
+            assertThat(i.invoiceTotal()).isEqualByComparingTo("0");
+            assertThat(i.canEditTotal()).isTrue();
+        });
+    }
+
+    private static DeliveryRequestDtos.InvoiceTotalRequest total(String baht) {
+        return new DeliveryRequestDtos.InvoiceTotalRequest(new BigDecimal(baht), "พิมพ์ยอดผิด");
     }
 
     @Test

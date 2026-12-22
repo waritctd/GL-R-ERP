@@ -80,6 +80,9 @@ public final class DeliveryRequestDtos {
 
     public record VoidInvoiceRequest(String reason) {}
 
+    /** A corrected grand total for a confirmed invoice, with why. */
+    public record InvoiceTotalRequest(java.math.BigDecimal total, String reason) {}
+
     /** The issuer sends a FORWARDED round back to sales (spec 0014). */
     public record IssuerReturnRequest(String reason) {}
 
@@ -98,7 +101,8 @@ public final class DeliveryRequestDtos {
                                     String projectName, String invoiceNumber, java.time.LocalDate invoiceDate,
                                     Long attachmentId, String fileName, BigDecimal invoiceTotal, BigDecimal recordedAmount,
                                     String paymentState, Instant invoicedAt, boolean canVoid,
-                                    boolean hasPaymentProof, int invoiceIssuance, InvoiceRowFacts facts, InvoiceMoney money) {}
+                                    boolean hasPaymentProof, int invoiceIssuance, InvoiceRowFacts facts, InvoiceMoney money,
+                                    boolean canEditTotal, ExpectedDto expected, boolean slipPending) {}
 
     /** What every row of the ใบกำกับภาษี page shows besides its buyer (spec 0030). {@code irNumber}: the deal's first issued import
      * request, {@code irCount} how many there are. {@code itemName}: the round's first line, {@code itemCount} all of them.

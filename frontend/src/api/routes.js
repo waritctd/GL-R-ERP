@@ -573,6 +573,7 @@ export const API_ROUTES = {
     replaceInvoiceFile: (rid) => `/api/delivery-requests/${rid}/replace-invoice-file`,
     confirmInvoice: (rid) => `/api/delivery-requests/${rid}/confirm-invoice`,
     voidInvoice: (rid) => `/api/delivery-requests/${rid}/void-invoice`,
+    invoiceTotal: (rid) => `/api/delivery-requests/${rid}/invoice-total`,
     recordDelivery: (rid) => `/api/delivery-requests/${rid}/deliveries`,
     latestDelivery: (rid) => `/api/delivery-requests/${rid}/deliveries/latest`,
     goodsIssuePrefill: (rid) => `/api/delivery-requests/${rid}/goods-issue-prefill`,

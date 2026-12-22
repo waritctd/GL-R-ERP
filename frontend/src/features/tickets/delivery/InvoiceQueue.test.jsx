@@ -16,10 +16,11 @@ const invoiceCounts = vi.fn().mockResolvedValue({ waiting: 3, issued: 60, cancel
 const checkInvoiceFile = vi.fn();
 const attachInvoiceFile = vi.fn();
 const attachPaymentProof = vi.fn();
+const editInvoiceTotal = vi.fn().mockResolvedValue({});
 vi.mock('../../../api/index.js', async (importOriginal) => ({
   ...(await importOriginal()),
   api: {
-    deliveryRequests: { awaitingInvoice: (...a) => awaitingInvoice(...a), issued: (...a) => issued(...a), cancelled: (...a) => cancelled(...a), invoiceCounts: (...a) => invoiceCounts(...a), checkInvoiceFile: (...a) => checkInvoiceFile(...a), attachInvoiceFile: (...a) => attachInvoiceFile(...a), attachPaymentProof: (...a) => attachPaymentProof(...a) },
+    deliveryRequests: { awaitingInvoice: (...a) => awaitingInvoice(...a), issued: (...a) => issued(...a), cancelled: (...a) => cancelled(...a), invoiceCounts: (...a) => invoiceCounts(...a), checkInvoiceFile: (...a) => checkInvoiceFile(...a), attachInvoiceFile: (...a) => attachInvoiceFile(...a), attachPaymentProof: (...a) => attachPaymentProof(...a), editInvoiceTotal: (...a) => editInvoiceTotal(...a) },
     attachments: { fileUrl: (id) => `/f/${id}` },
     paymentSlips: { fileUrl: (id) => `/slip/${id}` },
   },
@@ -127,5 +128,20 @@ describe('TaxInvoicesPage', () => {
     expect(await screen.findByText('ส่งสลิปให้ฝ่ายบัญชีแล้ว')).toBeTruthy();
     expect(attachPaymentProof.mock.calls[0][0]).toBe(9);
     expect(attachPaymentProof.mock.calls[0][2]).toBe(2);
+  });
+
+  it('issued: a mistyped total is corrected from the row menu, 0 included, with a reason', async () => {
+    awaitingInvoice.mockResolvedValue({ items: [] });
+    issued.mockResolvedValue({ ...none, total: 1, items: [{ facts: facts(), money: money({ state: 'PAID', amount: 100 }), roundId: 9, ticketId: 19, roundNo: 1, displayCode: 'GLRD9', buyerName: 'ร้านตัวอย่าง', invoiceNumber: 'IV6900042', invoiceDate: '2026-12-04', attachmentId: null, invoiceTotal: 100, canVoid: false, canEditTotal: true, slipPending: true, expected: { amount: 0, goodsValue: 500, depositShare: 500 }, hasPaymentProof: true, invoiceIssuance: 0 }] });
+    renderPage({ role: 'sales', canIssueTaxInvoice: true });
+    fireEvent.click(await screen.findByTestId('invoice-card-issued'));
+    fireEvent.click(await screen.findByRole('button', { name: /การดำเนินการเพิ่มเติม IV6900042/ }));
+    fireEvent.click(await screen.findByTestId('issued-edit-total'));
+    expect(screen.getByTestId('edit-total-go').disabled).toBe(true);
+    fireEvent.change(screen.getByTestId('edit-total-input'), { target: { value: '0' } });
+    expect(screen.getByTestId('edit-total-slip').textContent).toContain('ถอนออก');
+    fireEvent.change(screen.getByTestId('edit-total-reason'), { target: { value: ' พิมพ์ผิด ' } });
+    fireEvent.click(screen.getByTestId('edit-total-go'));
+    await waitFor(() => expect(editInvoiceTotal).toHaveBeenCalledWith(9, { total: 0, reason: 'พิมพ์ผิด' }));
   });
 });

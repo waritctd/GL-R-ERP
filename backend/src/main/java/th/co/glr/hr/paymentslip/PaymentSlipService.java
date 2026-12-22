@@ -147,6 +147,24 @@ public class PaymentSlipService {
     }
 
     /**
+     * The invoice total was corrected: its WAITING slip takes {@code amount} (the new total capped at what is unpaid), or is
+     * withdrawn when nothing is left to collect. A confirmed slip is never touched. No role check: the caller has required it.
+     */
+    public void followInvoiceTotal(long ticketId, String invoiceNumber, BigDecimal amount, UserPrincipal actor) {
+        if (amount.signum() <= 0) {
+            slips.withdrawPendingForInvoice(ticketId, invoiceNumber, actor.id());
+            return;
+        }
+        for (PaymentSlipDto slip : slips.list(ticketId, "PENDING", null)) {
+            if (invoiceNumber.equals(slip.sourceInvoiceNumber())
+                && slips.changeAmount(slip, amount, actor.id(), "RECORDER", false) > 0) {
+                audit.record(actor, "PAYMENT_SLIP_AMOUNT_EDITED", "payment_slip", slip.id(),
+                    Map.of("amount", slip.amount()), Map.of("amount", amount));
+            }
+        }
+    }
+
+    /**
      * A tax invoice confirm marked paid: the round's proof file, copied, becomes a waiting slip. No role check, because
      * the issuer is a per person grant; the caller has required it, and has validated the deal, amount and date.
      */
