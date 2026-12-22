@@ -450,7 +450,7 @@ export function FinanceDealPage({ user, showToast }) {
   const depositLabel = fullPay ? 'ยืนยันรับเงินเต็มจำนวน' : 'ยืนยันรับมัดจำ';
   // The receipt แก้ยอดรับมัดจำ corrects (TicketRepository#editableDepositReceipt: the latest typed ยืนยันรับมัดจำ one).
   const confirmedDeposit = (deal.money.payments ?? [])
-    .filter((p) => p.kind === 'DEPOSIT' && p.source === 'MANUAL' && p.depositNoticeId != null && (p.note ?? '').startsWith('ยืนยันรับมัดจำ'))
+    .filter((p) => p.kind === 'DEPOSIT' && p.source === 'MANUAL' && (p.note ?? '').startsWith('ยืนยันรับมัดจำ'))
     .sort((x, y) => y.id - x.id)[0] ?? null;
   const received = round2(Number(receivedAmount));
   // Any amount above 0 (Ploy 12-01): a wrong one is corrected with แก้ยอดรับมัดจำ.

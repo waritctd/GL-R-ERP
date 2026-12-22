@@ -152,7 +152,7 @@ describe('FinanceDealPage — ยืนยันรับมัดจำ with th
       availableActions: [action('EDIT_DEPOSIT_AMOUNT', 'ปรับยอดรับเงิน')],
       issuedInvoices: [{ deliveryRequestId: 3, number: 'IV-TEST-1', total: 2140.01 }],
       money: { ...base.money, paymentStatus: 'FULLY_PAID', amountPayable: 53500, amountPaid: 53500,
-        payments: [{ ...base.money.payments[0], amount: 53500, source: 'MANUAL', note: 'ยืนยันรับมัดจำ' }] },
+        payments: [{ ...base.money.payments[0], amount: 53500, source: 'MANUAL', note: 'ยืนยันรับมัดจำ', depositNoticeId: null }] },
     }) });
     api.finance.editDepositAmount.mockResolvedValueOnce({ deal: makeFinanceDeal({ availableActions: [] }) });
     renderPage();
