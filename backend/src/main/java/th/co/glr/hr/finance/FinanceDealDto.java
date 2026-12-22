@@ -4,6 +4,7 @@ import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
+import th.co.glr.hr.ticket.TicketRepository;
 
 /** Finance-only read model of one deal (GET /api/finance/deals/{id}) for the account and ceo roles.
  * Deliberately NOT built from TicketDto: that carries pricing/cost internals, deal tracking and the activity
@@ -32,7 +33,9 @@ public record FinanceDealDto(
     CommissionInvoice commissionInvoice,
     /** The name on each of the job's documents (spec 0014): the payable quotation, the ISSUED deposit notices and
      * remaining invoices, and each delivery round past DRAFT. */
-    List<DocumentName> documentNames
+    List<DocumentName> documentNames,
+    /** The job's issued tax invoices a deposit split may name; empty unless EDIT_DEPOSIT_AMOUNT is offered. */
+    List<TicketRepository.IssuedTaxInvoice> issuedInvoices
 ) {
     /** VAT basis of every amount, stated once so a UI never has to guess: INCLUDING_VAT:
      * money.amountPayable/amountOutstanding, deposit-notice totalPayable, remaining-invoice grandTotal, billing-note
@@ -58,7 +61,7 @@ public record FinanceDealDto(
     /** {@code source}: MANUAL (typed by account) or EXPRESS (uploaded, V213) — the finance page's source chip. */
     public record Payment(long id, String kind, BigDecimal amount, String currency, Instant receivedAt,
                           String receiptRef, String note, Long depositNoticeId, String recordedByName,
-                          String source) {}
+                          String source, Long splitFromReceiptId) {}
 
     public record Money(
         BigDecimal amountPayable, BigDecimal amountPayableExVat, BigDecimal amountPaid, BigDecimal amountOutstanding,

@@ -10924,33 +10924,88 @@ function mockEditableDepositReceipt(ticketId) {
     .sort((a, b) => b.receiptId - a.receiptId)[0] ?? null;
 }
 
+// TicketRepository#issuedTaxInvoices: the deal's rounds whose tax invoice is issued and not voided.
+function mockIssuedTaxInvoices(ticketId) {
+  return mockDeliveryRequests.filter((r) => r.ticketId === ticketId && r.status === 'INVOICED' && r.invoice?.number)
+    .sort((a, b) => a.roundNo - b.roundNo)
+    .map((r) => ({ deliveryRequestId: r.id, number: r.invoice.number, total: r.invoice.total }));
+}
+
 // TicketService#editDepositAmount: account only, any amount above 0, until a remaining invoice is issued; the stage and
 // payment status never move back. (Expected-payment rows are not re-balanced here.)
-function mockEditDepositAmount(id, newAmount) {
+function mockEditDepositAmount(id, body) {
   const user = hasMoneyRecorder();
   const ticket = findTicketRaw(Number(id));
   requireMockMoneyScope(user, ticket);
   requireActive(ticket);
-  const amount = round2(Number(newAmount));
+  const amount = round2(Number(body?.amount));
+  const split = body?.splitRemainder === true;
   if (!(amount > 0)) fail('ยอดที่รับจริงต้องมากกว่า 0', 400);
   const receipt = mockEditableDepositReceipt(ticket.id);
-  if (!receipt) fail('แก้ยอดรับมัดจำไม่ได้แล้ว: ออกใบแจ้งหนี้ส่วนที่เหลือแล้ว หรือยังไม่ได้ยืนยันรับมัดจำ', 409);
+  if (!receipt) fail('ปรับยอดรับเงินไม่ได้แล้ว: ออกใบแจ้งหนี้ส่วนที่เหลือแล้ว หรือยังไม่ได้ยืนยันรับมัดจำ', 409);
   const before = Number(receipt.amount);
-  if (amount === before) return;
+  if (amount === before && !split) return;
   const payable = payableAmount(ticket);
-  const newPaid = moneyValue(sumPaid(ticket.id) + amount - before);
+  // The goods receipt already split out of this deposit, and what a raise takes back from it.
+  const goodsRow = split ? (db.paymentReceipts ?? []).filter((r) => r.splitFromReceiptId === receipt.receiptId)
+    .sort((a, b) => b.receiptId - a.receiptId)[0] ?? null : null;
+  const goodsBefore = Number(goodsRow?.amount ?? 0);
+  const takeBack = amount > before ? Math.min(moneyValue(amount - before), goodsBefore) : 0;
+  const newPaid = moneyValue(sumPaid(ticket.id) + amount - before - takeBack);
   if (newPaid < 0) fail('ยอดรับชำระสุทธิห้ามติดลบ', 400);
-  if (ticket.paymentStatus === 'FULLY_PAID' && amount < before && newPaid < payable) {
+  const cutsShort = ticket.paymentStatus === 'FULLY_PAID' && amount < before && newPaid < payable;
+  let reason = '';
+  let invoiceNumber = null;
+  if (split) {
+    if (!cutsShort && !(ticket.paymentStatus === 'FULLY_PAID' && amount > before && goodsRow)) fail('แบ่งยอดได้เฉพาะงานที่ชำระครบแล้วและยอดมัดจำใหม่ทำให้ยอดรับไม่ครบ', 400);
+    reason = String(body.reason ?? '').trim();
+    if (!reason) fail('ต้องระบุเหตุผลในการแบ่งยอด', 400);
+    if (reason.length > 300) fail('เหตุผลยาวได้ไม่เกิน 300 ตัวอักษร', 400);
+    if (body.invoiceDeliveryRequestId != null) {
+      invoiceNumber = mockIssuedTaxInvoices(ticket.id).find((i) => i.deliveryRequestId === Number(body.invoiceDeliveryRequestId))?.number;
+      if (!invoiceNumber) fail('ใบกำกับ นี้ ใช้ไม่ได้แล้ว เลือกใบอื่น หรือเลือก ไม่ระบุ', 409);
+    }
+    // TicketRepository#receiptInUse
+    if (goodsRow && (mockSlips.some((s) => s.receiptId === goodsRow.receiptId) || goodsRow.expressDocNo || goodsRow.creditNoteId)) {
+      fail('รายการค่าสินค้าที่แบ่งไว้ถูกใช้อ้างอิงแล้ว ปรับการแบ่งยอดไม่ได้', 409);
+    }
+  } else if (cutsShort) {
     fail(`งานนี้ชำระครบแล้ว ลดยอดมัดจำจนยอดรับไม่ครบไม่ได้ (ยอดที่ต้องชำระ ${payable.toLocaleString('en-US', { minimumFractionDigits: 2 })} บาท)`, 409);
   }
-  if (amount > before && newPaid - payable >= 1) {
+  if (moneyValue(amount - before) > takeBack && newPaid - payable >= 1) {
     fail(`ยอดนี้ทำให้รับชำระเกินยอดที่ต้องชำระ (${payable.toLocaleString('en-US', { minimumFractionDigits: 2 })} บาท)`, 400);
   }
   const notice = mockDepositNotices.find((d) => d.id === receipt.depositNoticeId);
   receipt.amount = amount;
   receipt.note = mockDepositConfirmNote(amount, notice?.totalPayable ?? null);
   const m = (v) => v.toLocaleString('en-US', { minimumFractionDigits: 2 });
-  pushEvent(ticket, user, 'PAYMENT_RECORDED', ticket.status, ticket.status, `แก้ยอดรับมัดจำจาก ${m(before)} เป็น ${m(amount)} บาท`);
+  if (split) {
+    const goods = moneyValue(goodsBefore + (amount < before ? before - amount : -takeBack));
+    const note = `แบ่งจากยอดรับมัดจำ${invoiceNumber ? ` · ค่าสินค้า ${invoiceNumber}` : ''} · ${reason}`;
+    if (goods === 0) {
+      db.paymentReceipts.splice(db.paymentReceipts.indexOf(goodsRow), 1);
+    } else if (goodsRow) {
+      Object.assign(goodsRow, { amount: goods, note });
+    } else {
+      db.paymentReceipts.push({
+        ...receipt,
+        receiptId: Math.max(0, ...db.paymentReceipts.map((r) => r.receiptId)) + 1,
+        kind: 'BALANCE', amount: goods, depositNoticeId: null, receiptRef: null, recordedById: user.id, recordedByName: user.name,
+        note, splitFromReceiptId: receipt.receiptId,
+      });
+    }
+    let text;
+    if (amount < before) {
+      text = `แบ่งยอดรับมัดจำ ${m(before)} เป็น มัดจำ ${m(amount)} และค่าสินค้า ${m(goods)} บาท${invoiceNumber ? ` (${invoiceNumber})` : ''} · ${reason}`;
+    } else if (goods > 0) {
+      text = `ปรับการแบ่งยอด: มัดจำ ${m(before)} เป็น ${m(amount)} ค่าสินค้า ${m(goodsBefore)} เป็น ${m(goods)} บาท · ${reason}`;
+    } else {
+      text = `ยกเลิกการแบ่งยอด: รวมค่าสินค้า ${m(goodsBefore)} บาท กลับเป็นมัดจำ ยอดมัดจำ ${m(amount)} บาท · ${reason}`;
+    }
+    pushEvent(ticket, user, 'PAYMENT_RECORDED', ticket.status, ticket.status, text);
+  } else {
+    pushEvent(ticket, user, 'PAYMENT_RECORDED', ticket.status, ticket.status, `แก้ยอดรับมัดจำจาก ${m(before)} เป็น ${m(amount)} บาท`);
+  }
   reconcilePaymentStatus(ticket, user);
 }
 
@@ -11182,7 +11237,7 @@ function mockFinanceAvailableActions(user, ticket) {
     return all.filter((a) => ['DEPOSIT_PAID', 'RECORD_PAYMENT', 'FINAL_PAYMENT'].includes(a.action))
       .map((a) => ({ action: a.action, label: a.label, targetStage: null, requiredFields: a.requiredFields ?? [] }))
       .concat((ticket.lifecycle ?? 'ACTIVE') === 'ACTIVE' && mockEditableDepositReceipt(ticket.id)
-        ? [{ action: 'EDIT_DEPOSIT_AMOUNT', label: 'แก้ยอดรับมัดจำ', targetStage: null, requiredFields: [] }] : []);
+        ? [{ action: 'EDIT_DEPOSIT_AMOUNT', label: 'ปรับยอดรับเงิน', targetStage: null, requiredFields: [] }] : []);
   }
   const MONEY = ['DEPOSIT_PAID', 'RECORD_PAYMENT', 'FINAL_PAYMENT', 'CONFIRM_CLOSE', 'REVOKE_CLOSE_CONFIRM'];
   // Mirrors FinanceDealService.availableActions: only money stages AHEAD of the deal.
@@ -11196,7 +11251,7 @@ function mockFinanceAvailableActions(user, ticket) {
     // CLOSED_PAID AND no live SALE commission exists (the write itself is the existing POST
     // /api/commissions/from-deal).
     .concat(user.role === 'account' && (ticket.lifecycle ?? 'ACTIVE') === 'ACTIVE' && mockEditableDepositReceipt(ticket.id)
-      ? [{ action: 'EDIT_DEPOSIT_AMOUNT', label: 'แก้ยอดรับมัดจำ', targetStage: null, requiredFields: [] }]
+      ? [{ action: 'EDIT_DEPOSIT_AMOUNT', label: 'ปรับยอดรับเงิน', targetStage: null, requiredFields: [] }]
       : [])
     .concat(user.role === 'account' && ticket.salesStage === 'CLOSED_PAID' && !hasRecordedCommission(ticket)
       ? [{ action: 'RECORD_INVOICE', label: 'บันทึกใบกำกับ', targetStage: null, requiredFields: [] }]
@@ -11294,16 +11349,24 @@ function mockChangeSlipAmount(slip, amount, user, source, keepSubmitted = false)
   return true;
 }
 
+// PaymentSlipRepository's receipt_amount: the slip's receipt plus the receipts split out of it (V295).
+const mockReceiptAmount = (receipt) => moneyValue((db.paymentReceipts ?? [])
+  .filter((r) => r.splitFromReceiptId === receipt.receiptId)
+  .reduce((sum, r) => sum + Number(r.amount), Number(receipt.amount)));
+
 // FinanceDealService#followReceipt: a confirmed slip shows what was received; what sales typed stays in submittedAmount.
 function mockFollowReceipt(slip, user, source) {
   const receipt = (db.paymentReceipts ?? []).find((r) => r.receiptId === slip.receiptId);
-  if (receipt) mockChangeSlipAmount(slip, Number(receipt.amount), user, source, true);
+  if (receipt) mockChangeSlipAmount(slip, mockReceiptAmount(receipt), user, source, true);
 }
 
 // PaymentSlipService#editAmount's reader: the receipt amount is read live, so a slip edit that no longer matches shows.
 function mockSlipView(slip) {
   const receipt = slip.receiptId == null ? null : (db.paymentReceipts ?? []).find((r) => r.receiptId === slip.receiptId);
-  return { ...slip, receiptAmount: receipt ? Number(receipt.amount) : null };
+  return {
+    ...slip, receiptAmount: receipt ? mockReceiptAmount(receipt) : null,
+    receiptCount: receipt ? 1 + db.paymentReceipts.filter((r) => r.splitFromReceiptId === receipt.receiptId).length : 0,
+  };
 }
 
 function mockUseSlip(slipId, user) {
@@ -11448,6 +11511,7 @@ function buildFinanceDeal(raw, user, { readOnly = false } = {}) {
         id: r.receiptId, kind: r.kind, amount: r.amount, currency: r.currency ?? 'THB', receivedAt: r.receivedAt,
         receiptRef: r.receiptRef ?? null, note: r.note ?? null, depositNoticeId: r.depositNoticeId ?? null,
         recordedByName: r.recordedByName ?? null, source: r.source ?? 'MANUAL',
+        splitFromReceiptId: r.splitFromReceiptId ?? null,
       })),
     },
     documents: {
@@ -11485,6 +11549,7 @@ function buildFinanceDeal(raw, user, { readOnly = false } = {}) {
   // FinanceDealRepository.findPayableQuotation picks (PR #1473 review).
   documentNames: mockFinanceDocumentNames(ticket, quotation ?? mockPayableQuotationOf(ticket.id)),
 };
+  deal.issuedInvoices = deal.availableActions.some((a) => a.action === 'EDIT_DEPOSIT_AMOUNT') ? mockIssuedTaxInvoices(ticket.id) : [];
   return deal;
 }
 
@@ -19828,7 +19893,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
 
     async editDepositAmount(id, body) {
       const { user, raw } = requireMockFinanceAccess(id, true);
-      mockEditDepositAmount(id, body?.amount);
+      mockEditDepositAmount(id, body);
       // Even when the receipt was already right: saving the amount again brings a slip left on the wrong figure back.
       const receipt = mockEditableDepositReceipt(raw.id);
       mockSlips.filter((s) => receipt && s.receiptId === receipt.receiptId && s.status === 'CONFIRMED')

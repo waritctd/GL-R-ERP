@@ -73,7 +73,7 @@ export function slipDiffersFromReceipt(slip) {
   return slip.status === 'CONFIRMED' && slip.receiptAmount != null && Math.abs(Number(slip.amount) - Number(slip.receiptAmount)) >= 0.005;
 }
 
-const EDIT_SOURCE = { SENDER: 'ผู้ส่งแก้', RECORDER: 'ฝ่ายบัญชีแก้', CONFIRM: 'ตามยอดที่รับจริงตอนยืนยัน', DEPOSIT_EDIT: 'ตามการแก้ยอดรับมัดจำ' };
+const EDIT_SOURCE = { SENDER: 'ผู้ส่งแก้', RECORDER: 'ฝ่ายบัญชีแก้', CONFIRM: 'ตามยอดที่รับจริงตอนยืนยัน', DEPOSIT_EDIT: 'ตามการปรับยอดรับเงิน' };
 
 function AmountModal({ slip, onClose }) {
   const [value, setValue] = useState(Number(slip.amount).toFixed(2));
@@ -254,7 +254,11 @@ export function SlipRow({ slip, user, receipts, showDeal = false }) {
       {showDeal ? <strong className="text-sm [overflow-wrap:anywhere]">{`${slip.ticketCode} · ${slip.customerName ?? ''}`}</strong> : null}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="text-md font-bold tabular-nums">{formatMoney(slip.amount)}</span>
-        <StatusBadge tone={status.tone}>{status.label}</StatusBadge>
+        <span className="flex flex-wrap items-center gap-x-1">
+          <StatusBadge tone={status.tone}>{status.label}</StatusBadge>
+          {slip.status === 'CONFIRMED' && slip.receiptCount > 1
+            ? <span className="text-sm text-text-muted">{`· ใช้กับ ${slip.receiptCount} รายการรับชำระ`}</span> : null}
+        </span>
       </div>
       <span className="text-sm text-text-muted">{`โอน ${formatThaiDate(slip.transferDate)} · ส่งโดย ${slip.submittedByName ?? '—'}`}</span>
       <SlipAmountNotes slip={slip} />

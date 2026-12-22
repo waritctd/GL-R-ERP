@@ -124,12 +124,30 @@ public class FinanceDealService {
     /** Corrects the confirmed deposit's amount (TicketService#editDepositAmount), audited in the same transaction. */
     @Transactional
     public FinanceDealDto editDepositAmount(long ticketId, UserPrincipal actor, BigDecimal amount) {
+        return editDepositAmount(ticketId, actor, amount, false, null, null);
+    }
+
+    /** {@code splitRemainder} and the two fields after it: see TicketService#editDepositAmount. */
+    @Transactional
+    public FinanceDealDto editDepositAmount(long ticketId, UserPrincipal actor, BigDecimal amount,
+                                            boolean splitRemainder, Long invoiceDeliveryRequestId, String reason) {
         requireFinanceAccess(ticketId, actor);
-        var edit = ticketService.editDepositAmount(ticketId, actor, amount);
+        var edit = ticketService.editDepositAmount(ticketId, actor, amount, splitRemainder, invoiceDeliveryRequestId, reason);
         // Even when the receipt was already right: a slip left on the wrong figure is fixed by saving the amount again.
         slips.confirmedForReceipt(edit.receiptId()).forEach(slip ->
             followReceipt(slips.find(slip.id()).orElseThrow(), actor, "DEPOSIT_EDIT"));
-        if (edit.before().compareTo(edit.after()) != 0) {
+        if (edit.split() != null) {
+            // HashMap: the receipt id and invoice number may be null.
+            var after = new java.util.HashMap<String, Object>();
+            after.put("ticketId", ticketId);
+            after.put("deposit", edit.after());
+            after.put("goods", edit.split().amount());
+            after.put("goodsReceiptId", edit.split().receiptId());
+            after.put("invoiceNumber", edit.split().invoiceNumber());
+            after.put("reason", edit.split().reason());
+            audit.record(actor, "DEPOSIT_AMOUNT_SPLIT", "payment_receipt", edit.receiptId(),
+                Map.of("ticketId", ticketId, "deposit", edit.before(), "goods", edit.split().amountBefore()), after);
+        } else if (edit.before().compareTo(edit.after()) != 0) {
             audit.record(actor, "DEPOSIT_AMOUNT_EDITED", "payment_receipt", edit.receiptId(),
                 Map.of("ticketId", ticketId, "amount", edit.before()), Map.of("ticketId", ticketId, "amount", edit.after()));
         }
@@ -307,7 +325,8 @@ public class FinanceDealService {
 
         var payments = tickets.findReceiptsByTicket(ticketId).stream()
             .map(r -> new FinanceDealDto.Payment(r.receiptId(), r.kind(), r.amount(), r.currency(), r.receivedAt(),
-                r.receiptRef(), r.note(), r.depositNoticeId(), r.recordedByName(), r.source()))
+                r.receiptRef(), r.note(), r.depositNoticeId(), r.recordedByName(), r.source(),
+                r.splitFromReceiptId()))
             .toList();
         var money = new FinanceDealDto.Money(s.amountPayable(), tickets.payableAmountExVat(ticketId), s.amountPaid(), s.amountOutstanding(),
             s.depositPolicy(), s.paymentStatus(), s.paymentStage(), s.fulfillmentStatus(),
@@ -337,11 +356,15 @@ public class FinanceDealService {
             files.stream().filter(a -> AttachType.PO.equals(a.attachType())).map(FinanceDealService::toFileDoc).toList(),
             files.stream().filter(a -> CONTRACT_TYPES.contains(a.attachType())).map(FinanceDealService::toFileDoc).toList());
 
+        List<FinanceDealDto.Action> actions = readOnlyViewer ? List.of() : availableActions(ticketId, actor, s);
+        var issuedInvoices = actions.stream().anyMatch(a -> "EDIT_DEPOSIT_AMOUNT".equals(a.action()))
+            ? tickets.issuedTaxInvoices(ticketId) : List.<TicketRepository.IssuedTaxInvoice>of();
+
         return new FinanceDealDto(s.id(), s.code(), s.title(), s.salesStage(), s.lifecycle(), s.status(),
             currentMilestone, track, s.customerName(), s.customerId(), s.projectName(), s.contactName(),
-            items, money, documents, finance.findComments(ticketId), readOnlyViewer ? List.of() : availableActions(ticketId, actor, s),
+            items, money, documents, finance.findComments(ticketId), actions,
             readOnlyViewer || support ? null : finance.findCommissionInvoice(ticketId).orElse(null),
-            documentNames(s, quotation.orElse(null), notices, invoices));
+            documentNames(s, quotation.orElse(null), notices, invoices), issuedInvoices);
     }
 
     private List<FinanceDealDto.DocumentName> documentNames(TicketSummaryDto s,
@@ -401,7 +424,7 @@ public class FinanceDealService {
                 .filter(a -> Set.of("DEPOSIT_PAID", "RECORD_PAYMENT", "FINAL_PAYMENT").contains(a.action()))
                 .map(FinanceDealService::toAction).toList());
             if (ticketService.depositAmountEditable(ticketId, s)) {
-                mine.add(new FinanceDealDto.Action("EDIT_DEPOSIT_AMOUNT", "แก้ยอดรับมัดจำ", null, List.of()));
+                mine.add(new FinanceDealDto.Action("EDIT_DEPOSIT_AMOUNT", "ปรับยอดรับเงิน", null, List.of()));
             }
             return mine;
         }
@@ -420,7 +443,7 @@ public class FinanceDealService {
         // Recording the invoice goes through CommissionService#createFromDeal, which is account-only and needs
         // CLOSED_PAID with no active commission -- so never offered to ceo.
         if ("account".equals(actor.role()) && ticketService.depositAmountEditable(ticketId, s)) {
-            actions.add(new FinanceDealDto.Action("EDIT_DEPOSIT_AMOUNT", "แก้ยอดรับมัดจำ", null, List.of()));
+            actions.add(new FinanceDealDto.Action("EDIT_DEPOSIT_AMOUNT", "ปรับยอดรับเงิน", null, List.of()));
         }
         if ("account".equals(actor.role()) && DealStage.CLOSED_PAID.equals(s.salesStage())
                 && !s.commissionRecorded()) {

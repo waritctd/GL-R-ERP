@@ -252,6 +252,75 @@ class PaymentSlipIntegrationTest extends FinanceDealTestBase {
         assertStatus(409, () -> slips.editAmount(withdrawn, new BigDecimal("20"), salesRep));
     }
 
+    @Test
+    void splittingAFullyPaidDepositKeepsTheTotalTheStatusAndTheSlip() {
+        long deal = createS15Deal("DEPOSIT_NOTICE_ISSUED"); // payable 107,000.00
+        long slip = send(deal, "107000", salesRep).id();
+        service.confirmDepositPaid(deal, accountUser, false, new BigDecimal("107000"), slip);
+        roundWithInvoice(deal, "IVT-SPLIT"); // total 1000.00: never compared with the goods amount
+
+        // without asking for a split the cut is still refused; a split needs a reason, and a cut that leaves it short
+        assertStatus(409, () -> service.editDepositAmount(deal, accountUser, new BigDecimal("102720")));
+        assertStatus(400, () -> service.editDepositAmount(deal, accountUser, new BigDecimal("102720"), true, null, "  "));
+        assertStatus(400, () -> service.editDepositAmount(deal, accountUser, new BigDecimal("107000"), true, null, "x"));
+        assertStatus(409, () -> service.editDepositAmount(deal, accountUser, new BigDecimal("102720"), true, -1L, "x"));
+
+        Long round = jdbc.queryForObject("SELECT delivery_request_id FROM sales.delivery_request WHERE ticket_id = :t",
+            java.util.Map.of("t", deal), Long.class);
+        service.editDepositAmount(deal, accountUser, new BigDecimal("102720"), true, round, " โอนครั้งเดียว ");
+
+        var receipts = tickets.findReceiptsByTicket(deal);
+        assertThat(receipts).hasSize(2);
+        var deposit = receipts.stream().filter(r -> "DEPOSIT".equals(r.kind())).findFirst().orElseThrow();
+        var goods = receipts.stream().filter(r -> "BALANCE".equals(r.kind())).findFirst().orElseThrow();
+        assertThat(deposit.amount()).isEqualByComparingTo("102720");
+        assertThat(goods.amount()).isEqualByComparingTo("4280");
+        assertThat(goods.splitFromReceiptId()).isEqualTo(deposit.receiptId());
+        assertThat(goods.receivedAt()).isEqualTo(deposit.receivedAt());
+        assertThat(goods.note()).isEqualTo("แบ่งจากยอดรับมัดจำ · ค่าสินค้า IVT-SPLIT · โอนครั้งเดียว");
+        assertThat(tickets.sumPaid(deal)).isEqualByComparingTo("107000");
+        assertThat(tickets.findSummaryById(deal).orElseThrow().paymentStatus()).isEqualTo("FULLY_PAID");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM sales.ticket_event WHERE ticket_id = :t AND message LIKE 'แบ่งยอด%'",
+            java.util.Map.of("t", deal), Integer.class)).isEqualTo(1);
+
+        // the slip stays the whole transfer, also when the deposit is saved again, and the goods part is not "missing" one
+        service.editDepositAmount(deal, accountUser, new BigDecimal("102720"));
+        PaymentSlipDto kept = repository.find(slip).orElseThrow();
+        assertThat(kept.amount()).isEqualByComparingTo("107000");
+        assertThat(kept.receiptAmount()).isEqualByComparingTo("107000");
+        assertThat(kept.status()).isEqualTo("CONFIRMED");
+        assertThat(repository.list(deal, null, null)).hasSize(1);
+        assertThat(kept.receiptCount()).isEqualTo(2);
+        assertThat(repository.missing()).noneMatch(r -> r.ticketId() == deal);
+
+        // lower again adds to the same receipt; a partial raise takes some back; a full raise removes it
+        service.editDepositAmount(deal, accountUser, new BigDecimal("100000"), true, null, "ลดอีก");
+        assertSplit(deal, slip, "100000", goods.receiptId(), "7000");
+        assertStatus(400, () -> service.editDepositAmount(deal, accountUser, new BigDecimal("105000"), true, null, " "));
+        service.editDepositAmount(deal, accountUser, new BigDecimal("105000"), true, null, "เพิ่ม");
+        assertSplit(deal, slip, "105000", goods.receiptId(), "2000");
+        service.editDepositAmount(deal, accountUser, new BigDecimal("107000"), true, null, "คืนทั้งหมด");
+        assertThat(tickets.findReceiptsByTicket(deal)).singleElement()
+            .satisfies(r -> assertThat(r.amount()).isEqualByComparingTo("107000"));
+        assertThat(tickets.sumPaid(deal)).isEqualByComparingTo("107000");
+        assertThat(repository.find(slip).orElseThrow().amount()).isEqualByComparingTo("107000");
+        assertThat(repository.find(slip).orElseThrow().receiptCount()).isEqualTo(1);
+    }
+
+    private void assertSplit(long deal, long slip, String deposit, long goodsId, String goods) {
+        var receipts = tickets.findReceiptsByTicket(deal);
+        assertThat(receipts).hasSize(2);
+        assertThat(receipts).filteredOn(r -> "DEPOSIT".equals(r.kind())).singleElement()
+            .satisfies(r -> assertThat(r.amount()).isEqualByComparingTo(deposit));
+        assertThat(receipts).filteredOn(r -> r.splitFromReceiptId() != null).singleElement().satisfies(r -> {
+            assertThat(r.receiptId()).isEqualTo(goodsId);
+            assertThat(r.amount()).isEqualByComparingTo(goods);
+        });
+        assertThat(tickets.sumPaid(deal)).isEqualByComparingTo("107000");
+        assertThat(tickets.findSummaryById(deal).orElseThrow().paymentStatus()).isEqualTo("FULLY_PAID");
+        assertThat(repository.find(slip).orElseThrow().amount()).isEqualByComparingTo("107000");
+    }
+
     private static void assertStatus(int status, org.assertj.core.api.ThrowableAssert.ThrowingCallable call) {
         assertThatThrownBy(call).isInstanceOfSatisfying(ApiException.class,
             e -> assertThat(e.getStatus().value()).isEqualTo(status));

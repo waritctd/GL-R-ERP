@@ -124,7 +124,12 @@ function PaymentRows({ payments }) {
         <DocRow
           key={p.id}
           title={`รับ${PAYMENT_KIND_LABEL[p.kind] ?? p.kind ?? 'ชำระ'}`}
-          badge={<ReceiptSourceChip source={p.source} />}
+          badge={(
+            <>
+              <ReceiptSourceChip source={p.source} />
+              {p.splitFromReceiptId != null ? <StatusBadge tone="info">แบ่งจากมัดจำ</StatusBadge> : null}
+            </>
+          )}
           meta={[
             p.receivedAt ? formatThaiDate(p.receivedAt) : null,
             p.receiptRef ? `อ้างอิง ${p.receiptRef}` : null,

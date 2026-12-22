@@ -23,5 +23,7 @@ public record PaymentReceiptDto(
     // V272 (S9): ticked "ทำใน Express แล้ว" by Sales Support or accounting; all null while not ticked
     Instant expressDoneAt,
     Long expressDoneById,
-    String expressDoneByName
+    String expressDoneByName,
+    // V295: the deposit receipt this goods receipt was split out of (same transfer); null otherwise
+    Long splitFromReceiptId
 ) {}

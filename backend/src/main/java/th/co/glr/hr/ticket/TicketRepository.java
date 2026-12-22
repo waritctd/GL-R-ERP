@@ -2112,12 +2112,13 @@ public class TicketRepository {
 
     /** The ยืนยันรับมัดจำ receipt accounting may still correct, with its notice's total and its stored expected-payment
      * deltas (null when recorded before V254). */
-    public record EditableDepositReceipt(long receiptId, BigDecimal amount, BigDecimal noticeTotal, String expectedDeltas) {}
+    public record EditableDepositReceipt(long receiptId, BigDecimal amount, BigDecimal noticeTotal, String expectedDeltas,
+                                         Instant receivedAt) {}
 
     /** The deal's latest typed ยืนยันรับมัดจำ receipt, empty once any remaining-balance invoice has been issued. */
     public java.util.Optional<EditableDepositReceipt> editableDepositReceipt(long ticketId) {
         return jdbc.query("""
-            SELECT r.receipt_id, r.amount, d.total_payable, r.expected_deltas::text
+            SELECT r.receipt_id, r.amount, d.total_payable, r.expected_deltas::text, r.received_at
               FROM sales.payment_receipt r
               LEFT JOIN sales.deposit_notice d ON d.deposit_notice_id = r.deposit_notice_id
              WHERE r.ticket_id = :t AND r.kind = 'DEPOSIT' AND r.source = 'MANUAL'
@@ -2125,7 +2126,7 @@ public class TicketRepository {
                AND NOT EXISTS (SELECT 1 FROM sales.remaining_invoice ri WHERE ri.ticket_id = :t AND ri.status <> 'DRAFT')
              ORDER BY r.receipt_id DESC LIMIT 1
             """, Map.of("t", ticketId), (rs, n) -> new EditableDepositReceipt(rs.getLong(1), rs.getBigDecimal(2),
-                rs.getBigDecimal(3), rs.getString(4))).stream().findFirst();
+                rs.getBigDecimal(3), rs.getString(4), rs.getTimestamp(5).toInstant())).stream().findFirst();
     }
 
     /** True when the deal already holds a ยืนยันรับมัดจำ receipt (a no-notice confirm leaves payment_status null). */
@@ -2136,9 +2137,74 @@ public class TicketRepository {
             """, Map.of("t", ticketId), Boolean.class));
     }
 
-    public void updateDepositReceiptAmount(long receiptId, BigDecimal amount, String note) {
+    public void updateReceiptAmount(long receiptId, BigDecimal amount, String note) {
         jdbc.update("UPDATE sales.payment_receipt SET amount = :a, note = :n WHERE receipt_id = :r",
             new MapSqlParameterSource().addValue("a", amount).addValue("n", note).addValue("r", receiptId));
+    }
+
+    /** Ties a goods receipt to the deposit receipt it was split out of (V295). */
+    public void markSplitFrom(long receiptId, long depositReceiptId) {
+        jdbc.update("UPDATE sales.payment_receipt SET split_from_receipt_id = :d WHERE receipt_id = :r",
+            new MapSqlParameterSource().addValue("d", depositReceiptId).addValue("r", receiptId));
+    }
+
+    /** A goods receipt split out of a deposit, with what it did to the expected payments. */
+    public record SplitRow(long receiptId, BigDecimal amount, String expectedDeltas) {}
+
+    public java.util.Optional<SplitRow> splitReceiptOf(long depositReceiptId) {
+        return jdbc.query("""
+            SELECT receipt_id, amount, expected_deltas::text FROM sales.payment_receipt
+             WHERE split_from_receipt_id = :d ORDER BY receipt_id DESC LIMIT 1
+            """, Map.of("d", depositReceiptId), (rs, n) -> new SplitRow(rs.getLong(1), rs.getBigDecimal(2), rs.getString(3)))
+            .stream().findFirst();
+    }
+
+    /** True once something else stands on this receipt: a slip, a delivery round, an Express row or link, a credit note. */
+    public boolean receiptInUse(long receiptId) {
+        return Boolean.TRUE.equals(jdbc.queryForObject("""
+            SELECT EXISTS (SELECT 1 FROM sales.payment_slip WHERE receipt_id = :r)
+                OR EXISTS (SELECT 1 FROM sales.delivery_request WHERE receipt_id = :r)
+                OR EXISTS (SELECT 1 FROM sales.receipt_import_row WHERE receipt_id = :r)
+                OR EXISTS (SELECT 1 FROM sales.receipt_import_allocation WHERE receipt_id = :r)
+                OR EXISTS (SELECT 1 FROM sales.payment_receipt
+                            WHERE receipt_id = :r AND (express_doc_no IS NOT NULL OR credit_note_id IS NOT NULL))
+            """, Map.of("r", receiptId), Boolean.class));
+    }
+
+    /** Removes a goods receipt a raise took back in full; its expected-payment deltas are already reversed. */
+    public void deleteSplitReceipt(long receiptId) {
+        clearReceiptSuggestion(receiptId);
+        jdbc.update("DELETE FROM sales.payment_receipt WHERE receipt_id = :r AND split_from_receipt_id IS NOT NULL",
+            Map.of("r", receiptId));
+    }
+
+    /** Express rows queued as this receipt's twin keep their place in the queue with the suggestion cleared. */
+    private void clearReceiptSuggestion(long receiptId) {
+        jdbc.update("""
+            UPDATE sales.receipt_import_row
+               SET suggested_receipt_id = NULL,
+                   reason = CASE WHEN reason = 'POSSIBLE_MANUAL_DUPLICATE' THEN 'NO_CANDIDATE' ELSE reason END
+             WHERE suggested_receipt_id = :r
+            """, Map.of("r", receiptId));
+    }
+
+    /** A delivery round whose tax invoice is issued and not voided (a void puts the round back to FORWARDED). */
+    public record IssuedTaxInvoice(long deliveryRequestId, String number, BigDecimal total) {}
+
+    public List<IssuedTaxInvoice> issuedTaxInvoices(long ticketId) {
+        return jdbc.query("""
+            SELECT delivery_request_id, invoice_number, invoice_total FROM sales.delivery_request
+             WHERE ticket_id = :t AND status = 'INVOICED' AND invoice_number IS NOT NULL
+             ORDER BY round_no
+            """, Map.of("t", ticketId), (rs, n) -> new IssuedTaxInvoice(rs.getLong(1), rs.getString(2), rs.getBigDecimal(3)));
+    }
+
+    /** The number of the round's latest voided invoice, to name it in a refusal. */
+    public java.util.Optional<String> voidedInvoiceNumber(long ticketId, long deliveryRequestId) {
+        return jdbc.query("""
+            SELECT invoice_number FROM sales.invoice_void
+             WHERE ticket_id = :t AND delivery_request_id = :d ORDER BY void_id DESC LIMIT 1
+            """, Map.of("t", ticketId, "d", deliveryRequestId), (rs, n) -> rs.getString(1)).stream().findFirst();
     }
 
     /**
@@ -2214,18 +2280,13 @@ public class TicketRepository {
     }
 
     /**
-     * Deletes one TAX_INVOICE receipt of this deal (never another source), the only receipt delete in the system (a void).
+     * Deletes one TAX_INVOICE receipt of this deal (never another source), on a void.
      * Same transaction, in this order: Express rows queued as its twin keep their place in the queue with the suggestion
      * cleared; the expected payments move back by exactly the deltas stored when the invoice was confirmed (never below 0,
      * the rows the receipt closed reopen and lose their receipt, rows now cancelled or gone are skipped); then the delete.
      */
     public void deleteTaxInvoiceReceipt(long ticketId, long receiptId, String deltasJson) {
-        jdbc.update("""
-            UPDATE sales.receipt_import_row
-               SET suggested_receipt_id = NULL,
-                   reason = CASE WHEN reason = 'POSSIBLE_MANUAL_DUPLICATE' THEN 'NO_CANDIDATE' ELSE reason END
-             WHERE suggested_receipt_id = :r
-            """, Map.of("r", receiptId));
+        clearReceiptSuggestion(receiptId);
         reverseExpectedDeltas(ticketId, receiptId, deltasJson);
         // Spec 0006: a slip linked to the voided receipt goes back to waiting.
         jdbc.update("UPDATE sales.payment_slip SET status = 'PENDING', decided_by = NULL, decided_at = NULL, receipt_id = NULL"
@@ -2316,7 +2377,7 @@ public class TicketRepository {
                    r.received_at, r.recorded_by,
                    NULLIF(TRIM(CONCAT_WS(' ', e.first_name_th, e.last_name_th)), '') AS recorded_by_name,
                    r.note, r.deposit_notice_id, r.receipt_ref, r.created_at, r.source, r.customer_name,
-                   r.express_done_at, r.express_done_by,
+                   r.express_done_at, r.express_done_by, r.split_from_receipt_id,
                    NULLIF(TRIM(CONCAT_WS(' ', xe.first_name_th, xe.last_name_th)), '') AS express_done_by_name
               FROM sales.payment_receipt r
               JOIN hr.employee e ON e.employee_id = r.recorded_by
@@ -2345,7 +2406,8 @@ public class TicketRepository {
                     rs.getString("customer_name"),
                     rs.getTimestamp("express_done_at") == null ? null : rs.getTimestamp("express_done_at").toInstant(),
                     (Long) rs.getObject("express_done_by"),
-                    rs.getString("express_done_by_name")
+                    rs.getString("express_done_by_name"),
+                    rs.getObject("split_from_receipt_id", Long.class)
                 );
             });
     }

@@ -20,7 +20,12 @@ public class PaymentSlipRepository {
                s.note, s.status, s.submitted_by,
                NULLIF(TRIM(CONCAT_WS(' ', e.first_name_th, e.last_name_th)), '') AS submitted_by_name,
                s.submitted_at, s.return_reason, s.receipt_id, s.attachment_id, a.file_name, a.mime_type,
-               s.source_invoice_number, s.submitted_amount, rc.amount AS receipt_amount
+               s.source_invoice_number, s.submitted_amount,
+               -- a deposit split (V295) moves money to a second receipt; the slip still stands for the whole transfer
+               rc.amount + COALESCE((SELECT SUM(sp.amount) FROM sales.payment_receipt sp
+                                      WHERE sp.split_from_receipt_id = rc.receipt_id), 0) AS receipt_amount,
+               CASE WHEN rc.receipt_id IS NULL THEN 0 ELSE 1 + (SELECT COUNT(*) FROM sales.payment_receipt sp
+                                      WHERE sp.split_from_receipt_id = rc.receipt_id) END AS receipt_count
           FROM sales.payment_slip s
           LEFT JOIN sales.payment_receipt rc ON rc.receipt_id = s.receipt_id
           JOIN sales.ticket t ON t.ticket_id = s.ticket_id
@@ -209,7 +214,7 @@ public class PaymentSlipRepository {
                AND NOT\s""" + TicketRepository.DEAD_DEAL_SQL + """
 
                AND NOT EXISTS (SELECT 1 FROM sales.payment_slip s
-                                WHERE s.receipt_id = r.receipt_id AND s.status = 'CONFIRMED')
+                                WHERE s.receipt_id IN (r.receipt_id, r.split_from_receipt_id) AND s.status = 'CONFIRMED')
              ORDER BY r.received_at DESC, r.receipt_id DESC LIMIT 300
             """, new MapSqlParameterSource(), (rs, i) -> new PaymentSlipDto.MissingReceipt(
             rs.getLong("receipt_id"), rs.getLong("ticket_id"), rs.getString("code"), rs.getString("customer_name"),
@@ -224,6 +229,7 @@ public class PaymentSlipRepository {
             rs.getLong("submitted_by"), rs.getString("submitted_by_name"), rs.getTimestamp("submitted_at").toInstant(),
             rs.getString("return_reason"), rs.getObject("receipt_id", Long.class), rs.getLong("attachment_id"),
             rs.getString("file_name"), rs.getString("mime_type"), rs.getString("source_invoice_number"),
-            rs.getBigDecimal("submitted_amount"), rs.getBigDecimal("receipt_amount"), List.of());
+            rs.getBigDecimal("submitted_amount"), rs.getBigDecimal("receipt_amount"), rs.getInt("receipt_count"),
+            List.of());
     }
 }

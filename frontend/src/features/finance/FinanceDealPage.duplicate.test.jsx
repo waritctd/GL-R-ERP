@@ -102,7 +102,7 @@ describe('FinanceDealPage — ยืนยันรับมัดจำ with th
     fireEvent.click(await screen.findByRole('button', { name: 'ยืนยันรับมัดจำ' }));
     const dialog = within(await screen.findByRole('dialog'));
     await pickSlip(await screen.findByRole('dialog'));
-    const field = dialog.getByLabelText('ยอดที่รับจริง (บาท)');
+    const field = dialog.getByLabelText('ยอดที่รับจริง (บาท) รวม VAT แล้ว');
     expect(field.value).toBe('42800.00');
     const confirmBtn = dialog.getByRole('button', { name: 'ยืนยันรับมัดจำ' });
     fireEvent.change(field, { target: { value: '0' } });
@@ -129,21 +129,64 @@ describe('FinanceDealPage — ยืนยันรับมัดจำ with th
     expect(dialog.getByRole('button', { name: 'ยืนยันรับเงินเต็มจำนวน' })).toBeTruthy();
   });
 
-  it('แก้ยอดรับมัดจำ prefills the confirmed amount and sends the corrected one', async () => {
+  it('ปรับยอดรับเงิน prefills the confirmed amount and sends the corrected one', async () => {
     const base = makeFinanceDeal();
     api.finance.getDeal.mockResolvedValue({ deal: makeFinanceDeal({
-      availableActions: [action('EDIT_DEPOSIT_AMOUNT', 'แก้ยอดรับมัดจำ')],
+      availableActions: [action('EDIT_DEPOSIT_AMOUNT', 'ปรับยอดรับเงิน')],
       money: { ...base.money, payments: [{ ...base.money.payments[0], amount: 42000, source: 'MANUAL', note: 'ยืนยันรับมัดจำ (รับจริง 42,000.00 จากยอดแจ้ง 42,800.00 บาท)' }] },
     }) });
     api.finance.editDepositAmount.mockResolvedValueOnce({ deal: makeFinanceDeal({ availableActions: [] }) });
     renderPage();
-    fireEvent.click(await screen.findByRole('button', { name: 'แก้ยอดรับมัดจำ' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'ปรับยอดรับเงิน' }));
     const dialog = within(await screen.findByRole('dialog'));
-    const field = dialog.getByLabelText('ยอดที่รับจริง (บาท)');
+    const field = dialog.getByLabelText('ยอดมัดจำที่รับจริง (บาท) รวม VAT แล้ว');
     expect(field.value).toBe('42000.00');
     fireEvent.change(field, { target: { value: '42800' } });
     fireEvent.click(dialog.getByRole('button', { name: 'บันทึกยอดใหม่' }));
     await waitFor(() => expect(api.finance.editDepositAmount).toHaveBeenCalledWith(501, { amount: 42800 }));
+  });
+
+  it('ปรับยอดรับเงิน on a fully paid job: a lower amount splits, and only with a reason', async () => {
+    const base = makeFinanceDeal();
+    api.finance.getDeal.mockResolvedValue({ deal: makeFinanceDeal({
+      availableActions: [action('EDIT_DEPOSIT_AMOUNT', 'ปรับยอดรับเงิน')],
+      issuedInvoices: [{ deliveryRequestId: 3, number: 'IV-TEST-1', total: 2140.01 }],
+      money: { ...base.money, paymentStatus: 'FULLY_PAID', amountPayable: 53500, amountPaid: 53500,
+        payments: [{ ...base.money.payments[0], amount: 53500, source: 'MANUAL', note: 'ยืนยันรับมัดจำ' }] },
+    }) });
+    api.finance.editDepositAmount.mockResolvedValueOnce({ deal: makeFinanceDeal({ availableActions: [] }) });
+    renderPage();
+    fireEvent.click(await screen.findByRole('button', { name: 'ปรับยอดรับเงิน' }));
+    const dialog = within(await screen.findByRole('dialog'));
+    fireEvent.change(dialog.getByLabelText('ยอดมัดจำที่รับจริง (บาท) รวม VAT แล้ว'), { target: { value: '51360' } });
+    expect(dialog.getByText('แบ่งเป็นมัดจำและค่าสินค้า')).toBeTruthy();
+    const save = dialog.getByRole('button', { name: 'บันทึกการแบ่งยอด' });
+    expect(save.disabled).toBe(true);
+    fireEvent.change(dialog.getByLabelText(/ค่าสินค้าตามใบกำกับ/), { target: { value: '3' } });
+    fireEvent.change(dialog.getByLabelText(/^เหตุผล/), { target: { value: ' โอนครั้งเดียว ' } });
+    fireEvent.click(save);
+    await waitFor(() => expect(api.finance.editDepositAmount).toHaveBeenCalledWith(501,
+      { amount: 51360, splitRemainder: true, invoiceDeliveryRequestId: 3, reason: 'โอนครั้งเดียว' }));
+  });
+
+  it('ปรับยอดรับเงิน on a split job: raising back to the whole transfer undoes the split', async () => {
+    const base = makeFinanceDeal();
+    const deposit = { ...base.money.payments[0], amount: 51360, source: 'MANUAL', note: 'ยืนยันรับมัดจำ' };
+    api.finance.getDeal.mockResolvedValue({ deal: makeFinanceDeal({
+      availableActions: [action('EDIT_DEPOSIT_AMOUNT', 'ปรับยอดรับเงิน')],
+      money: { ...base.money, paymentStatus: 'FULLY_PAID', amountPayable: 53500, amountPaid: 53500,
+        payments: [deposit, { ...deposit, id: deposit.id + 1, kind: 'BALANCE', amount: 2140, splitFromReceiptId: deposit.id }] },
+    }) });
+    api.finance.editDepositAmount.mockResolvedValueOnce({ deal: makeFinanceDeal({ availableActions: [] }) });
+    renderPage();
+    fireEvent.click(await screen.findByRole('button', { name: 'ปรับยอดรับเงิน' }));
+    const dialog = within(await screen.findByRole('dialog'));
+    fireEvent.change(dialog.getByLabelText('ยอดมัดจำที่รับจริง (บาท) รวม VAT แล้ว'), { target: { value: '53500' } });
+    expect(dialog.getByText(/จะรวมกลับเป็นมัดจำ/)).toBeTruthy();
+    fireEvent.change(dialog.getByLabelText(/^เหตุผล/), { target: { value: 'คืน' } });
+    fireEvent.click(dialog.getByRole('button', { name: 'ยกเลิกการแบ่งยอด' }));
+    await waitFor(() => expect(api.finance.editDepositAmount).toHaveBeenCalledWith(501,
+      { amount: 53500, splitRemainder: true, invoiceDeliveryRequestId: null, reason: 'คืน' }));
   });
 });
 

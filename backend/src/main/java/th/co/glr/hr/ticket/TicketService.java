@@ -1358,7 +1358,11 @@ public class TicketService {
     }
 
     /** What {@link #editDepositAmount} changed, for the caller's audit row. */
-    public record DepositAmountEdit(long receiptId, BigDecimal before, BigDecimal after) {}
+    public record DepositAmountEdit(long receiptId, BigDecimal before, BigDecimal after, SplitReceipt split) {}
+
+    /** The goods BALANCE receipt split out of the deposit, after this change: {@code receiptId} null and {@code amount} 0
+     * when a raise took all of it back. {@code amountBefore} 0 on a first split. */
+    public record SplitReceipt(Long receiptId, BigDecimal amountBefore, BigDecimal amount, String invoiceNumber, String reason) {}
 
     /** True while account may still correct the deal's ยืนยันรับมัดจำ receipt: the gates {@link #editDepositAmount} checks. */
     public boolean depositAmountEditable(long ticketId, TicketSummaryDto s) {
@@ -1375,6 +1379,19 @@ public class TicketService {
      */
     @Transactional
     public DepositAmountEdit editDepositAmount(long ticketId, UserPrincipal actor, BigDecimal newAmount) {
+        return editDepositAmount(ticketId, actor, newAmount, false, null, null);
+    }
+
+    /**
+     * {@code splitRemainder}: for a cut that would leave a FULLY_PAID deal short, the difference is recorded in the same
+     * step as a BALANCE receipt carved out of the deposit (same transfer), so the total received does not change; a later
+     * cut adds to that same receipt. With such a receipt, a raise takes money back out of it first (deleting it at 0) and
+     * only what goes beyond it is new money.
+     * {@code invoiceDeliveryRequestId} optionally names the tax invoice the goods part paid; {@code reason} is required.
+     */
+    @Transactional
+    public DepositAmountEdit editDepositAmount(long ticketId, UserPrincipal actor, BigDecimal newAmount,
+                                               boolean splitRemainder, Long invoiceDeliveryRequestId, String reason) {
         requireMoneyRecorder(ticketId, actor);
         requireAccountScope(ticketId, actor);
         tickets.lockTicketForUpdate(ticketId);
@@ -1387,28 +1404,62 @@ public class TicketService {
             throw new ApiException(HttpStatus.BAD_REQUEST, "ยอดที่รับจริงต้องมากกว่า 0");
         }
         var receipt = tickets.editableDepositReceipt(ticketId).orElseThrow(() -> new ApiException(HttpStatus.CONFLICT,
-            "แก้ยอดรับมัดจำไม่ได้แล้ว: ออกใบแจ้งหนี้ส่วนที่เหลือแล้ว หรือยังไม่ได้ยืนยันรับมัดจำ"));
+            "ปรับยอดรับเงินไม่ได้แล้ว: ออกใบแจ้งหนี้ส่วนที่เหลือแล้ว หรือยังไม่ได้ยืนยันรับมัดจำ"));
         BigDecimal delta = amount.subtract(receipt.amount());
-        if (delta.signum() == 0) {
-            return new DepositAmountEdit(receipt.receiptId(), receipt.amount(), amount);
+        if (delta.signum() == 0 && !splitRemainder) {
+            return new DepositAmountEdit(receipt.receiptId(), receipt.amount(), amount, null);
         }
         boolean wasFullyPaid = PaymentTrack.FULLY_PAID.equals(s.paymentStatus());
         BigDecimal payable = payableAmount(ticket);
-        BigDecimal newPaid = nullToZero(tickets.sumPaid(ticketId)).add(delta);
+        BigDecimal paidBefore = nullToZero(tickets.sumPaid(ticketId));
+        // The goods receipt already split out of this deposit (the newest, should old data hold several).
+        var goodsRow = splitRemainder ? tickets.splitReceiptOf(receipt.receiptId()).orElse(null) : null;
+        BigDecimal goodsBefore = goodsRow == null ? BigDecimal.ZERO : goodsRow.amount();
+        BigDecimal takeBack = delta.signum() > 0 ? delta.min(goodsBefore) : BigDecimal.ZERO;
+        BigDecimal newPaid = paidBefore.add(delta).subtract(takeBack);
         if (newPaid.signum() < 0) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "ยอดรับชำระสุทธิห้ามติดลบ");
         }
         // The payment status never moves back (Ploy 12-01), so a cut may not leave a FULLY_PAID deal short: the
         // document chain and the tax-invoice void read that flag, not the ledger.
-        if (wasFullyPaid && delta.signum() < 0 && newPaid.compareTo(payable) < 0) {
+        boolean cutsShort = wasFullyPaid && delta.signum() < 0 && newPaid.compareTo(payable) < 0;
+        String splitReason = null;
+        String invoiceNumber = null;
+        if (splitRemainder) {
+            if (!cutsShort && !(wasFullyPaid && delta.signum() > 0 && goodsRow != null)) {
+                throw new ApiException(HttpStatus.BAD_REQUEST, "แบ่งยอดได้เฉพาะงานที่ชำระครบแล้วและยอดมัดจำใหม่ทำให้ยอดรับไม่ครบ");
+            }
+            splitReason = reason == null ? "" : reason.strip();
+            if (splitReason.isEmpty()) {
+                throw new ApiException(HttpStatus.BAD_REQUEST, "ต้องระบุเหตุผลในการแบ่งยอด");
+            }
+            if (splitReason.length() > 300) {
+                throw new ApiException(HttpStatus.BAD_REQUEST, "เหตุผลยาวได้ไม่เกิน 300 ตัวอักษร");
+            }
+            if (invoiceDeliveryRequestId != null) {
+                invoiceNumber = tickets.issuedTaxInvoices(ticketId).stream()
+                    .filter(i -> i.deliveryRequestId() == invoiceDeliveryRequestId.longValue())
+                    .map(TicketRepository.IssuedTaxInvoice::number).findFirst()
+                    .orElseThrow(() -> new ApiException(HttpStatus.CONFLICT, "ใบกำกับ "
+                        + tickets.voidedInvoiceNumber(ticketId, invoiceDeliveryRequestId).orElse("นี้")
+                        + " ใช้ไม่ได้แล้ว เลือกใบอื่น หรือเลือก ไม่ระบุ"));
+            }
+            if (goodsRow != null && tickets.receiptInUse(goodsRow.receiptId())) {
+                throw new ApiException(HttpStatus.CONFLICT, "รายการค่าสินค้าที่แบ่งไว้ถูกใช้อ้างอิงแล้ว ปรับการแบ่งยอดไม่ได้");
+            }
+        } else if (cutsShort) {
             throw new ApiException(HttpStatus.CONFLICT,
                 "งานนี้ชำระครบแล้ว ลดยอดมัดจำจนยอดรับไม่ครบไม่ได้ (ยอดที่ต้องชำระ " + ThaiText.money(payable) + " บาท)");
         }
-        if (delta.signum() > 0 && newPaid.subtract(payable).compareTo(DEPOSIT_RECEIVED_TOLERANCE) >= 0) {
+        if (delta.compareTo(takeBack) > 0 && newPaid.subtract(payable).compareTo(DEPOSIT_RECEIVED_TOLERANCE) >= 0) {
             throw new ApiException(HttpStatus.BAD_REQUEST,
                 "ยอดนี้ทำให้รับชำระเกินยอดที่ต้องชำระ (" + ThaiText.money(payable) + " บาท)");
         }
-        tickets.updateDepositReceiptAmount(receipt.receiptId(), amount, depositConfirmNote(amount, receipt.noticeTotal()));
+        if (goodsRow != null) {
+            // Freed first, so the deposit's new amount can take the expected-payment rows the goods receipt held.
+            tickets.reverseExpectedDeltas(ticketId, goodsRow.receiptId(), goodsRow.expectedDeltas());
+        }
+        tickets.updateReceiptAmount(receipt.receiptId(), amount, depositConfirmNote(amount, receipt.noticeTotal()));
         if (receipt.expectedDeltas() != null) {
             // Exactly what this receipt did is undone, then the new amount fills the rows again: allocations from other
             // receipts are never touched, and an amount the rows never took is not taken back off them.
@@ -1419,17 +1470,55 @@ public class TicketService {
             // leaves them (which rows it funded is unknown). Only v2.18.0's few confirms are like this.
             tickets.applyReceiptToExpectedPayments(ticketId, "DEPOSIT", delta, null, receipt.receiptId());
         }
+        SplitReceipt split = null;
+        String eventText = "แก้ยอดรับมัดจำจาก " + ThaiText.money(receipt.amount()) + " เป็น " + ThaiText.money(amount) + " บาท";
+        if (splitRemainder) {
+            // A cut moves -delta into the goods receipt; a raise takes back what it can.
+            BigDecimal goods = delta.signum() < 0 ? goodsBefore.subtract(delta) : goodsBefore.subtract(takeBack);
+            Long goodsId = goodsRow == null ? null : goodsRow.receiptId();
+            if (goods.signum() == 0) {
+                tickets.deleteSplitReceipt(goodsId);
+                goodsId = null;
+            } else {
+                String note = "แบ่งจากยอดรับมัดจำ" + (invoiceNumber != null ? " · ค่าสินค้า " + invoiceNumber : "")
+                    + " · " + splitReason;
+                if (goodsId == null) {
+                    goodsId = tickets.insertPaymentReceipt(ticketId, "BALANCE", goods, actor.id(), receipt.receivedAt(), note,
+                        null, null);
+                    tickets.markSplitFrom(goodsId, receipt.receiptId());
+                } else {
+                    tickets.updateReceiptAmount(goodsId, goods, note);
+                }
+                tickets.applyReceiptRecordingDeltas(ticketId, "BALANCE", goods, bangkokDate(receipt.receivedAt()), goodsId);
+            }
+            // Only money beyond the goods receipt is new; everything else is the same transfer moved around.
+            if (delta.compareTo(takeBack) <= 0) {
+                if (nullToZero(tickets.sumPaid(ticketId)).compareTo(paidBefore) != 0) {
+                    throw new IllegalStateException("deposit split changed the total received of ticket " + ticketId);
+                }
+            }
+            split = new SplitReceipt(goodsId, goodsBefore, goods, invoiceNumber, splitReason);
+            if (delta.signum() < 0) {
+                eventText = "แบ่งยอดรับมัดจำ " + ThaiText.money(receipt.amount()) + " เป็น มัดจำ " + ThaiText.money(amount)
+                    + " และค่าสินค้า " + ThaiText.money(goods) + " บาท"
+                    + (invoiceNumber != null ? " (" + invoiceNumber + ")" : "") + " · " + splitReason;
+            } else if (goods.signum() > 0) {
+                eventText = "ปรับการแบ่งยอด: มัดจำ " + ThaiText.money(receipt.amount()) + " เป็น " + ThaiText.money(amount)
+                    + " ค่าสินค้า " + ThaiText.money(goodsBefore) + " เป็น " + ThaiText.money(goods) + " บาท · " + splitReason;
+            } else {
+                eventText = "ยกเลิกการแบ่งยอด: รวมค่าสินค้า " + ThaiText.money(goodsBefore) + " บาท กลับเป็นมัดจำ ยอดมัดจำ "
+                    + ThaiText.money(amount) + " บาท · " + splitReason;
+            }
+        }
         tickets.addEventWithDocument(ticketId, actor.id(), actor.name(), TicketEventKind.PAYMENT_RECORDED,
-            s.status(), s.status(),
-            "แก้ยอดรับมัดจำจาก " + ThaiText.money(receipt.amount()) + " เป็น " + ThaiText.money(amount) + " บาท",
-            RelatedDocumentType.PAYMENT_RECEIPT, receipt.receiptId());
+            s.status(), s.status(), eventText, RelatedDocumentType.PAYMENT_RECEIPT, receipt.receiptId());
         // Forward only: a raise may complete the deal; a cut never moves the payment status back (Ploy 12-01).
         reconcilePaymentStatus(ticketId, actor, true);
         TicketSummaryDto after = requireTicket(ticketId).summary();
         if (!wasFullyPaid && PaymentTrack.FULLY_PAID.equals(after.paymentStatus())) {
             notifyRepOfFullyPaid(after, payable, actor);
         }
-        return new DepositAmountEdit(receipt.receiptId(), receipt.amount(), amount);
+        return new DepositAmountEdit(receipt.receiptId(), receipt.amount(), amount, split);
     }
 
     /**

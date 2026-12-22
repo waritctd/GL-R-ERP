@@ -51,6 +51,9 @@ public class FinanceDealController {
 
     record FinalPaymentRequest(Long slipId) {}
 
+    record DepositAmountRequest(java.math.BigDecimal amount, Boolean splitRemainder, Long invoiceDeliveryRequestId,
+                                String reason) {}
+
     @PostMapping("/{id}/deposit-paid")
     Map<String, FinanceDealDto> confirmDepositPaid(@PathVariable long id,
                                                    @RequestParam(defaultValue = "false") boolean confirmPossibleDuplicate,
@@ -62,9 +65,10 @@ public class FinanceDealController {
 
     /** Corrects the confirmed deposit receipt's amount (account only, until the remaining-balance invoice is issued). */
     @PostMapping("/{id}/deposit-amount")
-    Map<String, FinanceDealDto> editDepositAmount(@PathVariable long id, @RequestBody DepositPaidRequest request,
+    Map<String, FinanceDealDto> editDepositAmount(@PathVariable long id, @RequestBody DepositAmountRequest request,
                                                   HttpSession session) {
-        return Map.of("deal", service.editDepositAmount(id, sessions.requireUser(session), request.amount()));
+        return Map.of("deal", service.editDepositAmount(id, sessions.requireUser(session), request.amount(),
+            Boolean.TRUE.equals(request.splitRemainder()), request.invoiceDeliveryRequestId(), request.reason()));
     }
 
     @PostMapping("/{id}/final-payment")

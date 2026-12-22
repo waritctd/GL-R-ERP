@@ -316,7 +316,10 @@ export function DealPaymentSection({
         badge={depositReceipt ? { label: 'ยืนยันรับเงินแล้ว', tone: 'success' }
           : depositLoading ? { label: 'กำลังโหลด…', tone: 'neutral' } : depositError ? ERROR_BADGE : depositBadge(chain)}
         muted={dep === 'skipped'}
-        lines={depositLoading || depositError ? [] : [docMeta, depositReceipt ? `${depositReceipt.recordedByName || '-'} ยืนยัน ${formatThaiDate(depositReceipt.receivedAt)}${depositReceipt.note ? ` · ${depositReceipt.note}` : ''}` : null, depositStepHint]}
+        lines={depositLoading || depositError ? [] : [docMeta, depositReceipt ? `${depositReceipt.recordedByName || '-'} ยืนยัน ${formatThaiDate(depositReceipt.receivedAt)}${depositReceipt.note ? ` · ${depositReceipt.note}` : ''}` : null,
+          slipForReceipt(depositReceipt)?.receiptCount > 1 && slipForReceipt(depositReceipt).status === 'CONFIRMED'
+            ? `สลิปยืนยันแล้ว · ใช้กับ ${slipForReceipt(depositReceipt).receiptCount} รายการรับชำระ` : null,
+          depositStepHint]}
         extra={(
           <>
             {doc && !depositLoading && !depositError ? <NoticeAiLine kind="deposit" notice={doc} ticketId={ticketId} user={user} showToast={showToast} /> : null}
@@ -465,11 +468,13 @@ export function DealPaymentSection({
           extra={(
             <>
               <ReceiptSourceChip source={rc.source} />
+              {rc.splitFromReceiptId != null ? <StatusBadge tone="info">แบ่งจากมัดจำ</StatusBadge> : null}
               <ExpressDoneTick receipt={rc} ticketId={ticketId} user={user} showToast={showToast} />
             </>
           )}
         >
-          {slipRoles ? slipActions(slipForReceipt(rc), { amountDue: rc.amount }) : null}
+          {/* A goods receipt split from the deposit is covered by the deposit's slip: never ask for another. */}
+          {slipRoles && (rc.splitFromReceiptId == null || slipForReceipt(rc)) ? slipActions(slipForReceipt(rc), { amountDue: rc.amount }) : null}
         </MoneyRow>
       ))}
 
