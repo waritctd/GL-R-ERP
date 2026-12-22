@@ -192,7 +192,7 @@ function QueueRow({ entry, isCeo, open, onToggle, saving, onApprove, onReject, p
       <div
         data-testid={`queue-row-${record.id}`}
         className={cn(
-          'grid grid-cols-[28px_minmax(0,1.6fr)_minmax(0,1.2fr)_minmax(0,1fr)_auto] items-center gap-3.5 border-t border-border px-3.5 py-3 first:border-t-0',
+          'grid grid-cols-[2.75rem_minmax(0,1.6fr)_minmax(0,1.2fr)_minmax(0,1fr)_auto] items-center gap-3.5 border-t border-border px-3.5 py-3 first:border-t-0',
           'mobile:grid-cols-[minmax(0,1fr)_auto] mobile:gap-x-2.5 mobile:gap-y-2',
           open && 'bg-surface-muted',
         )}

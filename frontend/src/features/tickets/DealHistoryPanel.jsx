@@ -193,7 +193,7 @@ function EventRow({ event }) {
       <span className={eventDotClass(event.kind)} />
       <div className="min-w-0 flex-1">
         <strong className="block text-sm text-text">{eventLabel(event)}</strong>
-        <span className="text-xs text-icon-muted">{event.actorName}</span>
+        <span className="block text-xs text-icon-muted">{event.actorName}</span>
         {event.message ? (
           <p className="mt-1 rounded bg-surface-muted px-2 py-1 text-xs text-text-muted">{eventMessage(event)}</p>
         ) : null}

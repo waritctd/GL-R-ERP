@@ -381,7 +381,7 @@ export function TaxAllowanceReviewPage({ user, showToast }) {
       // when a declaration exists and keeps its own ordinary badge; "what exactly" is the expanded row's job, not
       // this cell's.
       render: (row) => (
-        <span className="inline-flex flex-wrap items-center gap-1.5">
+        <span className="inline-flex flex-wrap items-center gap-1.5 [&>.status-badge]:max-w-full [&>.status-badge]:whitespace-normal">
           <StatusBadge tone={row.statusInfo.tone}>{row.statusInfo.label}</StatusBadge>
           {row.hasDisagreement ? (
             <span
