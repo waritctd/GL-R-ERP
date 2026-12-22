@@ -218,7 +218,7 @@ public class DeliveryRequestRepository {
     public record RowFacts(String quotationNumber, String irNumber, int irCount, String irAll, String itemName, BigDecimal itemQty,
                            int itemCount, String note, long repId, String repName, Long keyedById, String keyedByName,
                            java.time.LocalDate shipDate, boolean voidedBefore, Long pendingSlipId, Long confirmedSlipId,
-                           Long invoiceSlipId, boolean hasDeposit, String depositNumber) {
+                           Long invoiceSlipId, boolean hasDeposit, String depositNumber, boolean invoiceSlipPending) {
         public boolean isRep(long id) {
             return repId == id || (keyedById != null && keyedById == id);
         }
@@ -249,6 +249,8 @@ public class DeliveryRequestRepository {
                    (SELECT MAX(s.slip_id) FROM sales.payment_slip s WHERE s.ticket_id = t.ticket_id AND s.status = 'CONFIRMED') AS confirmed_slip,
                    (SELECT MAX(s.slip_id) FROM sales.payment_slip s WHERE s.ticket_id = t.ticket_id AND s.status IN ('PENDING', 'CONFIRMED')
                        AND s.source_invoice_number = r.invoice_number) AS invoice_slip,
+                   EXISTS (SELECT 1 FROM sales.payment_slip s WHERE s.ticket_id = t.ticket_id AND s.status = 'PENDING'
+                       AND s.source_invoice_number = r.invoice_number) AS invoice_slip_pending,
                    (d.deposit_notice_id IS NOT NULL
                      OR EXISTS (SELECT 1 FROM sales.payment_receipt pr WHERE pr.ticket_id = t.ticket_id AND pr.source = 'PRE_PORTAL')) AS has_deposit,
                    d.ai_number
@@ -277,7 +279,8 @@ public class DeliveryRequestRepository {
                     rs.getLong("created_by"), rs.getString("rep_name"), rs.getObject("keyed_by", Long.class), rs.getString("keyed_name"),
                     rs.getObject("ship_date", java.time.LocalDate.class), rs.getBoolean("voided_before"),
                     rs.getObject("pending_slip", Long.class), rs.getObject("confirmed_slip", Long.class),
-                    rs.getObject("invoice_slip", Long.class), rs.getBoolean("has_deposit"), rs.getString("ai_number"))));
+                    rs.getObject("invoice_slip", Long.class), rs.getBoolean("has_deposit"), rs.getString("ai_number"),
+                    rs.getBoolean("invoice_slip_pending"))));
         return out;
     }
 
@@ -849,6 +852,12 @@ public class DeliveryRequestRepository {
                 .addValue("ps", paymentState)) == 1;
     }
 
+    /** Corrects a confirmed invoice's total; false when the round is not INVOICED. */
+    public boolean setInvoiceTotal(long id, BigDecimal total) {
+        return jdbc.update("UPDATE sales.delivery_request SET invoice_total = :total WHERE delivery_request_id = :id AND status = 'INVOICED'",
+            Map.of("id", id, "total", total)) == 1;
+    }
+
     /** How many invoices have been voided on this order, read off the event each void writes. A void of any round counts:
      * the worst case is that an upload for another round is asked to retry. */
     public int invoiceVoids(long ticketId) {
@@ -1018,6 +1027,14 @@ public class DeliveryRequestRepository {
     public void setPaymentState(long rid, String paymentState) {
         jdbc.update("UPDATE sales.delivery_request SET payment_state = :ps WHERE delivery_request_id = :id",
             Map.of("id", rid, "ps", paymentState));
+    }
+
+    /** True while a slip made from the round's invoice still waits for account. */
+    public boolean invoiceSlipPending(long rid, String invoiceNumber) {
+        return Boolean.TRUE.equals(jdbc.queryForObject("""
+            SELECT EXISTS (SELECT 1 FROM sales.payment_slip s JOIN sales.delivery_request r ON r.ticket_id = s.ticket_id
+                            WHERE r.delivery_request_id = :id AND s.source_invoice_number = :inv AND s.status = 'PENDING')
+            """, new MapSqlParameterSource().addValue("id", rid).addValue("inv", invoiceNumber), Boolean.class));
     }
 
     /** True when the round's invoice confirm handed account a slip (found by the slip's source_invoice_number). */

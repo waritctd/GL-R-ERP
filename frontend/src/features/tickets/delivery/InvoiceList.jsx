@@ -14,6 +14,7 @@ import { Highlight } from '../../../components/common/SearchField.jsx';
 import { cn } from '../../../utils/cn.js';
 import { formatThaiDate } from '../../../utils/format.js';
 import { AttachInvoiceFile } from './AttachInvoiceFile.jsx';
+import { EditInvoiceTotalSheet } from './EditInvoiceTotalSheet.jsx';
 import { MAX_UPLOAD_BYTES, paymentStateLabel, slipTexts } from './deliveryRound.js';
 import { ReplaceInvoiceFile } from './ReplaceInvoiceFile.jsx';
 import { VoidInvoiceSheet } from './VoidInvoiceSheet.jsx';
@@ -157,6 +158,7 @@ export function InvoiceList({ kind, items, user, holder, term, today, wide, repF
   const [replacingRoundId, setReplacingRoundId] = useState(null);
   const replacing = kind === 'issued' ? items.find((i) => i.roundId === replacingRoundId) : null;
   const [voiding, setVoiding] = useState(null);
+  const [editing, setEditing] = useState(null);
   // the outcome stays on the row after the slip lands (the button itself goes once the round has one)
   const [slipNotes, setSlipNotes] = useState({});
 
@@ -166,9 +168,11 @@ export function InvoiceList({ kind, items, user, holder, term, today, wide, repF
   const issues = holder && kind === 'waiting';
   const action = (item) => {
     const label = issues ? 'ออกใบกำกับ' : 'เปิดงาน';
-    const menu = kind === 'issued' && holder ? [
-      ...(item.attachmentId ? [{ key: 'replace', label: 'เปลี่ยนไฟล์ใบกำกับ', icon: 'upload', onSelect: () => setReplacingRoundId(item.roundId) }] : []),
-      ...(item.canVoid ? [{ key: 'void', label: 'ยกเลิกใบกำกับ', icon: 'ban', tone: 'danger', testId: 'issued-void', onSelect: () => setVoiding(item) }] : []),
+    // Account without the grant gets the total correction only; replacing the file and voiding stay with the issuer here.
+    const menu = kind === 'issued' && (holder || item.canEditTotal) ? [
+      ...(holder && item.attachmentId ? [{ key: 'replace', label: 'เปลี่ยนไฟล์ใบกำกับ', icon: 'upload', onSelect: () => setReplacingRoundId(item.roundId) }] : []),
+      ...(item.canEditTotal ? [{ key: 'total', label: 'แก้ยอดใบกำกับ', icon: 'pencil', testId: 'issued-edit-total', onSelect: () => setEditing(item) }] : []),
+      ...(holder && item.canVoid ? [{ key: 'void', label: 'ยกเลิกใบกำกับ', icon: 'ban', tone: 'danger', testId: 'issued-void', onSelect: () => setVoiding(item) }] : []),
     ] : [];
     return (
       <div className="flex items-center justify-end gap-1">
@@ -247,6 +251,7 @@ export function InvoiceList({ kind, items, user, holder, term, today, wide, repF
           <ReplaceInvoiceFile roundId={replacing.roundId} attachmentId={replacing.attachmentId} ticketId={replacing.ticketId} />
         </Modal>
       ) : null}
+      {editing ? <EditInvoiceTotalSheet item={editing} onClose={() => setEditing(null)} /> : null}
       {voiding ? (
         <VoidInvoiceSheet round={{ id: voiding.roundId, invoice: { number: voiding.invoiceNumber, recordedAmount: voiding.recordedAmount } }} ticketId={voiding.ticketId} onClose={() => setVoiding(null)} />
       ) : null}

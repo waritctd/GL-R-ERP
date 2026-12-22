@@ -17,14 +17,17 @@ import { BuyerMismatchWarning } from './BuyerMismatchWarning.jsx';
 import { differsFrom, fileSizeText, MAX_UPLOAD_BYTES, openAttachedFile, PAYMENT_STATES, paymentStateLabel, PICK_SOURCE_LABELS, slipTexts } from './deliveryRound.js';
 
 const AMOUNT = /^\d+(\.\d{1,2})?$/;
-const amountOf = (text) => String(text ?? '').replace(/,/g, '').trim();
+export const amountOf = (text) => String(text ?? '').replace(/,/g, '').trim();
+
+/** A total as typed: a plain non-negative number (0 is real, the deposit covers the round), at most 2 decimals. */
+export const isAmount = (text) => AMOUNT.test(amountOf(text));
 
 /** What is wrong with the three values, or null: the reason the confirm button stays off. */
 export function invoiceFormProblem({ number, date, total }) {
   if (!number.trim() || number.trim().length > 60) return 'กรอกเลขที่ใบกำกับ (ไม่เกิน 60 ตัวอักษร)';
   if (!date) return 'เลือกวันที่ของใบกำกับ';
   if (date > bangkokTodayIso()) return 'วันที่ใบกำกับต้องไม่เป็นวันในอนาคต';
-  if (!AMOUNT.test(amountOf(total)) || Number(amountOf(total)) <= 0) return 'กรอกยอดรวมเป็นตัวเลขที่มากกว่า 0';
+  if (!isAmount(total)) return 'กรอกยอดรวมเป็นตัวเลขที่ไม่ติดลบ';
   return null;
 }
 
@@ -352,6 +355,7 @@ export function TaxInvoiceStep({ round, ticketId, dealName = null, showToast, in
   });
 
   // A confirm during a proof upload would unmount this step and swallow the upload's error.
+  const isZero = isAmount(total) && Number(amountOf(total)) === 0;
   const problem = proofBusy ? 'กำลังอัปโหลดสลิป รอสักครู่'
     : !file ? 'แนบไฟล์ใบกำกับภาษีก่อน' : invoiceFormProblem({ number, date, total });
   // On the round page the one primary round pins its confirm above the phone tabs (board IV2). Deal pages pin their
@@ -449,6 +453,11 @@ export function TaxInvoiceStep({ round, ticketId, dealName = null, showToast, in
                   ยอดที่กรอกไม่ตรงกับยอดที่คาดไว้ กรุณาตรวจสอบ ยืนยันได้ถ้ายอดตามใบกำกับถูกต้อง
                 </p>
               ) : null}
+              {isZero && Number(round.expected.depositShare) > 0 ? (
+                <p role="status" className="m-0 mt-2 rounded-md bg-success-bg px-3 py-2 text-success" data-testid="invoice-zero-covered">
+                  ใบกำกับนี้หักมัดจำครบ ยอดรวม 0.00 ยืนยันได้ ไม่ต้องแนบสลิป
+                </p>
+              ) : null}
             </div>
           ) : null}
           <div className="flex flex-col gap-2 rounded-md border border-border bg-surface p-4" data-testid="payment-state-box">
@@ -459,6 +468,7 @@ export function TaxInvoiceStep({ round, ticketId, dealName = null, showToast, in
                 {PAYMENT_STATES.map((s) => <option key={s.code} value={s.code}>{s.label}</option>)}
               </select>
             </label>
+            {isZero ? <p className="m-0 text-sm text-text-muted" data-testid="invoice-zero-no-slip">ไม่มีเงินต้องรับเพิ่ม ระบบจะไม่ส่งสลิปให้ฝ่ายบัญชี</p> : null}
             {paymentState === 'PAID' ? (
               <>
                 {proof ? (

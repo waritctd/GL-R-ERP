@@ -23,6 +23,7 @@ import th.co.glr.hr.deliveryrequest.DeliveryRequestDtos.RoundsResponse;
 import th.co.glr.hr.deliveryrequest.DeliveryRequestDtos.SendRequest;
 import th.co.glr.hr.deliveryrequest.DeliveryRequestDtos.TaxInvoiceUpload;
 import th.co.glr.hr.deliveryrequest.DeliveryRequestDtos.UpdateRequest;
+import th.co.glr.hr.deliveryrequest.DeliveryRequestDtos.InvoiceTotalRequest;
 import th.co.glr.hr.deliveryrequest.DeliveryRequestDtos.VoidInvoiceRequest;
 import th.co.glr.hr.ticket.RoundDeliveryRequest;
 
@@ -210,6 +211,11 @@ public class DeliveryRequestController {
     @PostMapping("/delivery-requests/{rid}/void-invoice")
     RoundResponse voidInvoice(@PathVariable long rid, @RequestBody VoidInvoiceRequest request, HttpSession session) {
         return new RoundResponse(service.voidInvoice(rid, request, sessions.requireUser(session)));
+    }
+
+    @PostMapping("/delivery-requests/{rid}/invoice-total")
+    RoundResponse editInvoiceTotal(@PathVariable long rid, @RequestBody InvoiceTotalRequest request, HttpSession session) {
+        return new RoundResponse(service.editInvoiceTotal(rid, request, sessions.requireUser(session)));
     }
 
     @PostMapping("/delivery-requests/{rid}/return-to-sales")

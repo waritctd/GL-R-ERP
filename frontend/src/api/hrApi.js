@@ -1286,6 +1286,7 @@ export const api = {
     },
     // Cancels a confirmed invoice before any delivery (issuer grant or account); body { reason } (5 to 1,000 characters); the round goes back to FORWARDED.
     voidInvoice: (rid, body) => apiRequest(API_ROUTES.deliveryRequests.voidInvoice(rid), { method: 'POST', body }),
+    editInvoiceTotal: (rid, body) => apiRequest(API_ROUTES.deliveryRequests.invoiceTotal(rid), { method: 'POST', body }),
     // The invoice issuer returns a FORWARDED round to sales; body { reason }.
     sendBackForwarded: (rid, body) => apiRequest(API_ROUTES.deliveryRequests.sendBackForwarded(rid), { method: 'POST', body }),
     recordDelivery: (rid, body) => apiRequest(API_ROUTES.deliveryRequests.recordDelivery(rid), { method: 'POST', body }),

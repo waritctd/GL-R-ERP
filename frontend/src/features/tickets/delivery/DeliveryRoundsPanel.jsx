@@ -24,6 +24,7 @@ import { RoundDeliveryCards } from './RoundDeliveryCards.jsx';
 import { RecordDeliverySheet } from './RecordDeliverySheet.jsx';
 import { SendBackSheet } from './SendBackSheet.jsx';
 import { TaxInvoiceStep } from './TaxInvoiceStep.jsx';
+import { EditInvoiceTotalSheet } from './EditInvoiceTotalSheet.jsx';
 import { VoidInvoiceSheet } from './VoidInvoiceSheet.jsx';
 import { canRequestDelivery, deliveryRoundsQueryOptions, isDelivered, openRoundsOf, requestActionLabel } from './deliveryRoundsQuery.js';
 import { fileCaption, MAX_UPLOAD_BYTES, paymentStateLabel, useFileOpener, returnReasonText, returnedByLabel, ROUND_STEPS, roundQtyText, stepState, thaiDateTime } from './deliveryRound.js';
@@ -246,7 +247,7 @@ function TripPlan({ trip }) {
 
 // `issuing` (IV2): the host shows the round's summary card, so no heading, steps or buyer line here.
 // `bare` (RV2): the round's row above already shows the status line.
-function OpenRound({ round, orderLabel, proof = null, warehouse = null, onVoid = null, onRecord = null, issuing = false, onBill = null, ticketId, bare = false }) {
+function OpenRound({ round, orderLabel, proof = null, warehouse = null, onVoid = null, onEditTotal = null, onRecord = null, issuing = false, onBill = null, ticketId, bare = false }) {
   const isPhone = useIsMobile();
   const [filesOpen, setFilesOpen] = useState(false);
   // M16: on the issuer's phone the round's files wait behind step 2's ดูไฟล์.
@@ -371,6 +372,11 @@ function OpenRound({ round, orderLabel, proof = null, warehouse = null, onVoid =
         </p>
       ) : null}
       <RoundInvoiceReplace round={round} ticketId={ticketId} />
+      {round.status === 'INVOICED' && round.viewer?.canEditTotal && onEditTotal ? (
+        <Button type="button" variant="text" className="min-h-12 w-full" data-testid="edit-invoice-total-button" onClick={() => onEditTotal(round)}>
+          แก้ยอดใบกำกับ
+        </Button>
+      ) : null}
       {round.status === 'INVOICED' && round.viewer?.canVoid && onVoid ? (
         <Button type="button" variant="text" className="min-h-12 w-full text-danger" data-testid="void-invoice-button" onClick={() => onVoid(round)}>
           ยกเลิกใบกำกับนี้
@@ -461,6 +467,7 @@ export function DeliveryRoundsPanel({ ticketId, user = null, showRequestButton =
   const [sendBackFor, setSendBackFor] = useState(null);
   const [forwardFor, setForwardFor] = useState(null);
   const [voiding, setVoiding] = useState(null);
+  const [editingTotal, setEditingTotal] = useState(null);
   const [recordFor, setRecordFor] = useState(null);
   const [noInvoiceOpen, setNoInvoiceOpen] = useState(false);
   const [billing, setBilling] = useState(null);
@@ -625,6 +632,7 @@ export function DeliveryRoundsPanel({ ticketId, user = null, showRequestButton =
       orderLabel={orderLabel}
       warehouse={warehouseCtx}
       onVoid={setVoiding}
+      onEditTotal={setEditingTotal}
       onBill={canBillRound ? setBilling : null}
       onRecord={round.viewer?.canRecordDelivery && round.id !== hostRecordRoundId && (hostHasPrimary || round.id !== primaryId) ? setRecordFor : null}
       bare={bare}
@@ -796,6 +804,13 @@ export function DeliveryRoundsPanel({ ticketId, user = null, showRequestButton =
       ) : null}
       {recordRound ? (
         <RecordDeliverySheet round={recordRound.status === 'INVOICED' ? recordRound : null} uninvoicedRound={recordRound.status === 'INVOICED' ? null : recordRound} order={order} ticketId={ticketId} events={ticketQuery.data?.events ?? null} items={ticketQuery.data?.items ?? []} fulfilmentStatus={ticketQuery.data?.summary?.fulfillmentStatus ?? null} onClose={closeRecord} onDone={recordDone} />
+      ) : null}
+      {editingTotal ? (
+        <EditInvoiceTotalSheet
+          item={{ roundId: editingTotal.id, ticketId, invoiceNumber: editingTotal.invoice.number, invoiceTotal: editingTotal.invoice.total,
+            expected: editingTotal.expected, slipPending: editingTotal.viewer.slipPending }}
+          onClose={() => setEditingTotal(null)}
+        />
       ) : null}
       {voiding ? <VoidInvoiceSheet round={voiding} ticketId={ticketId} onClose={() => setVoiding(null)} /> : null}
       {forwardFor ? (
