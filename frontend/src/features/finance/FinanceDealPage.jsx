@@ -42,7 +42,7 @@ const ACTION_LABEL = {
   RECORD_INVOICE: 'บันทึกใบกำกับ',
   UPDATE_STAGE: 'แก้ไขสถานะ',
   REVOKE_CLOSE_CONFIRM: 'ยกเลิกการยืนยันปิดงาน',
-  EDIT_DEPOSIT_AMOUNT: 'แก้ยอดรับมัดจำ',
+  EDIT_DEPOSIT_AMOUNT: 'ปรับยอดรับเงิน',
 };
 
 // The stages account may write (DealStage.ACCOUNT_TARGET_STAGES) — only used to label the choices in
@@ -279,7 +279,7 @@ function CommentsSection({ deal, onPosted, canPost }) {
 }
 
 /** /finance/deals/:id — one deal as finance sees it. Presentation only — the server enforces every gate. */
-export function FinanceDealPage({ user }) {
+export function FinanceDealPage({ user, showToast }) {
   const { id } = useParams();
   const [search] = useSearchParams();
   const slipParam = search.get('slip');
@@ -291,6 +291,9 @@ export function FinanceDealPage({ user }) {
   const [flowError, setFlowError] = useState('');
   // ยืนยันรับมัดจำ / แก้ยอดรับมัดจำ: what actually came in, prefilled with the notice's total or the confirmed amount
   const [receivedAmount, setReceivedAmount] = useState('');
+  // ปรับยอดรับเงิน that splits the transfer: why, and optionally which tax invoice the goods part paid.
+  const [splitReason, setSplitReason] = useState('');
+  const [splitInvoice, setSplitInvoice] = useState('');
   // The waiting slip the money is recorded from (spec 0006).
   const [slip, setSlip] = useState(null);
   // Review H1: the server refused a hand-typed receipt that may already be on the deal from an Express upload
@@ -334,13 +337,14 @@ export function FinanceDealPage({ user }) {
 
   const actionMutation = useMutation({
     mutationFn: ({ call, options }) => (options ? call(options) : call()),
-    onSuccess: (response) => {
+    onSuccess: (response, { done }) => {
       applyDeal(response.deal);
+      if (done) showToast?.('success', done);
       setFlow(null);
       setFlowError('');
       setPossibleDuplicate(null);
     },
-    onError: (err, { call }) => {
+    onError: (err, { call, refetchOnConflict }) => {
       if (err?.status === 409 && err?.details?.code === 'POSSIBLE_DUPLICATE') {
         setFlowError('');
         setPossibleDuplicate({ call, expressDocNo: err.details.expressDocNo });
@@ -351,6 +355,8 @@ export function FinanceDealPage({ user }) {
       if (err?.status === 409) {
         setSlip(null);
         queryClient.invalidateQueries({ queryKey: ['payment-slips'] });
+        // The named tax invoice may have been voided since the page loaded: reload the choices.
+        if (refetchOnConflict) queryClient.invalidateQueries({ queryKey: key });
       }
     },
   });
@@ -426,6 +432,11 @@ export function FinanceDealPage({ user }) {
     if (a.action === 'DEPOSIT_PAID') setReceivedAmount(noticeTotal != null ? noticeTotal.toFixed(2) : '');
     if (a.action === 'EDIT_DEPOSIT_AMOUNT') setReceivedAmount(confirmedDeposit != null ? Number(confirmedDeposit.amount).toFixed(2) : '');
     setSlip(null);
+    setSplitReason('');
+    // Correcting a split keeps the invoice it named (TicketService writes it into the note), unless changed here.
+    const named = a.action === 'EDIT_DEPOSIT_AMOUNT'
+      ? (deal.issuedInvoices ?? []).find((i) => splitReceipt?.note?.includes(`ค่าสินค้า ${i.number} ·`)) : null;
+    setSplitInvoice(named ? String(named.deliveryRequestId) : '');
     setFlow({ action: a });
   }
 
@@ -444,8 +455,65 @@ export function FinanceDealPage({ user }) {
   const received = round2(Number(receivedAmount));
   // Any amount above 0 (Ploy 12-01): a wrong one is corrected with แก้ยอดรับมัดจำ.
   const receivedValid = receivedAmount.trim() !== '' && received > 0;
-  const receivedField = (hint) => (
-    <FormField label="ยอดที่รับจริง (บาท)" htmlFor="fin-deposit-received"
+  // TicketService#editDepositAmount: a cut that would leave a fully paid job short is saved only as a split; once split,
+  // a raise takes money back out of the goods receipt.
+  const oldDeposit = Number(confirmedDeposit?.amount);
+  const splitReceipt = confirmedDeposit == null ? null
+    : (deal.money.payments ?? []).filter((p) => p.splitFromReceiptId === confirmedDeposit.id).sort((x, y) => y.id - x.id)[0] ?? null;
+  const oldGoods = Number(splitReceipt?.amount ?? 0);
+  const editingPaid = flow?.action?.action === 'EDIT_DEPOSIT_AMOUNT' && deal.money.paymentStatus === 'FULLY_PAID' && receivedValid;
+  const lowering = editingPaid && received < oldDeposit
+    && round2(Number(deal.money.amountPaid) - oldDeposit + received) < round2(Number(deal.money.amountPayable));
+  const raising = editingPaid && splitReceipt != null && received > oldDeposit;
+  const splitting = lowering || raising;
+  const goodsAmount = splitting ? Math.max(0, round2(oldGoods + oldDeposit - received)) : 0;
+  const removingSplit = splitting && goodsAmount === 0;
+  // A raise past the goods part brings in new money, so the total does change.
+  const totalKept = lowering || round2(received - oldDeposit) <= oldGoods;
+  const baht = (value) => value.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const issuedInvoices = deal.issuedInvoices ?? [];
+  // A voided invoice drops out of the list on reload: never send a choice the select no longer shows.
+  const pickedInvoice = issuedInvoices.find((i) => String(i.deliveryRequestId) === splitInvoice);
+  const splitBlock = splitting ? (
+    <div className="grid gap-3">
+      <div className="grid gap-1 rounded-md border border-warning-border bg-warning-bg-soft p-3 text-sm">
+        <b>แบ่งเป็นมัดจำและค่าสินค้า</b>
+        <span>{lowering
+          ? `งานนี้ชำระครบแล้ว ยอดมัดจำลดลง ${baht(round2(oldDeposit - received))} บาท ระบบจะบันทึกส่วนต่างเป็นรับชำระส่วนที่เหลือ (ค่าสินค้า) ในขั้นตอนเดียวกัน`
+          : removingSplit
+            ? `ยกเลิกการแบ่งยอด รายการรับชำระส่วนที่เหลือ (แบ่งจากมัดจำ) ${baht(oldGoods)} บาท จะรวมกลับเป็นมัดจำ`
+            : `ยอดมัดจำเพิ่มขึ้น ${baht(round2(received - oldDeposit))} บาท ระบบจะหักออกจากรับชำระส่วนที่เหลือ (ค่าสินค้า) ที่แบ่งไว้ ยอดรับรวมคงเดิม`}</span>
+      </div>
+      <dl className="m-0 grid gap-1 text-sm">
+        {[['รับมัดจำ', received], ['รับส่วนที่เหลือ (ค่าสินค้า)', goodsAmount], ['รวมรับจากการโอนครั้งนี้', round2(oldDeposit + oldGoods)]].map(([label, value]) => (
+          <div key={label} className="flex justify-between gap-3">
+            <dt>{label}</dt>
+            <dd className="m-0 font-bold tabular-nums">{baht(value)}</dd>
+          </div>
+        ))}
+      </dl>
+      {totalKept ? <p className="m-0 text-xs text-text-muted">ยอดรับรวมและสถานะ ชำระครบแล้ว คงเดิม</p> : null}
+      {issuedInvoices.length > 0 && goodsAmount > 0 ? (
+        <FormField label={<>ค่าสินค้าตามใบกำกับ <span className="font-normal text-text-muted">ไม่บังคับ</span></>}
+          htmlFor="fin-split-invoice" hint="เลือกได้เฉพาะใบกำกับที่ออกแล้วของงานนี้">
+          <select id="fin-split-invoice" value={pickedInvoice ? splitInvoice : ''}
+            onChange={(e) => { setSplitInvoice(e.target.value); setFlowError(''); }}>
+            <option value="">ไม่ระบุ</option>
+            {issuedInvoices.map((i) => (
+              <option key={i.deliveryRequestId} value={i.deliveryRequestId}>{`${i.number} · ${baht(Number(i.total))} บาท`}</option>
+            ))}
+          </select>
+        </FormField>
+      ) : null}
+      <FormField label="เหตุผล" htmlFor="fin-split-reason" required error={splitReason.trim() ? undefined : 'จำเป็นต้องกรอก'}>
+        <textarea id="fin-split-reason" rows={3} maxLength={300} value={splitReason}
+          onChange={(e) => { setSplitReason(e.target.value); setFlowError(''); }} />
+      </FormField>
+    </div>
+  ) : null;
+  const receivedField = (hint, label = 'ยอดที่รับจริง (บาท)') => (
+    // Said on the label: someone once typed the before-VAT figure.
+    <FormField label={<>{label} <span className="font-normal text-text-muted">รวม VAT แล้ว</span></>} htmlFor="fin-deposit-received"
       error={receivedValid ? undefined : 'กรอกยอดที่รับจริง มากกว่า 0'} hint={receivedValid ? hint : undefined}>
       <input id="fin-deposit-received" type="text" inputMode="decimal" value={receivedAmount}
         onChange={(e) => { setReceivedAmount(e.target.value.replace(/[^0-9.]/g, '')); setFlowError(''); }} />
@@ -457,9 +525,9 @@ export function FinanceDealPage({ user }) {
     .filter((a) => a !== primary && a !== revoke)
     .map((a) => ({ key: a.action + (a.targetStage ?? ''), label: actionLabel(a), onSelect: () => startAction(a) }));
 
-  function run(call) {
+  function run(call, extra) {
     if (busy) return;
-    actionMutation.mutate({ call });
+    actionMutation.mutate({ call, ...extra });
   }
 
   // Picking a slip fills ยอดที่รับจริง with what the slip says; account may still correct it.
@@ -506,10 +574,21 @@ export function FinanceDealPage({ user }) {
         };
       case 'EDIT_DEPOSIT_AMOUNT':
         return {
-          title: 'แก้ยอดรับมัดจำ', confirmLabel: 'บันทึกยอดใหม่',
-          text: `แก้ยอดเงินมัดจำที่ยืนยันรับแล้วของงาน ${deal.code} ยอดค้างชำระจะคำนวณใหม่ตามยอดนี้ ระบบเก็บประวัติการแก้ไว้`,
-          call: () => api.finance.editDepositAmount(deal.id, { amount: received }),
-          field: receivedField(confirmedDeposit ? `ยอดเดิม ${money(confirmedDeposit.amount)}${noticeTotal != null ? ` · ยอดในใบแจ้ง ${money(noticeTotal)}` : ''}` : undefined),
+          title: 'ปรับยอดรับเงิน', confirmLabel: removingSplit ? 'ยกเลิกการแบ่งยอด' : splitting ? 'บันทึกการแบ่งยอด' : 'บันทึกยอดใหม่',
+          text: `แก้ยอดเงินมัดจำที่ยืนยันรับแล้วของงาน ${deal.code} ${splitting ? '' : 'ยอดค้างชำระจะคำนวณใหม่ตามยอดนี้ '}ระบบเก็บประวัติการแก้ไว้`,
+          call: () => api.finance.editDepositAmount(deal.id, splitting
+            ? { amount: received, splitRemainder: true, invoiceDeliveryRequestId: goodsAmount > 0 ? pickedInvoice?.deliveryRequestId ?? null : null, reason: splitReason.trim() }
+            : { amount: received }),
+          field: receivedField(confirmedDeposit ? (
+            <>
+              {`ยอดเดิม ${money(confirmedDeposit.amount)}${noticeTotal != null ? ` · ยอดในใบแจ้ง ${money(noticeTotal)}` : ''}`}
+              {splitReceipt ? <span className="block">{`แบ่งไว้แล้ว: ค่าสินค้า ${baht(oldGoods)} บาท`}</span> : null}
+            </>
+          ) : undefined,
+            'ยอดมัดจำที่รับจริง (บาท)'),
+          after: splitBlock,
+          blocked: splitting && !splitReason.trim(),
+          run: splitting ? { done: removingSplit ? 'ยกเลิกการแบ่งยอดแล้ว' : 'บันทึกการแบ่งยอดแล้ว', refetchOnConflict: true } : undefined,
         };
       case 'FINAL_PAYMENT':
         return {
@@ -561,16 +640,18 @@ export function FinanceDealPage({ user }) {
               {needsSlip ? <div className="mt-3">{slipPicker(activeAction.action === 'DEPOSIT_PAID' ? noticeTotal : deal.money.amountOutstanding)}</div> : null}
               {confirm.extra ? <div className="mt-3">{confirm.extra}</div> : null}
               {confirm.field ? <div className="mt-3">{confirm.field}</div> : null}
+              {confirm.after ? <div className="mt-3">{confirm.after}</div> : null}
               {flowError ? (
                 <p role="alert" className="m-0 mt-3 flex items-start gap-2 text-sm font-bold text-danger">
                   <Icon name="triangleAlert" size={16} className="mt-0.5 shrink-0" />
                   <span>{flowError}</span>
                 </p>
               ) : null}
+              {flowError && confirm.after ? <p className="m-0 mt-1 text-sm text-text-muted">ยังไม่ได้บันทึก ข้อมูลที่กรอกยังอยู่ครบ</p> : null}
             </>
           )}
-          confirmDisabled={(Boolean(confirm.field) && !receivedValid) || (needsSlip && !slip)}
-          onConfirm={() => run(confirm.call)}
+          confirmDisabled={(Boolean(confirm.field) && !receivedValid) || (needsSlip && !slip) || Boolean(confirm.blocked)}
+          onConfirm={() => run(confirm.call, confirm.run)}
           onCancel={() => setFlow(null)}
         />
       ) : null}
