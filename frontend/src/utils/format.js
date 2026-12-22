@@ -2,7 +2,8 @@ export const thaiMonths = ['ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.',
 
 export function formatThaiDate(value) {
   if (!value) return '-';
-  const date = new Date(value);
+  // A bare "YYYY-MM-DD" is read as local midnight: as UTC midnight it shows a day early west of UTC.
+  const date = new Date(/^\d{4}-\d{2}-\d{2}$/.test(value) ? `${value}T00:00:00` : value);
   if (Number.isNaN(date.getTime())) return '-';
   return `${date.getDate()} ${thaiMonths[date.getMonth()]} ${date.getFullYear() + 543}`;
 }
