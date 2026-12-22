@@ -379,15 +379,21 @@ describe('DeliveryRoundsPanel', () => {
   it('the issuer can use a PDF already attached to the round instead of uploading it again (spec 0028 slice 2)', async () => {
     const attached = { attachmentId: 77, fileName: 'iv-from-support.pdf', mimeType: 'application/pdf', fileSize: 2048, kind: 'OTHER', uploaderSide: 'SALES', uploadedById: 5, uploadedByName: 'ผึ้ง' };
     const photo = { attachmentId: 78, fileName: 'site.jpg', mimeType: 'image/jpeg', fileSize: 10, kind: 'OTHER', uploaderSide: 'SALES', uploadedById: 5 };
-    api.deliveryRequests.list.mockResolvedValue({ order: ORDER, rounds: [round('FORWARDED', { viewer: { ...viewer(false), canIssue: true }, files: [attached, photo] })], approvedQuotations: [], canStart: false, startBlockedReason: 'x' });
-    api.deliveryRequests.attachTaxInvoiceFromAttachment.mockResolvedValue({ attachmentId: 90, read: { invoiceNumber: 'IV2611-0042', invoiceDate: '2026-11-19', total: 85065 }, readOk: true });
+    const listOf = (files) => ({ order: ORDER, rounds: [round('FORWARDED', { viewer: { ...viewer(false), canIssue: true }, files })], approvedQuotations: [], canStart: false, startBlockedReason: 'x' });
+    const copied = { ...attached, attachmentId: 90, kind: 'INVOICE', uploaderSide: 'ISSUER' };
+    api.deliveryRequests.list.mockResolvedValueOnce(listOf([attached, photo])).mockResolvedValue(listOf([attached, photo, copied]));
+    api.deliveryRequests.attachTaxInvoiceFromAttachment.mockResolvedValue({ attachmentId: 90, read: { invoiceNumber: null, invoiceDate: null, total: null }, readOk: false });
     renderPanel({ dealless: true });
     const list = await screen.findByTestId('invoice-attached-list');
     expect(within(list).queryByText('site.jpg')).toBeNull(); // only PDFs are offered
     expect(screen.getByTestId('invoice-attach').textContent).toBe('หรือแนบไฟล์ใหม่ (PDF)');
+    // The name opens the file so the issuer can read it before using it.
+    expect(within(list).getByText('iv-from-support.pdf').closest('a').getAttribute('href')).toBe(api.attachments.fileUrl(77));
     fireEvent.click(screen.getByTestId('invoice-use-77'));
     await waitFor(() => expect(api.deliveryRequests.attachTaxInvoiceFromAttachment).toHaveBeenCalledWith(expect.anything(), 77));
     expect(api.deliveryRequests.attachTaxInvoice).not.toHaveBeenCalled();
+    // A copy of the rep's file that was not read as an invoice says so in the one hint.
+    expect((await screen.findByTestId('invoice-read-hint')).textContent).toContain('ไฟล์นี้เป็นไฟล์ที่ฝ่ายขายแนบ');
   });
 
   it('a round the issuer returned says ฝ่ายบัญชี, not คลัง', async () => {

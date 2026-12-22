@@ -242,6 +242,7 @@ export function TaxInvoiceStep({ round, ticketId, dealName = null, showToast, in
   const [uploadError, setUploadError] = useState(null);
   // null until a file was read in this visit; { readOk } after.
   const [readOk, setReadOk] = useState(null);
+  const fromRep = file && readOk !== true && round.files.some((f) => f.kind === 'OTHER' && f.fileName === file.fileName);
   const [totalWeak, setTotalWeak] = useState(false);
   const [mismatch, setMismatch] = useState(null);
   const [number, setNumber] = useState('');
@@ -375,7 +376,7 @@ export function TaxInvoiceStep({ round, ticketId, dealName = null, showToast, in
             <b className="truncate text-[0.9375rem]">{file.fileName}</b>
             <small className="text-xs text-text-muted">{['แนบแล้ว · เปิดดู', fileSizeText(file.fileSize)].filter(Boolean).join(' · ')}</small>
           </a>
-          <Button type="button" variant="text" className="min-h-12" disabled={uploading} data-testid="invoice-replace" onClick={() => pickerRef.current?.click()}>เปลี่ยน</Button>
+          <Button type="button" variant="text" className="min-h-12" disabled={uploading} data-testid="invoice-replace" onClick={() => pickerRef.current?.click()}>แนบไฟล์อื่น</Button>
           <Button type="button" variant="danger" className={`${mobile ? 'min-h-12' : ''} gap-1`} disabled={uploading || proofBusy || removing} data-testid="invoice-remove" onClick={() => setRemoveTarget({ kind: 'INVOICE', ...file })}>
             <Icon name="trash" size={16} />
             ลบ
@@ -389,10 +390,10 @@ export function TaxInvoiceStep({ round, ticketId, dealName = null, showToast, in
               {attachedPdfs.map((f) => (
                 <div key={f.attachmentId} className="flex min-h-12 items-center gap-3">
                   <Icon name="fileText" size={18} className="flex-none text-text-muted" />
-                  <span className="flex min-w-0 flex-1 flex-col">
+                  <a href={api.attachments.fileUrl(f.attachmentId)} target="_blank" rel="noreferrer" className="flex min-h-12 min-w-0 flex-1 flex-col justify-center text-text no-underline" data-testid={`invoice-attached-open-${f.attachmentId}`}>
                     <b className="truncate text-sm">{f.fileName}</b>
-                    <small className="text-xs text-text-muted">{[f.uploadedByName, fileSizeText(f.fileSize)].filter(Boolean).join(' · ')}</small>
-                  </span>
+                    <small className="text-xs text-text-muted">{['เปิดดู', f.uploadedByName, fileSizeText(f.fileSize)].filter(Boolean).join(' · ')}</small>
+                  </a>
                   <Button type="button" variant="secondary" className="min-h-12 shrink-0" disabled={uploading} data-testid={`invoice-use-${f.attachmentId}`}
                     onClick={() => attach(() => api.deliveryRequests.attachTaxInvoiceFromAttachment(round.id, f.attachmentId))}>ใช้ไฟล์นี้</Button>
                 </div>
@@ -420,9 +421,9 @@ export function TaxInvoiceStep({ round, ticketId, dealName = null, showToast, in
       {file ? (
         <>
           <BuyerMismatchWarning mismatch={mismatch} />
-          {readOk !== null ? (
-            <p role="status" className={`m-0 rounded-md px-3 py-2 text-sm ${readOk && !totalWeak ? 'bg-success-bg text-success' : 'bg-warning-bg text-warning'}`} data-testid="invoice-read-hint">
-              {!readOk ? 'อ่านจากไฟล์ไม่ได้ กรอกเอง' : totalWeak ? 'อ่านจากไฟล์ให้แล้ว กรุณาตรวจยอด' : 'อ่านจากไฟล์ให้แล้ว ตรวจและแก้ได้ก่อนยืนยัน'}
+          {readOk !== null || fromRep ? (
+            <p role="status" className={`m-0 rounded-md px-3 py-2 text-sm ${readOk && !totalWeak && !fromRep ? 'bg-success-bg text-success' : 'bg-warning-bg text-warning'}`} data-testid="invoice-read-hint">
+              {fromRep ? 'ไฟล์นี้เป็นไฟล์ที่ฝ่ายขายแนบ ไม่ใช่ใบกำกับภาษี? กด "แนบไฟล์อื่น" เพื่อแนบใบกำกับภาษี' : !readOk ? 'อ่านจากไฟล์ไม่ได้ กรอกเอง' : totalWeak ? 'อ่านจากไฟล์ให้แล้ว กรุณาตรวจยอด' : 'อ่านจากไฟล์ให้แล้ว ตรวจและแก้ได้ก่อนยืนยัน'}
             </p>
           ) : null}
           <div className="flex flex-col gap-3 rounded-md border border-border bg-surface p-4">
