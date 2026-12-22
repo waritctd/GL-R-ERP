@@ -5383,7 +5383,10 @@ function mockRoundDto(round, ticket, user) {
       canRecordDelivery: mockRoundRecordable(round, ticket, user),
       recordBlockedReason: null,
       canVoid: round.status === 'INVOICED' && mockMayVoidHere(user, ticket) && mockVoidBlock(round) == null,
-      voidBlockedReason: round.status === 'INVOICED' && mockMayVoidHere(user, ticket) ? mockVoidBlock(round) : null },
+      voidBlockedReason: round.status === 'INVOICED' && mockMayVoidHere(user, ticket) ? mockVoidBlock(round) : null,
+      canEditTotal: mockMayEditTotal(round, ticket, user),
+      slipPending: mockMayEditTotal(round, ticket, user)
+        && mockSlips.some((s) => s.ticketId === ticket.id && s.sourceInvoiceNumber === round.invoice.number && s.status === 'PENDING') },
   };
 }
 
@@ -5493,6 +5496,10 @@ function mockInvoiceTotal(value) {
 }
 
 const mockRecordedMoney = (round) => round.invoice.receiptId != null || Number(round.invoice.recordedAmount) > 0;
+
+// DeliveryRequestService#toDto viewer.canEditTotal.
+const mockMayEditTotal = (round, ticket, user) => round.status === 'INVOICED' && mockMayVoidHere(user, ticket)
+  && (ticket.lifecycle ?? 'ACTIVE') === 'ACTIVE' && !mockRecordedMoney(round);
 
 function mockVoidBlock(round) {
   if ((findTicketRaw(round.ticketId).lifecycle ?? 'ACTIVE') !== 'ACTIVE') return 'งานนี้ไม่ได้เปิดอยู่ จึงยกเลิกใบกำกับไม่ได้';

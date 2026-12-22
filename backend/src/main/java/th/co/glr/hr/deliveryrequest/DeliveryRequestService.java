@@ -2781,6 +2781,8 @@ public class DeliveryRequestService {
             && DealLifecycle.ACTIVE.equals(s.lifecycle())
             && lines.stream().anyMatch(l -> l.coveredQty().compareTo(l.deliveredQty()) > 0);
         boolean canRecord = recordable;
+        // vctx.scope() is requireInvoiceCorrector's rule: a grant holder, or account inside its scope.
+        boolean canEditTotal = invoiced && vctx.scope() && vctx.active() && !recordedMoney(r);
         if (memo.invoiceIssuance == null) {
             memo.invoiceIssuance = rounds.invoiceVoids(r.ticketId());
         }
@@ -2792,7 +2794,7 @@ public class DeliveryRequestService {
             r.untickedDocs(),
             new ViewerDto(editable, editable, warehouse && (DeliveryRequestDtos.SENT.equals(r.status()) || uncheckedOutside(r)), canIssue,
                 canRecord, invoiced && vctx.scope() && voidBlock == null, invoiced && vctx.scope() ? voidBlock : null,
-                null),
+                null, canEditTotal, canEditTotal && rounds.invoiceSlipPending(r.id(), r.invoiceNumber())),
             buyer.name(), warehouse ? null : buyer.taxId(), warehouse ? null : buyer.branch(), buyer.fromDeal(), rounds.tripPlan(r.id()),
             r.requestedDate(), r.customerPickup(), handover(r, invoiced), memo.invoiceIssuance,
             draft || editable ? laterAfter(r, s, lines) : laterQty(r.ticketId()),

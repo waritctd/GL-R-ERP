@@ -482,6 +482,14 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         jdbc.update("UPDATE sales.delivery_request SET invoice_total = 500 WHERE delivery_request_id = :r", Map.of("r", rid));
         rounds.attachPaymentProof(rid, new MockMultipartFile("file", "slip2.pdf", "application/pdf", new byte[] {1}), 0, issuer);
         assertThat(rounds.issuedInvoices(null, null, null, issuer).items().get(0).slipPending()).isTrue();
+        // Account in scope, without the issuer grant, is offered the edit on the deal page and may make it.
+        UserPrincipal account = actor(createEmployee(new EmployeeRepository(jdbc, new EmployeeReferenceRepository(jdbc),
+            new EmployeeCodeGenerator(jdbc)), "บัญชี แก้ยอด", "acc-total@glr.co.th", "AC", "บัญชี", null), "account");
+        assertThat(rounds.list(ticketId, account).rounds()).singleElement().satisfies(r -> {
+            assertThat(r.viewer().canEditTotal()).isTrue();
+            assertThat(r.viewer().slipPending()).isTrue();
+        });
+        rounds.editInvoiceTotal(rid, total("450.00"), account);
         rounds.editInvoiceTotal(rid, total("400.00"), issuer);
         assertThat(jdbc.queryForMap(slip, Map.of("t", ticketId))).containsEntry("status", "PENDING").containsEntry("amount", new BigDecimal("400.00"));
         assertThat(eventKinds(ticketId)).contains("TAX_INVOICE_CONFIRMED");

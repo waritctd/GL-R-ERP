@@ -50,7 +50,7 @@ public final class DeliveryRequestDtos {
      * missing, {@code recordBlockedReason} says why in Thai. */
     public record ViewerDto(boolean canEdit, boolean canSend, boolean canReview, boolean canIssue,
                             boolean canRecordDelivery, boolean canVoid, String voidBlockedReason,
-                            String recordBlockedReason) {}
+                            String recordBlockedReason, boolean canEditTotal, boolean slipPending) {}
 
     /** The confirmed tax invoice of a round: {@code total} is the invoice, {@code recordedAmount} the part of it counted as
      * received (the rest was already recorded). Both null for the warehouse, which never sees money. */

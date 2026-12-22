@@ -1029,6 +1029,14 @@ public class DeliveryRequestRepository {
             Map.of("id", rid, "ps", paymentState));
     }
 
+    /** True while a slip made from the round's invoice still waits for account. */
+    public boolean invoiceSlipPending(long rid, String invoiceNumber) {
+        return Boolean.TRUE.equals(jdbc.queryForObject("""
+            SELECT EXISTS (SELECT 1 FROM sales.payment_slip s JOIN sales.delivery_request r ON r.ticket_id = s.ticket_id
+                            WHERE r.delivery_request_id = :id AND s.source_invoice_number = :inv AND s.status = 'PENDING')
+            """, new MapSqlParameterSource().addValue("id", rid).addValue("inv", invoiceNumber), Boolean.class));
+    }
+
     /** True when the round's invoice confirm handed account a slip (found by the slip's source_invoice_number). */
     public boolean invoiceSlipSent(long rid, String invoiceNumber) {
         return Boolean.TRUE.equals(jdbc.queryForObject("""
