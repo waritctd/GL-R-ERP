@@ -2278,6 +2278,7 @@ public class DeliveryRequestService {
             .filter(java.util.Objects::nonNull).toList());
         Map<Long, TicketSummaryDto> summaries = summariesOf(list);
         Map<Long, VoidCtx> ctx = new java.util.HashMap<>();
+        Map<Long, Boolean> accountScope = new java.util.HashMap<>();
         Map<Long, Integer> issuances = new java.util.HashMap<>();
         Map<Long, Memo> memos = new java.util.HashMap<>();
         var withProof = rounds.roundsWithPaymentProof(ids);
@@ -2291,7 +2292,10 @@ public class DeliveryRequestService {
             // This invoice's own slip; one confirmed as paid without it falls back to the order's newest confirmed slip.
             Long slip = warehouse ? null : f.invoiceSlipId() != null ? f.invoiceSlipId()
                 : "PAID".equals(r.paymentState()) ? f.confirmedSlipId() : null;
-            boolean canEditTotal = reader == InvoiceReader.HOLDER && DealLifecycle.ACTIVE.equals(s.lifecycle()) && !recordedMoney(r);
+            // Who may (requireInvoiceCorrector): a holder, or account inside its scope.
+            boolean corrector = reader == InvoiceReader.HOLDER
+                || reader == InvoiceReader.ACCOUNT && accountScope.computeIfAbsent(r.ticketId(), tickets::isInAccountScope);
+            boolean canEditTotal = corrector && DealLifecycle.ACTIVE.equals(s.lifecycle()) && !recordedMoney(r);
             // Read only when there is a deposit: that is what the expected total is worth showing for.
             var expected = values == null || !f.hasDeposit() ? null : values.expected(r.ticketId(), r.id()).orElse(null);
             BigDecimal deposit = deductedDeposit(r, expected);

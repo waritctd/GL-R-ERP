@@ -489,6 +489,10 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
             assertThat(r.viewer().canEditTotal()).isTrue();
             assertThat(r.viewer().slipPending()).isTrue();
         });
+        assertThat(rounds.issuedInvoices(null, null, null, account).items()).singleElement().satisfies(i -> {
+            assertThat(i.canEditTotal()).isTrue();
+            assertThat(i.canVoid()).isFalse();
+        });
         rounds.editInvoiceTotal(rid, total("450.00"), account);
         rounds.editInvoiceTotal(rid, total("400.00"), issuer);
         assertThat(jdbc.queryForMap(slip, Map.of("t", ticketId))).containsEntry("status", "PENDING").containsEntry("amount", new BigDecimal("400.00"));

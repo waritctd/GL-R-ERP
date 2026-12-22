@@ -143,5 +143,12 @@ describe('TaxInvoicesPage', () => {
     fireEvent.change(screen.getByTestId('edit-total-reason'), { target: { value: ' พิมพ์ผิด ' } });
     fireEvent.click(screen.getByTestId('edit-total-go'));
     await waitFor(() => expect(editInvoiceTotal).toHaveBeenCalledWith(9, { total: 0, reason: 'พิมพ์ผิด' }));
+
+    // Account without the grant: the correction is its only action on the row.
+    cleanup();
+    renderPage({ role: 'account' });
+    fireEvent.click(await screen.findByTestId('invoice-card-issued'));
+    fireEvent.click(await screen.findByRole('button', { name: /การดำเนินการเพิ่มเติม IV6900042/ }));
+    expect((await screen.findAllByRole('menuitem')).map((m) => m.textContent)).toEqual(['แก้ยอดใบกำกับ']);
   });
 });

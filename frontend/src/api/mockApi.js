@@ -5472,7 +5472,7 @@ function mockInvoicePage({ q, repId } = {}) {
       invoiceTotal: round.invoice.total, recordedAmount: warehouse ? null : round.invoice.recordedAmount ?? null, paymentState: round.invoice.paymentState ?? null, invoicedAt: round.invoice.invoicedAt,
       canVoid: holder && mockMayVoidHere(user, ticket) && mockVoidBlock(round) == null,
       // The mock has no round values, so no expected total (RoundValueRepository).
-      canEditTotal: holder && (ticket.lifecycle ?? 'ACTIVE') === 'ACTIVE' && !mockRecordedMoney(round), expected: null,
+      canEditTotal: mockMayEditTotal(round, ticket, user), expected: null,
       slipPending: slipOf(round, ['PENDING'], round.invoice.number) != null,
       hasPaymentProof: mockAttachments.some((a) => a.deliveryRequestId === round.id && a.attachType === 'PAYMENT_PROOF'
         && (!round.forwardedAt || a.uploadedAt >= round.forwardedAt)),

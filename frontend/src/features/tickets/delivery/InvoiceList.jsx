@@ -168,10 +168,11 @@ export function InvoiceList({ kind, items, user, holder, term, today, wide, repF
   const issues = holder && kind === 'waiting';
   const action = (item) => {
     const label = issues ? 'ออกใบกำกับ' : 'เปิดงาน';
-    const menu = kind === 'issued' && holder ? [
-      ...(item.attachmentId ? [{ key: 'replace', label: 'เปลี่ยนไฟล์ใบกำกับ', icon: 'upload', onSelect: () => setReplacingRoundId(item.roundId) }] : []),
+    // Account without the grant gets the total correction only; replacing the file and voiding stay with the issuer here.
+    const menu = kind === 'issued' && (holder || item.canEditTotal) ? [
+      ...(holder && item.attachmentId ? [{ key: 'replace', label: 'เปลี่ยนไฟล์ใบกำกับ', icon: 'upload', onSelect: () => setReplacingRoundId(item.roundId) }] : []),
       ...(item.canEditTotal ? [{ key: 'total', label: 'แก้ยอดใบกำกับ', icon: 'pencil', testId: 'issued-edit-total', onSelect: () => setEditing(item) }] : []),
-      ...(item.canVoid ? [{ key: 'void', label: 'ยกเลิกใบกำกับ', icon: 'ban', tone: 'danger', testId: 'issued-void', onSelect: () => setVoiding(item) }] : []),
+      ...(holder && item.canVoid ? [{ key: 'void', label: 'ยกเลิกใบกำกับ', icon: 'ban', tone: 'danger', testId: 'issued-void', onSelect: () => setVoiding(item) }] : []),
     ] : [];
     return (
       <div className="flex items-center justify-end gap-1">
