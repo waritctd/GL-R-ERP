@@ -1517,7 +1517,7 @@ export function PayrollPage({ user, showToast }) {
             )}
             <label className="inline-flex items-center gap-2 m-0 text-[length:var(--text-sm)] font-extrabold">
               รอบเดือน
-              <span className="w-[150px]">
+              <span className="w-[200px]">
                 <input
                   type="month"
                   value={month}

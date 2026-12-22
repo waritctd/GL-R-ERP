@@ -66,7 +66,7 @@ export function DivisionHeadcountPanel({ divisionRows, maxHeadcount }) {
           const widthPct = Math.max(8, Math.round((count / maxHeadcount) * 100));
           return (
             <div className="grid grid-cols-[minmax(160px,1fr)_2fr_34px] gap-3 items-center" key={division.id}>
-              <span>
+              <span className="flex flex-wrap items-baseline gap-x-2">
                 <strong>{division.th}</strong>
                 <small>{division.en}</small>
               </span>
