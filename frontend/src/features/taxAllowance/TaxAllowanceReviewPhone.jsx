@@ -14,7 +14,7 @@ function appliedText(declaration) {
 
 function StatusPills({ row, left = false }) {
   return (
-    <span className={`flex min-w-0 flex-wrap gap-1.5 ${left ? '' : 'flex-none justify-end'}`}>
+    <span className={`flex min-w-0 flex-wrap gap-1.5 [&>span]:min-w-0 [&>span]:flex-initial [&>span]:whitespace-normal ${left ? '' : 'flex-none justify-end'}`}>
       <PhonePill tone={PILL_TONE[row.statusInfo.tone]}>{row.statusInfo.label}</PhonePill>
       {row.hasDisagreement ? <PhonePill tone="bad">ยอดไม่ตรงกัน</PhonePill> : null}
     </span>

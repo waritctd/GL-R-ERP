@@ -19510,7 +19510,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       // access to backend source) -- contract.test.js's arity check cannot see this drift if the real list ever
       // changes, so keep this in sync by hand.
       const tracked = ['USD', 'EUR', 'JPY', 'CNY', 'GBP'];
-      const asOf = new Date().toISOString().slice(0, 10);
+      const asOf = bangkokTodayIso();
       const now = new Date().toISOString();
       const updated = [];
       for (const currency of tracked) {

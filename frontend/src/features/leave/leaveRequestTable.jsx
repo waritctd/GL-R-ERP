@@ -35,6 +35,9 @@ export const LEAVE_PURPOSE_LABEL_BY_CODE = new Map(LEAVE_PURPOSE_OPTIONS.map((op
 // 7 columns: expand toggle, when/who, type/days, reason/attachment, status, reviewed/note,
 // actions. Reflows to cards below 721px via each tab's own `mobileCard`; this grid only governs
 // the >=721px table layout.
+// The expand column is 46px: the 44px icon button (Button `icon`) plus the cell's 1px <td> padding on
+// each side. Any narrower and the button is clipped or the cell paints a stray ellipsis beside it.
+//
 // The สถานะ column takes a MIN-WIDTH FLOOR (6.75rem), not `minmax(0,…)` like its siblings.
 //
 // Its content is a StatusBadge pill, which cannot shrink: the badge carries `max-width: 100%`
@@ -49,7 +52,7 @@ export const LEAVE_PURPOSE_LABEL_BY_CODE = new Map(LEAVE_PURPOSE_OPTIONS.map((op
 // A floor rather than a bigger `fr`: `fr` is proportional, so the clip would just move to a
 // narrower width. Safe because this grid only applies at >=721px (`reflow-cards` switches to
 // mobile cards under that) and already carries `nav-drawer:min-w-[980px]`.
-export const LEAVE_REQUEST_TABLE_GRID = 'grid-cols-[minmax(0,2.25rem)_minmax(0,1.3fr)_minmax(0,1.05fr)_minmax(0,1.5fr)_minmax(6.75rem,0.95fr)_minmax(0,1.3fr)_minmax(0,1fr)] nav-drawer:min-w-[980px] reflow-cards';
+export const LEAVE_REQUEST_TABLE_GRID = 'grid-cols-[2.875rem_minmax(0,1.3fr)_minmax(0,1.05fr)_minmax(0,1.5fr)_minmax(6.75rem,0.95fr)_minmax(0,1.3fr)_minmax(0,1fr)] nav-drawer:min-w-[980px] reflow-cards';
 
 export function leaveRequestRowKey(request) {
   return request.id;

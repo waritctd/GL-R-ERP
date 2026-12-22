@@ -12,6 +12,7 @@ import { FormField, fieldErrorId } from '../../components/common/FormField.jsx';
 import { Panel, PageStack } from '../../components/common/Layout.jsx';
 import { SafeForm } from '../../components/common/SafeForm.jsx';
 import { useIsMobile } from '../../hooks/useIsMobile.js';
+import { formatThaiDate } from '../../utils/format.js';
 import { PhoneChips } from '../../components/common/phone.jsx';
 import { PhoneActionBar, PhoneHeader } from '../../components/layout/PhoneShell.jsx';
 // Shared with HolidaysTab's identical "ดึงข้อมูลจาก ธปท." cooldown affordance: BotFxFetchService
@@ -770,9 +771,9 @@ export function CeoSettingsPage({ showToast }) {
       if (r && r.updated === 0) {
         // Never a success toast for a 0/N no-op -- the exact same failure shape HolidaysTab guards against for its own
         // BOT fetcher (HTTP 200, nothing actually updated).
-        showToast('info', `ดึงเรตจาก BOT แล้ว แต่ยังไม่มีอัตราใหม่ (ณ ${r.asOf}) — ธปท. อาจยังไม่ประกาศเรตของวันนี้ ลองใหม่อีกครั้งหลัง 18:00`);
+        showToast('info', `ดึงเรตจาก BOT แล้ว แต่ยังไม่มีอัตราใหม่ (ณ ${formatThaiDate(r.asOf)}) — ธปท. อาจยังไม่ประกาศเรตของวันนี้ ลองใหม่อีกครั้งหลัง 18:00`);
       } else if (r) {
-        showToast('success', `ดึงเรตจาก BOT แล้ว — อัปเดต ${r.updated}/${r.total} สกุล (${r.asOf})`);
+        showToast('success', `ดึงเรตจาก BOT แล้ว — อัปเดต ${r.updated}/${r.total} สกุล (${formatThaiDate(r.asOf)})`);
       } else {
         showToast('success', 'ดึงเรตจาก BOT แล้ว');
       }
@@ -980,7 +981,7 @@ export function CeoSettingsPage({ showToast }) {
                   </td>
                   <td data-label="วันที่มีผล" className="px-4 py-2 text-text-muted text-xs">
                     <div className="flex flex-col items-start gap-1">
-                      <span>{fx.effectiveDate}</span>
+                      <span>{formatThaiDate(fx.effectiveDate)}</span>
                       {stale ? (
                         // whitespace-nowrap: this table's wrapper already scrolls horizontally (overflow-x-auto) at narrow widths —
                         // without it, the browser's default table layout wraps this longer badge one word per line into a tall stack
@@ -1079,7 +1080,7 @@ export function CeoSettingsPage({ showToast }) {
           <>
             <div className="px-[18px] py-2 text-2xs text-text-muted border-b border-surface-subtle flex gap-3">
               <span>เวอร์ชัน {formulaConfig.version}</span>
-              <span>• มีผลตั้งแต่ {formulaConfig.effectiveFrom}</span>
+              <span>• มีผลตั้งแต่ {formatThaiDate(formulaConfig.effectiveFrom)}</span>
             </div>
 
             <div className="px-[18px] py-3">
