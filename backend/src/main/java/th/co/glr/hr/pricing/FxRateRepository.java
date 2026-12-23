@@ -21,7 +21,7 @@ public class FxRateRepository {
 
     public List<FxRateDto> findAll() {
         return jdbc.query("""
-            SELECT fx_rate_id, currency, rate_to_thb, effective_date, updated_at, source, fetched_at
+            SELECT fx_rate_id, currency, rate_to_thb, effective_date, updated_at, source, fetched_at, margin_pct
               FROM sales.fx_rates
              ORDER BY currency
             """, Map.of(), (rs, i) -> mapRow(rs));
@@ -30,7 +30,7 @@ public class FxRateRepository {
     public Optional<FxRateDto> findByCurrency(String currency) {
         try {
             return Optional.ofNullable(jdbc.queryForObject("""
-                SELECT fx_rate_id, currency, rate_to_thb, effective_date, updated_at, source, fetched_at
+                SELECT fx_rate_id, currency, rate_to_thb, effective_date, updated_at, source, fetched_at, margin_pct
                   FROM sales.fx_rates WHERE currency = :currency
                 """,
                 Map.of("currency", currency),
@@ -83,6 +83,13 @@ public class FxRateRepository {
                 .addValue("date", effectiveDate)) > 0;
     }
 
+    /** Sets the CEO's costing margin and nothing else: the rate, its date and its source stay. Empty = no such rate. */
+    public Optional<FxRateDto> updateMargin(String currency, BigDecimal marginPct) {
+        jdbc.update("UPDATE sales.fx_rates SET margin_pct = :marginPct WHERE currency = :currency",
+            Map.of("currency", currency, "marginPct", marginPct));
+        return findByCurrency(currency);
+    }
+
     private FxRateDto mapRow(java.sql.ResultSet rs) throws java.sql.SQLException {
         java.sql.Timestamp fetchedAt = rs.getTimestamp("fetched_at");
         return new FxRateDto(
@@ -92,6 +99,7 @@ public class FxRateRepository {
             rs.getDate("effective_date").toLocalDate(),
             rs.getTimestamp("updated_at").toInstant(),
             rs.getString("source"),
-            fetchedAt != null ? fetchedAt.toInstant() : null);
+            fetchedAt != null ? fetchedAt.toInstant() : null,
+            rs.getBigDecimal("margin_pct"));
     }
 }

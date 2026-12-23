@@ -549,12 +549,12 @@ let mockProjectSeq = mockProjects.length + 1;
 
 // R4: FX rates + price calc configs
 const mockFxRates = [
-  { id: 1, currency: 'CNY', rateToThb: 4.85,  effectiveDate: '2026-07-01', updatedAt: new Date().toISOString(), source: 'BOT',    fetchedAt: new Date().toISOString() },
-  { id: 2, currency: 'EUR', rateToThb: 38.50, effectiveDate: '2026-07-01', updatedAt: new Date().toISOString(), source: 'BOT',    fetchedAt: new Date().toISOString() },
-  { id: 3, currency: 'GBP', rateToThb: 44.80, effectiveDate: '2026-07-10', updatedAt: new Date().toISOString(), source: 'BOT',    fetchedAt: new Date().toISOString() },
-  { id: 4, currency: 'JPY', rateToThb: 0.24,  effectiveDate: '2026-07-01', updatedAt: new Date().toISOString(), source: 'BOT',    fetchedAt: new Date().toISOString() },
-  { id: 5, currency: 'THB', rateToThb: 1.00,  effectiveDate: '2026-07-01', updatedAt: new Date().toISOString(), source: 'MANUAL', fetchedAt: null },
-  { id: 6, currency: 'USD', rateToThb: 33.6264, effectiveDate: '2026-07-10', updatedAt: new Date().toISOString(), source: 'BOT',    fetchedAt: new Date().toISOString() },
+  { id: 1, currency: 'CNY', rateToThb: 4.85,  effectiveDate: '2026-07-01', updatedAt: new Date().toISOString(), source: 'BOT',    fetchedAt: new Date().toISOString(), marginPct: 0 },
+  { id: 2, currency: 'EUR', rateToThb: 38.50, effectiveDate: '2026-07-01', updatedAt: new Date().toISOString(), source: 'BOT',    fetchedAt: new Date().toISOString(), marginPct: 0 },
+  { id: 3, currency: 'GBP', rateToThb: 44.80, effectiveDate: '2026-07-10', updatedAt: new Date().toISOString(), source: 'BOT',    fetchedAt: new Date().toISOString(), marginPct: 0 },
+  { id: 4, currency: 'JPY', rateToThb: 0.24,  effectiveDate: '2026-07-01', updatedAt: new Date().toISOString(), source: 'BOT',    fetchedAt: new Date().toISOString(), marginPct: 0 },
+  { id: 5, currency: 'THB', rateToThb: 1.00,  effectiveDate: '2026-07-01', updatedAt: new Date().toISOString(), source: 'MANUAL', fetchedAt: null, marginPct: 0 },
+  { id: 6, currency: 'USD', rateToThb: 33.6264, effectiveDate: '2026-07-10', updatedAt: new Date().toISOString(), source: 'BOT',    fetchedAt: new Date().toISOString(), marginPct: 0 },
 ];
 
 // V153 thickness gaps. Shaped like the real derivation (see the catalogThicknessDefaults namespace for why
@@ -19479,7 +19479,9 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
   fxRates: {
     async list() {
       hasRole('ceo', 'import', 'sales', 'sales_manager');
-      return delay({ fxRates: structuredClone(mockFxRates) });
+      // Only the CEO sees the margin (FxRateController#list).
+      const isCeo = requireSession().role === 'ceo';
+      return delay({ fxRates: mockFxRates.map((r) => ({ ...r, marginPct: isCeo ? r.marginPct : null })) });
     },
     async upsert(currency, payload) {
       hasRole('ceo');
@@ -19497,10 +19499,17 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
         rateToThb: payload.rateToThb,
         effectiveDate: payload.effectiveDate ?? new Date().toISOString().slice(0, 10),
         updatedAt: new Date().toISOString(),
-        source: 'MANUAL', fetchedAt: null,
+        source: 'MANUAL', fetchedAt: null, marginPct: 0,
       };
       mockFxRates.push(newRate);
       return delay({ fxRate: structuredClone(newRate) });
+    },
+    // Mirrors FxRateController#updateMargin (CEO-only): the margin alone, never the rate or its source.
+    async updateMargin(currency, payload) {
+      hasRole('ceo');
+      const existing = mockFxRates.find((r) => r.currency === currency.toUpperCase());
+      existing.marginPct = payload.marginPct;
+      return delay({ fxRate: structuredClone(existing) });
     },
     // Mirrors FxRateController.fetchNow -> BotFxFetchService.fetchNow (CEO-only). Not a rate computation — just
     // plumbing so the button, toast and refetch are exercisable in mock mode.

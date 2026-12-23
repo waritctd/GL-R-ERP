@@ -40,6 +40,8 @@ public class FxRateController {
      * {@code importDutyPct} and landed-cost components stay gated to {@code RAW_COSTING_ROLES}
      * exactly as before; this rate alone cannot reconstruct that policy. Writes stay CEO-only.
      *
+     * <p>{@code marginPct} (ส่วนเผื่อ) IS costing policy, so {@link #list} blanks it for every reader but the CEO.
+     *
      * <p>If a test pinning this set fails, someone has re-narrowed or re-widened the gate: reopen
      * the ruling with the owner rather than editing the test to match the code.
      */
@@ -60,7 +62,9 @@ public class FxRateController {
     Map<String, List<FxRateDto>> list(HttpSession session) {
         UserPrincipal user = sessions.requireUser(session);
         requireReadRole(user);
-        return Map.of("fxRates", fxRates.findAll());
+        List<FxRateDto> rates = fxRates.findAll();
+        return Map.of("fxRates", CEO_ROLES.contains(user.role())
+            ? rates : rates.stream().map(FxRateDto::withoutMargin).toList());
     }
 
     @PutMapping("/{currency}")
@@ -77,6 +81,23 @@ public class FxRateController {
             request.effectiveDate(),
             user.id());
         return Map.of("fxRate", result);
+    }
+
+    /** Sets the ส่วนเผื่อ added to a currency's BOT rate for landed cost. CEO-only. */
+    @PutMapping("/{currency}/margin")
+    Map<String, FxRateDto> updateMargin(
+        @PathVariable String currency,
+        @Valid @RequestBody UpdateFxMarginRequest request,
+        HttpSession session
+    ) {
+        UserPrincipal user = sessions.requireUser(session);
+        requireCeoRole(user);
+        String code = currency.toUpperCase();
+        if ("THB".equals(code)) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "เงินบาทไม่ต้องตั้งส่วนเผื่อ");
+        }
+        return Map.of("fxRate", fxRates.updateMargin(code, request.marginPct())
+            .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "ยังไม่มีอัตราแลกเปลี่ยนสำหรับสกุลเงิน " + code)));
     }
 
     /** Trigger the BOT FX fetch on demand instead of waiting for the 18:00 schedule. CEO-only, the same gate as

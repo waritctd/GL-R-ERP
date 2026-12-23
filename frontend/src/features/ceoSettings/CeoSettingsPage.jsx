@@ -6,7 +6,6 @@ import { z } from 'zod';
 import { api } from '../../api/index.js';
 import { queryKeys } from '../../api/queryKeys.js';
 import { Button } from '../../components/common/Button.jsx';
-import { Icon } from '../../components/common/Icon.jsx';
 import { Modal } from '../../components/common/Modal.jsx';
 import { FormField, fieldErrorId } from '../../components/common/FormField.jsx';
 import { Panel, PageStack } from '../../components/common/Layout.jsx';
@@ -15,6 +14,7 @@ import { useIsMobile } from '../../hooks/useIsMobile.js';
 import { formatThaiDate } from '../../utils/format.js';
 import { PhoneChips } from '../../components/common/phone.jsx';
 import { PhoneActionBar, PhoneHeader } from '../../components/layout/PhoneShell.jsx';
+import { FxRateRows } from './FxRateRows.jsx';
 // Shared with HolidaysTab's identical "ดึงข้อมูลจาก ธปท." cooldown affordance: BotFxFetchService
 // and BotHolidayFetchService throw the same "...(ประมาณ N วินาที)" 429 shape, so this
 // dependency-free helper is reused across features rather than duplicated or moved.
@@ -629,41 +629,6 @@ function DeleteFreightRateModal({ rate, deleting, onClose, onConfirm }) {
   );
 }
 
-// FxResolver no longer requires source === 'BOT', so a non-THB rate's ONLY refusal-by-age path is
-// staleness. Mirrors `FxResolver.MAX_RATE_AGE_DAYS` (backend/.../pricing/FxResolver.java) so the
-// CEO can see, on THIS page, which rows will 422 before clicking "เริ่มพิจารณาราคาขาย" /
-// "คำนวณต้นทุนใหม่". Nothing fails if the two numbers diverge (no shared source, no
-// cross-language test), so keep them in sync by hand.
-const FX_RATE_MAX_AGE_DAYS = 7;
-
-// Mirrors FxResolver.resolve()'s comparison exactly: `rate.effectiveDate().isBefore(
-// LocalDate.now().minusDays(MAX_RATE_AGE_DAYS))`, i.e. STRICTLY more than FX_RATE_MAX_AGE_DAYS
-// days old (a rate exactly on the boundary is still accepted), so this stays a strict `>`, never
-// `>=`. Both dates are normalized to UTC midnight because FxResolver compares against the
-// BACKEND's `LocalDate.now()`, which runs in the JVM's default zone, and the server runs in UTC
-// (no `TZ` in render.yaml or backend/Dockerfile; EmployeeService:29 states it).
-//
-// If the container ever gets `TZ=Asia/Bangkok`, this badge would UNDER-report staleness by one
-// day during 00:00–07:00 ICT. It is advisory only; FxResolver's staleness gate on the backend is
-// authoritative.
-function isFxRateStale(effectiveDate) {
-  if (!effectiveDate) return false;
-  const effectiveMs = Date.parse(`${effectiveDate}T00:00:00Z`);
-  if (Number.isNaN(effectiveMs)) return false;
-  const todayIso = new Date().toISOString().slice(0, 10);
-  const ageDays = Math.round((Date.parse(`${todayIso}T00:00:00Z`) - effectiveMs) / 86400000);
-  return ageDays > FX_RATE_MAX_AGE_DAYS;
-}
-
-// H50: currency, rate and แก้ไขเอง on one line, then the date and the source under the currency.
-const PHONE_FX_ROWS = [
-  'mobile:overflow-visible mobile:[&_table]:block mobile:[&_thead]:hidden mobile:[&_tbody]:block',
-  'mobile:[&_tr]:grid mobile:[&_tr]:grid-cols-[minmax(0,1fr)_auto_auto] mobile:[&_tr]:items-center mobile:[&_tr]:gap-x-3 mobile:[&_tr]:px-4 mobile:[&_tr]:py-2.5',
-  'mobile:[&_td]:block mobile:[&_td]:border-0 mobile:[&_td]:p-0',
-  'mobile:[&_td:nth-child(2)]:text-right mobile:[&_td:nth-child(3)]:col-start-1 mobile:[&_td:nth-child(4)]:col-start-1',
-  'mobile:[&_td:nth-child(5)]:col-start-3 mobile:[&_td:nth-child(5)]:row-start-1 mobile:[&_td:nth-child(5)]:row-span-3',
-].join(' ');
-
 // H50: country and version as the block's heading with แก้ไข beside them, then one label / value line per cost.
 const PHONE_COUNTRY_ROWS = [
   'mobile:overflow-visible mobile:[&_table]:block mobile:[&_thead]:hidden mobile:[&_tbody]:block',
@@ -680,11 +645,6 @@ export function CeoSettingsPage({ showToast }) {
   // H50: a phone stacks every section; the chips jump to one.
   const jumpTo = (id) => { setSeg(id); document.getElementById(`ceo-settings-${id}`)?.scrollIntoView?.({ behavior: 'smooth' }); };
   const queryClient = useQueryClient();
-
-  // FX rate inline edit: currency → draftRate string
-  const [editFx, setEditFx] = useState({});          // currency → string UX-03: per-currency inline validation error, keyed the same way so one row's error can
-  // never bleed onto another row.
-  const [fxErrors, setFxErrors] = useState({});       // currency → message
 
   // Config edit modal state
   const [editingConfig, setEditingConfig] = useState(null);  // PriceCalcConfigDto or null
@@ -729,16 +689,6 @@ export function CeoSettingsPage({ showToast }) {
   useEffect(() => {
     if (formulaConfigQuery.error) showToast('error', formulaConfigQuery.error.message || 'โหลดข้อมูลไม่สำเร็จ');
   }, [formulaConfigQuery.error, showToast]);
-
-  const saveFxRateMutation = useMutation({
-    mutationFn: ({ currency, rateToThb }) => api.fxRates.upsert(currency, { rateToThb }),
-    onSuccess: (_data, variables) => {
-      queryClient.invalidateQueries({ queryKey: queryKeys.fxRates() });
-      setEditFx((p) => { const n = { ...p }; delete n[variables.currency]; return n; });
-      showToast('success', `อัปเดตอัตรา ${variables.currency} แล้ว`);
-    },
-    onError: (e) => showToast('error', e.message || 'บันทึกไม่สำเร็จ'),
-  });
 
   // updated === 0 means every stored rate was kept (hand-typed or newer) or every BOT call failed (an invalid or
   // expired token looks like this too): never a green "success" toast for a 0/N no-op (mirrors HolidaysTab).
@@ -791,33 +741,6 @@ export function CeoSettingsPage({ showToast }) {
       showToast('error', e.message || 'ดึงเรตจาก BOT ไม่สำเร็จ');
     },
   });
-
-  // A single shared mutation acts on whichever currency row is being saved — this reads the in-flight variables
-  // back out to know which row's button should show a busy state (there's no per-row mutation instance).
-  function isSavingFx(currency) {
-    return saveFxRateMutation.isPending && saveFxRateMutation.variables?.currency === currency;
-  }
-
-  function clearFxError(currency) {
-    setFxErrors((p) => {
-      if (!(currency in p)) return p;
-      const n = { ...p };
-      delete n[currency];
-      return n;
-    });
-  }
-
-  function saveFxRate(currency) {
-    const val = editFx[currency];
-    if (!val || isNaN(Number(val)) || Number(val) <= 0) {
-      // Surfaced inline on this row's input (aria-invalid +
-      // aria-describedby -> role="alert"), not toast-only.
-      setFxErrors((p) => ({ ...p, [currency]: 'กรุณากรอกอัตราแลกเปลี่ยนที่ถูกต้อง' }));
-      return;
-    }
-    clearFxError(currency);
-    saveFxRateMutation.mutate({ currency, rateToThb: Number(val) });
-  }
 
   function openConfigEdit(cfg) {
     setEditingConfig(cfg);
@@ -898,12 +821,9 @@ export function CeoSettingsPage({ showToast }) {
           </Button>
         )}
       >
-        {/* A "กรอกเอง" rate below is fully usable for costing right now (FxResolver no longer
-            requires source === 'BOT'); the daily BOT fetch is only a convenience on top. */}
-        <div className="px-[18px] py-2 text-2xs text-text-muted border-b border-surface-subtle flex flex-wrap gap-x-3 gap-y-1 mobile:m-3 mobile:rounded-md mobile:border mobile:border-solid mobile:border-info-border mobile:bg-info-bg mobile:px-3.5 mobile:py-3 mobile:text-sm mobile:text-text">
-          <span>ดึงอัตโนมัติจากธนาคารแห่งประเทศไทยทุกวัน 18:00 (เวลาไทย) เป็นความสะดวกเสริมเท่านั้น</span>
-          <span>• อัตราที่กรอกเอง (กรอกเอง) ใช้คำนวณต้นทุนได้ตามปกติทันที ไม่ต้องรอเปิดใช้งานการดึงอัตราอัตโนมัติ</span>
-        </div>
+        <p className="m-0 border-0 border-b border-solid border-surface-subtle px-[18px] py-2 text-xs text-text-secondary">
+          ดึงเรตขายจากธนาคารแห่งประเทศไทยทุกวัน 18:00 แล้วบวกส่วนเผื่อที่ตั้งไว้ให้เอง · ส่วนเผื่อใช้คิดต้นทุนเท่านั้น
+        </p>
         {fxCooldownSecondsLeft > 0 ? (
           // BotFxFetchService.MANUAL_FETCH_COOLDOWN 429 -- a timed, non-error state
           // (mirrors HolidaysTab's identical cooldown banner for its own BOT fetcher), not a
@@ -915,107 +835,7 @@ export function CeoSettingsPage({ showToast }) {
             รอสักครู่ก่อนลองดึงเรตจาก BOT อีกครั้ง (เหลืออีกประมาณ {fxCooldownSecondsLeft} วินาที) — {fxCooldownMessage}
           </div>
         ) : null}
-        <div className={`overflow-x-auto ${PHONE_FX_ROWS}`}>
-        <table className="w-full border-collapse text-sm">
-          <thead>
-            <tr className="bg-surface-muted">
-              {['สกุลเงิน', 'อัตรา (THB)', 'วันที่มีผล', 'แหล่งข้อมูล', 'แก้ไขเอง'].map((h) => (
-                <th key={h} className="px-4 py-2 text-left font-semibold text-icon-muted border-b border-border">{h}</th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {fxRates.map((fx) => {
-              const isEditing = editFx[fx.currency] !== undefined;
-              const isBot = fx.source === 'BOT';
-              const fxError = fxErrors[fx.currency];
-              const fxInputId = `fx-rate-${fx.currency}`;
-              const fxErrorId = `${fxInputId}-error`;
-              // THB never needs a sales.fx_rates row at all (FxResolver.resolve short-circuits it to rate 1) — only a
-              // non-THB row can ever hit the staleness refusal.
-              const stale = fx.currency !== 'THB' && isFxRateStale(fx.effectiveDate);
-              return (
-                <tr key={fx.currency} className={`border-b border-surface-subtle${stale ? ' bg-warning-bg-soft' : ''}`}>
-                  <td data-label="สกุลเงิน" className="px-4 py-2 font-bold">
-                    <code className="bg-surface-subtle px-1.5 py-0.5 rounded-[4px]">{fx.currency}</code>
-                  </td>
-                  <td data-label="อัตรา (THB)" className="px-4 py-2">
-                    {isEditing ? (
-                      <div>
-                        <div className="flex gap-1.5 items-center">
-                          <input
-                            id={fxInputId}
-                            type="number" step="0.0001" min="0"
-                            value={editFx[fx.currency]}
-                            onChange={(e) => {
-                              setEditFx((p) => ({ ...p, [fx.currency]: e.target.value }));
-                              clearFxError(fx.currency);
-                            }}
-                            aria-invalid={fxError ? true : undefined}
-                            aria-describedby={fxError ? fxErrorId : undefined}
-                            className={`w-[100px] py-1 px-2 rounded-[4px] text-sm border ${fxError ? 'border-danger' : 'border-info-border-strong'}`}
-                          />
-                          <Button type="button" variant="primary" className="text-xs px-[10px] py-1"
-                            disabled={isSavingFx(fx.currency)}
-                            onClick={() => saveFxRate(fx.currency)}>
-                            {isSavingFx(fx.currency) ? '…' : 'บันทึก'}
-                          </Button>
-                          <Button type="button" variant="secondary" className="text-xs px-[10px] py-1"
-                            onClick={() => {
-                              setEditFx((p) => { const n = { ...p }; delete n[fx.currency]; return n; });
-                              clearFxError(fx.currency);
-                            }}>
-                            ยกเลิก
-                          </Button>
-                        </div>
-                        {fxError && (
-                          <p id={fxErrorId} role="alert" className="m-0 mt-1 text-danger text-2xs font-semibold">
-                            {fxError}
-                          </p>
-                        )}
-                      </div>
-                    ) : (
-                      <strong>{fx.currency === 'THB' ? '1.0000' : moneyDisplay(fx.rateToThb)}</strong>
-                    )}
-                  </td>
-                  <td data-label="วันที่มีผล" className="px-4 py-2 text-text-muted text-xs">
-                    <div className="flex flex-col items-start gap-1">
-                      <span>{formatThaiDate(fx.effectiveDate)}</span>
-                      {stale ? (
-                        // whitespace-nowrap: this table's wrapper already scrolls horizontally (overflow-x-auto) at narrow widths —
-                        // without it, the browser's default table layout wraps this longer badge one word per line into a tall stack
-                        // instead, which is worse than the horizontal scroll.
-                        <span
-                          className="inline-flex items-center gap-1 whitespace-nowrap rounded-[10px] bg-warning-bg px-2 py-0.5 text-2xs font-semibold text-warning-dark"
-                          title={`อัตรานี้มีผลมาแล้วเกิน ${FX_RATE_MAX_AGE_DAYS} วัน — ระบบจะปฏิเสธการคำนวณต้นทุนด้วยอัตรานี้จนกว่าจะปรับปรุงวันที่มีผล`}
-                          data-testid={`fx-rate-stale-${fx.currency}`}
-                        >
-                          <Icon name="triangleAlert" size={12} />
-                          เก่าเกิน {FX_RATE_MAX_AGE_DAYS} วัน — จะบล็อกการคำนวณต้นทุน
-                        </span>
-                      ) : null}
-                    </div>
-                  </td>
-                  <td data-label="แหล่งข้อมูล" className="px-4 py-2">
-                    {isBot
-                      ? <span className="bg-info-bg text-info px-2 py-0.5 rounded-[10px] text-2xs font-semibold">ธปท. อัตโนมัติ</span>
-                      : <span className="bg-surface-subtle text-text-muted px-2 py-0.5 rounded-[10px] text-2xs">กรอกเอง</span>
-                    }
-                  </td>
-                  <td data-label="แก้ไขเอง" className="px-4 py-2">
-                    {fx.currency !== 'THB' && !isEditing && (
-                      <Button type="button" variant="secondary" className="text-2xs px-2 py-[3px]"
-                        onClick={() => setEditFx((p) => ({ ...p, [fx.currency]: String(fx.rateToThb) }))}>
-                        แก้ไขเอง
-                      </Button>
-                    )}
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-        </div>
+        <FxRateRows fxRates={fxRates} showToast={showToast} />
       </Panel></div>
 
       {/* Price Calc Config */}

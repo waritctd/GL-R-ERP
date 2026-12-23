@@ -837,6 +837,8 @@ public class LandedCostCalculator {
             + ",\"calculatedAt\":\"" + calculatedAt + "\""
             + ",\"formulaConfigId\":\"" + formulaConfig.formulaConfigId() + "\""
             + ",\"formulaConfigVersion\":\"" + formulaConfig.version() + "\""
+            + ",\"fxBaseRate\":\"" + item.fx().baseRate() + "\""
+            + ",\"fxMarginPct\":\"" + item.fx().marginPct() + "\""
             + ",\"originCountryCode\":\"" + item.originCountryCode() + "\""
             + ",\"thicknessMm\":\"" + item.thicknessMm() + "\""
             + ",\"productType\":\"" + item.productType() + "\""
@@ -955,7 +957,9 @@ public class LandedCostCalculator {
      */
     private FxSnapshot resolveFx(String currencyValue) {
         FxRateDto rate = th.co.glr.hr.pricing.FxResolver.resolve(fxRates, currencyValue);
-        return new FxSnapshot(rate.rateToThb(), rate.source(), rate.effectiveDate(), rate.fetchedAt());
+        FxRateDto.CostingRate costing = rate.forCosting();
+        return new FxSnapshot(costing.rate(), costing.baseRate(), costing.marginPct(),
+            rate.source(), rate.effectiveDate(), rate.fetchedAt());
     }
 
     /**
@@ -1075,7 +1079,8 @@ public class LandedCostCalculator {
     }
 
     public record ResolvedSource(PricingRequestItemDto requestItem, FactoryQuoteDto quote, FactoryQuoteItemDto quoteItem) {}
-    public record FxSnapshot(BigDecimal rate, String source, LocalDate effectiveDate, Instant fetchedAt) {}
+    /** {@code rate} is what the cost used: {@code baseRate} plus the CEO's {@code marginPct} percent. */
+    public record FxSnapshot(BigDecimal rate, BigDecimal baseRate, BigDecimal marginPct, String source, LocalDate effectiveDate, Instant fetchedAt) {}
     /** {@code freightGapItemIds}: request items whose freight group has NO band in the table (CEO freight may apply).
      * {@code tableFreightItemIds}: request items actually costed with the table's freight (a CEO value on them is stale). */
     public record CalculationResult(List<PricingCostingWriteItem> items, BigDecimal total, Set<Long> freightGapItemIds,
