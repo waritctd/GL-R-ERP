@@ -740,11 +740,10 @@ export function CeoSettingsPage({ showToast }) {
     onError: (e) => showToast('error', e.message || 'บันทึกไม่สำเร็จ'),
   });
 
-  // BOT publishes DAILY_AVG_EXG_RATE late in the day, so updated === 0 is the DOMINANT case for a
-  // fetch run any time before then, and is also what an invalid/expired token looks like: never a
-  // green "success" toast for a 0/N no-op (mirrors HolidaysTab). BotFxFetchService.fetchNow()
-  // enforces a 10-minute manual-fetch cooldown and throws a 429 while it's active, handled like
-  // HolidaysTab via the shared parseCooldownSeconds helper.
+  // updated === 0 means every stored rate was kept (hand-typed or newer) or every BOT call failed (an invalid or
+  // expired token looks like this too): never a green "success" toast for a 0/N no-op (mirrors HolidaysTab).
+  // BotFxFetchService.fetchNow() enforces a 10-minute manual-fetch cooldown and throws a 429 while it's active,
+  // handled like HolidaysTab via the shared parseCooldownSeconds helper.
   const DEFAULT_FX_COOLDOWN_SECONDS = 600; // matches BotFxFetchService.MANUAL_FETCH_COOLDOWN (10 min)
   const [fxCooldownUntil, setFxCooldownUntil] = useState(null);
   const [fxCooldownMessage, setFxCooldownMessage] = useState('');
@@ -771,7 +770,7 @@ export function CeoSettingsPage({ showToast }) {
       if (r && r.updated === 0) {
         // Never a success toast for a 0/N no-op -- the exact same failure shape HolidaysTab guards against for its own
         // BOT fetcher (HTTP 200, nothing actually updated).
-        showToast('info', `ดึงเรตจาก BOT แล้ว แต่ยังไม่มีอัตราใหม่ (ณ ${formatThaiDate(r.asOf)}) — ธปท. อาจยังไม่ประกาศเรตของวันนี้ ลองใหม่อีกครั้งหลัง 18:00`);
+        showToast('info', 'ดึงเรตจาก BOT แล้ว แต่ไม่มีอัตราใดถูกอัปเดต — เรตที่บันทึกไว้ใหม่กว่าหรือตรงวันกับของ ธปท. หรือดึงจาก ธปท. ไม่สำเร็จ');
       } else if (r) {
         showToast('success', `ดึงเรตจาก BOT แล้ว — อัปเดต ${r.updated}/${r.total} สกุล (${formatThaiDate(r.asOf)})`);
       } else {
