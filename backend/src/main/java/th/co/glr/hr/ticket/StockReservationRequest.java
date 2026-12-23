@@ -8,9 +8,9 @@ import jakarta.validation.constraints.Size;
 import java.math.BigDecimal;
 import java.util.List;
 
-/** A sales declaration of how much of each line can be supplied from stock — not a reservation, despite the
- * name. Inventory tracking is deliberately out of scope (owner ruling); do not "fix" this by building a stock
- * ledger, and do not assume anything has corroborated the number. */
+/** A sales declaration of how much of each line can be supplied from stock. Not a reservation, despite the name, and it
+ * moves no stock: real quantities live in the stock ledger ({@code th.co.glr.hr.stock.StockLedger}, spec 0031), and nothing
+ * checks this number against it. Feature 55 decides what happens to the declared number. */
 public record StockReservationRequest(
     @NotEmpty @Valid List<Line> lines
 ) {
