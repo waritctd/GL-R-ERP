@@ -25,6 +25,10 @@ The price catalogue cannot be the list of stock models. Each price import writes
 1. The admin loads the opening stock directly through a Claude session. There is no import screen and Sales Support uploads nothing. This replaces "Sales Support can load" in the scope, and agrees with PRD 1 section A.
 2. When goods leave and the portal shows less than that, always allow it and flag it. A place may go below zero.
 3. The owner supplied the Stock Excel, and the load follows its real layout.
+4. On the points left open by the file, the owner said to follow our convention. Read here as: PRD 1 and the boards decide where they give an answer. That settles these:
+   - Shades and lots are added into one model (PRD 1, C13; lots are PRD 2).
+   - Goods at every place count in Stock ปัจจุบัน, and ขายได้ is that minus จอง (PRD 1, the numbers table). So sample stock and showroom pieces count too, as they do in the Excel today.
+   - A shop's sale never exceeds what the shop holds (PRD 1 and SK21). Ruling 2 is about goods leaving our own places.
 
 ## Requirements
 
@@ -213,7 +217,7 @@ One workbook, 32 sheets, all visible: 28 brand sheets and 4 shop sheets. Row 1 i
 
 Reading rules:
 - **Mapping file**: one entry per sheet gives the brand, the factory, and for each place heading its `stock_place`. It holds real names, so it stays outside this repository with the Excel. The repository holds only a made up sample. A sheet or a place heading that is not in it blocks confirm. A few needed columns have no heading at all, so the entry names those by their position between two known headings.
-- **Places**: one place is spelled many ways and can fill two columns of the same sheet. Columns mapped to the same place are added.
+- **Places**: one place is spelled many ways and can fill two columns of the same sheet. Columns mapped to the same place are added. Two headings are the same place only when a heading in the file names both. Otherwise they stay two places. A place whose columns are all empty is not created.
 - **One model** is one brand, code and size. Rows that share them differ by shade or lot, so their quantities are added, since PRD 1 leaves lots for PRD 2. The model keeps the name shared by its rows, without the shade mark. The preview lists every group with the original names, those with stock first, and the admin may keep rows apart.
 - **No code**: brand, full name and size identify the model.
 - **Size** is compared without spaces or case, and `×` and `*` count as `x`. An empty size is allowed and listed.
@@ -301,7 +305,7 @@ Tracer Bullet: a thin thread to the screen first, then the load, then the real n
 10. Preview report, satisfies **AC-9**, **AC-15**
 11. Confirm step, with lock, recheck, difference rule and check after, satisfies **AC-10**, **AC-11**, **AC-12**
 
-**Milestone 4: the real numbers** (needs the owner's answers on places and shop sheets, and a fresh Excel)
+**Milestone 4: the real numbers** (needs the owner's answers on three place columns and the shop sheets, and a fresh Excel)
 12. Preview against production data, owner approval of that exact report, confirm, check per sheet, satisfies **AC-9**, **AC-10**, **AC-15**
 
 ## Consequences
@@ -325,11 +329,8 @@ Tracer Bullet: a thin thread to the screen first, then the load, then the real n
 
 ## Follow-up
 
-- [ ] Owner: confirm which place headings are the same place, and which are still in use. The file has more places than PRD 1 names, and the port is empty (blocks milestone 4)
+- [ ] Owner: three place columns hold stock but their heading is not a place. Which place is each? (blocks milestone 4)
 - [ ] Owner: what the 4 shop sheets mean, and where the quantity standing at each shop is kept (blocks the shop part of milestone 4, and feature 62)
-- [ ] Owner: confirm that shades are added into one model. If not, lots must come into the ledger before the load
-- [ ] Owner: whether sample stock and showroom pieces count as free to sell. The load gives them their own places, so feature 55 can decide
 - [ ] Feature 55 loads the old reservations before ขายได้ is shown to sales
 - [ ] Feature 55 defines ขายได้ when on hand is negative. Recommended: show 0, with the ยอดติดลบ flag
-- [ ] Feature 62 keeps SK21's rule that a shop's sale never exceeds what it holds, unless the owner says the "always allow" ruling covers it
 - [ ] The history of a model and the ยอดติดลบ flag have no board yet; draw them before the screen part is built
