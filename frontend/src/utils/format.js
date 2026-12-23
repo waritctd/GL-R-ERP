@@ -8,6 +8,21 @@ export function formatThaiDate(value) {
   return `${date.getDate()} ${thaiMonths[date.getMonth()]} ${date.getFullYear() + 543}`;
 }
 
+/**
+ * For the free-text "กำหนดวันที่ต้องการของ" note, on screen only: a note that is nothing but one CE date
+ * (day/month/year, or ISO) shows as a Thai date; anything else is returned as typed.
+ */
+export function formatDateNote(note) {
+  const text = (note ?? '').trim();
+  const dmy = /^(\d{1,2})\/(\d{1,2})\/(20\d{2})$/.exec(text);
+  const iso = dmy ? `${dmy[3]}-${dmy[2].padStart(2, '0')}-${dmy[1].padStart(2, '0')}` : text;
+  if (!/^20\d{2}-\d{2}-\d{2}$/.test(iso)) return note;
+  const date = new Date(`${iso}T00:00:00Z`);
+  // Rejects a day the month does not have, which Date would roll into the next one.
+  if (Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== iso) return note;
+  return formatThaiDate(iso);
+}
+
 /** "21 ธ.ค. 2569 10:42", in Bangkok time. */
 export function formatThaiDateTime(value) {
   if (!value || Number.isNaN(new Date(value).getTime())) return '-';

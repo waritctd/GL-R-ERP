@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
+  formatDateNote,
   addDaysIso,
   displayRole,
   headerRoleLabel,
@@ -215,5 +216,18 @@ describe('displayRole', () => {
     // A QC person treated as a sales rep still reads as QC in the header; an ordinary rep does not.
     expect(headerRoleLabel({ role: 'sales' }, { divisionTh: 'QC&ISO' })).toBe('QC');
     expect(headerRoleLabel({ role: 'sales' }, { divisionTh: 'SA-ฝ่ายขาย' })).toBe(roleLabel('sales'));
+  });
+});
+
+describe('formatDateNote', () => {
+  it('shows a note that is only a date as a Thai date', () => {
+    expect(formatDateNote('09/12/2026')).toBe('9 ธ.ค. 2569');
+    expect(formatDateNote('2026-12-09')).toBe('9 ธ.ค. 2569');
+  });
+
+  it('leaves every other note as typed', () => {
+    for (const note of ['Within 21/5/26', '09/12/2569', '31/02/2026', 'ภายใน 09/12/2026', '', null]) {
+      expect(formatDateNote(note)).toBe(note);
+    }
   });
 });

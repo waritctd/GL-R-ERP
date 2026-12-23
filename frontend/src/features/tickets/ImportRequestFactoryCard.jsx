@@ -14,7 +14,7 @@ import { cn } from '../../utils/cn.js';
 import { useIsMobile } from '../../hooks/useIsMobile.js';
 import { importStepMeta } from '../importProgress/importSteps.js';
 import { StatusBadge } from '../../components/common/StatusBadge.jsx';
-import { addDaysIso, bangkokTodayIso, formatThaiDate, formatThaiDateTime } from '../../utils/format.js';
+import { addDaysIso, bangkokTodayIso, formatDateNote, formatThaiDate, formatThaiDateTime } from '../../utils/format.js';
 import { FactoryProgressBar } from '../importProgress/FactoryProgressBar.jsx';
 import { ThaiDateInput } from '../../components/common/ThaiDateInput.jsx';
 
@@ -622,7 +622,7 @@ export function ImportRequestFactoryCard({
               </>
             ) : (
               <>
-                <PhoneKv label="กำหนดวันที่ต้องการของ">{row.requiredByNote || '—'}</PhoneKv>
+                <PhoneKv label="กำหนดวันที่ต้องการของ">{formatDateNote(row.requiredByNote) || '—'}</PhoneKv>
                 <PhoneKv label="ระยะเวลานำเข้า">{row.leadTimeMinDays != null ? `${row.leadTimeMinDays}–${row.leadTimeMaxDays} วัน` : 'ยังไม่ระบุ'}</PhoneKv>
               </>
             )}
@@ -755,7 +755,7 @@ export function ImportRequestFactoryCard({
             data-testid={`ir-required-by-${row.id}`} />
         </label>
       ) : row.requiredByNote ? (
-        <p className="m-0 text-2xs text-text-muted">กำหนดวันที่ต้องการของ: {row.requiredByNote}</p>
+        <p className="m-0 text-2xs text-text-muted">กำหนดวันที่ต้องการของ: {formatDateNote(row.requiredByNote)}</p>
       ) : null}
 
       <div className="flex flex-col gap-1 border-t border-border-subtle pt-3 text-2xs text-text-muted">
