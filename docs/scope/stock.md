@@ -10,7 +10,7 @@ Owner rulings, 2026-12-24:
 - The first stock release is: see stock, and reserve it. Incoming goods, the delivery cut, adjustments and ร้านค้าฝาก follow as later slices.
 - Stock starts from the Stock Excel file and is marked ยังไม่นับ. A count screen comes later to correct each model.
 
-Where the design is: the canvas "GL&R Portal Prototype", page สต็อก, boards SK01 to SK27, with the flow on SB01 and the role table on SB02 (agreed 2026-12-11). The loan and return boards DD8, DD9 and DD12 on page การขนส่ง ขาออก are drafts and need a design pass before any build.
+Where the design is: the canvas "GL&R Portal Prototype", page สต็อก, boards SK01 to SK27, with the flow on SB01 and the role table on SB02 (agreed 2026-12-11). The loan and return boards DD8, DD9 and DD12 are on page การขนส่ง ขาออก, approved by the owner on 2026-12-24.
 
 Two things to keep in mind:
 - The server checks every right in the role table on SB02. Nobody but the roles named there sees cost.
@@ -42,15 +42,29 @@ The same reservations seen from the other side: on the งาน page among its 
 
 Built on the ledger of feature 53. It does not need reserving, so it can start as soon as 53 is done.
 
-### 57. ใบยืมสินค้า and loans that are still out · needs a decision
-The warehouse manager issues a ใบยืม (number GB), printed as the warehouse's own sample. The portal keeps each loan open until everything is back, lowers the stock when the goods leave, and shows which loans are out and which are past their 7 days. DD8 and DD12 are drafts, so new boards come first. To decide: who may borrow (an employee, a customer, a shop), must a loan belong to a งาน, can the 7 days be extended, and how the ยืม type on board SK20 relates to this.
-**Done when:** the warehouse manager can issue a ใบยืม from a phone or a desktop and open its file, the stock of each model goes down by the quantity lent, the loan shows under ยืมอยู่ until it is fully back and under เกินกำหนดคืน after its due date, and a cancelled loan puts the stock back and never reuses its number.
-- [ ] Design it (spec): `/architect ใบยืมสินค้า and loans that are still out`
+### 57. ใบยืมสินค้า and loans that are still out · in-progress
+spec [0032](../specs/0032-loan-and-return.md)
 
-### 58. ใบรับคืนสินค้า · needs a decision
-The warehouse manager issues a ใบรับคืน (number GT) when goods come back. A return against a loan closes that loan, in part or in full. The warehouse's sample also shows a return with no loan and no customer (รับคืนจากกองคืน), so that must work too. Each line carries a reason. DD9 and DD12 are drafts. To decide: does a damaged return go back into stock to sell, and how a return from a customer relates to the credit note.
+The warehouse manager issues a ใบยืม (number GB), printed as the warehouse's own sample. The portal keeps each loan open until everything is back, lowers the stock when the goods leave, and shows which loans are out and which are past their 7 days. Boards DD8 and DD12, approved by the owner on 2026-12-24. The borrower is always an employee, a งาน is optional, the manager may extend by up to 7 days at a time, and goods that never come back are closed with a reason. Needs feature 53 first, and goes live together with 58.
+**Done when:** the warehouse manager can issue a ใบยืม from a phone or a desktop and open its file, the stock of each model goes down by the quantity lent, the loan shows under ยืมอยู่ until it is fully back and under เกินกำหนดคืน after its due date, and a cancelled loan puts the stock back and never reuses its number.
+- [x] Design it (spec): `/architect ใบยืมสินค้า and loans that are still out`
+- [ ] Build it: `/develop ใบยืมสินค้า and loans that are still out`
+  - [ ] Lend goods and see that they are out: tables, issue, stock, list, the loan's page (AC-1 to AC-4, AC-13 to AC-15, AC-17)
+  - [ ] The ใบยืม is complete: the file, extend, close what is not coming back, cancel (AC-9 to AC-11, AC-16)
+- [ ] Verify it: `/check verify ใบยืมสินค้า and loans that are still out`
+- [ ] Test it: `/test ใบยืมสินค้า and loans that are still out`
+
+### 58. ใบรับคืนสินค้า · in-progress
+spec [0032](../specs/0032-loan-and-return.md)
+
+The warehouse manager issues a ใบรับคืน (number GT) when goods come back. A return against a loan closes that loan, in part or in full. A return with no loan works too, from the return pile (รับคืนจากกองคืน) or from a customer. Each line carries a reason. Boards DD9 and DD12, approved by the owner on 2026-12-24. Damaged pieces count as returned but stay out of stock, and accounting still issues the credit note itself. Built after 57, and goes live together with it.
 **Done when:** the warehouse manager can issue a ใบรับคืน against a loan or on its own, the stock goes up by what came back in good state, a part return leaves the rest of the loan open, a full return closes it, and the file prints as the sample.
-- [ ] Design it (spec): `/architect ใบรับคืนสินค้า`
+- [x] Design it (spec): `/architect ใบรับคืนสินค้า`
+- [ ] Build it: `/develop ใบรับคืนสินค้า`
+  - [ ] Goods come back on a loan: part, full, damaged, cancel (AC-5, AC-6, AC-12 to AC-14)
+  - [ ] Returns with no loan, the number on the งาน, and the file (AC-7, AC-8, AC-16, AC-17)
+- [ ] Verify it: `/check verify ใบรับคืนสินค้า`
+- [ ] Test it: `/test ใบรับคืนสินค้า`
 
 ## Slice 13: Stock keeps itself right
 

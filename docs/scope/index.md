@@ -69,8 +69,8 @@ Code pointers are short. `hr/<package>` means `backend/src/main/java/th/co/glr/h
 | 54 | หน้าสต็อก for every role | Slice 11 | planned |
 | 55 | Reserve stock | Slice 11 | planned |
 | 56 | Reservations on the งาน, the feed and the alerts | Slice 11 | planned |
-| 57 | ใบยืมสินค้า and loans that are still out | Slice 12 | planned |
-| 58 | ใบรับคืนสินค้า | Slice 12 | planned |
+| 57 | ใบยืมสินค้า and loans that are still out | Slice 12 | in-progress |
+| 58 | ใบรับคืนสินค้า | Slice 12 | in-progress |
 | 59 | Incoming goods and IR | Slice 13 | planned |
 | 60 | Delivery cuts stock | Slice 13 | planned |
 | 61 | รายการปรับ | Slice 14 | planned |
@@ -87,7 +87,7 @@ Code pointers are short. `hr/<package>` means `backend/src/main/java/th/co/glr/h
 - [Import and fulfilment](import-fulfilment.md): features 27 to 29 existing, 30, 37 and 38 in progress.
 - [Finance](finance.md): features 31 and 32, both existing.
 - [Speed and growth](performance.md): feature 44 in progress, 45 to 52 planned.
-- [Stock and loans](stock.md): features 53 to 64, all planned. ระบบยืม/คืน is 57 and 58, the stock itself is the rest.
+- [Stock and loans](stock.md): features 57 and 58 in progress, the rest planned. ระบบยืม/คืน is 57 and 58, the stock itself is the rest.
 
 ## Deferred
 
