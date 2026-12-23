@@ -123,7 +123,7 @@ class LandedCostCalculatorFxAndAggregationIntegrationTest extends AbstractPostgr
     void manualEurRate_reachesStartReview_andDecisionAndCostingRecordFxSourceManual() {
         seedManualFxRate("EUR", new BigDecimal("38.5000"), LocalDate.now());
         // A hand-typed rate is final: a margin on file must not be added to it.
-        new FxRateRepository(jdbc).updateMargin("EUR", new BigDecimal("5"));
+        new FxRateRepository(jdbc).updateMargin("EUR", new BigDecimal("5"), ceoUserId);
 
         long pricingRequestId = singleItemReadyForReview("FX Manual Factory", "EUR");
 
@@ -153,7 +153,7 @@ class LandedCostCalculatorFxAndAggregationIntegrationTest extends AbstractPostgr
         FxRateRepository rates = new FxRateRepository(jdbc);
         jdbc.update("DELETE FROM sales.fx_rates WHERE currency = 'EUR'", java.util.Map.of());
         rates.upsertFromBot("EUR", new BigDecimal("36.8261"), LocalDate.now().minusDays(1));
-        rates.updateMargin("EUR", new BigDecimal("8.6"));
+        rates.updateMargin("EUR", new BigDecimal("8.6"), ceoUserId);
         // The next day's fetch replaces the rate and keeps the margin.
         rates.upsertFromBot("EUR", new BigDecimal("36.9000"), LocalDate.now());
 
@@ -168,6 +168,8 @@ class LandedCostCalculatorFxAndAggregationIntegrationTest extends AbstractPostgr
         assertThat(item.fxRate()).isEqualByComparingTo("40.073400");
         assertThat(item.goodsCostThb())
             .isEqualByComparingTo(item.rawUnitPrice().multiply(new BigDecimal("40.0734")).setScale(4, java.math.RoundingMode.HALF_UP));
+        assertThat(jdbc.queryForObject("SELECT margin_updated_by FROM sales.fx_rates WHERE currency = 'EUR'",
+            java.util.Map.of(), Long.class)).isEqualTo(ceoUserId);
         assertThat(item.calculationSnapshot().toString()).contains("fxBaseRate", "36.900000", "fxMarginPct", "8.60");
     }
 

@@ -84,9 +84,16 @@ public class FxRateRepository {
     }
 
     /** Sets the CEO's costing margin and nothing else: the rate, its date and its source stay. Empty = no such rate. */
-    public Optional<FxRateDto> updateMargin(String currency, BigDecimal marginPct) {
-        jdbc.update("UPDATE sales.fx_rates SET margin_pct = :marginPct WHERE currency = :currency",
-            Map.of("currency", currency, "marginPct", marginPct));
+    public Optional<FxRateDto> updateMargin(String currency, BigDecimal marginPct, Long updatedBy) {
+        jdbc.update("""
+            UPDATE sales.fx_rates
+               SET margin_pct = :marginPct, margin_updated_by = :updatedBy, margin_updated_at = now()
+             WHERE currency = :currency
+            """,
+            new MapSqlParameterSource()
+                .addValue("currency", currency)
+                .addValue("marginPct", marginPct)
+                .addValue("updatedBy", updatedBy));
         return findByCurrency(currency);
     }
 

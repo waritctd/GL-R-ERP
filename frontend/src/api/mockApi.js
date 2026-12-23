@@ -19479,9 +19479,9 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
   fxRates: {
     async list() {
       hasRole('ceo', 'import', 'sales', 'sales_manager');
-      // Only the CEO sees the margin (FxRateController#list).
-      const isCeo = requireSession().role === 'ceo';
-      return delay({ fxRates: mockFxRates.map((r) => ({ ...r, marginPct: isCeo ? r.marginPct : null })) });
+      // Sales do not see the margin (FxRateController.MARGIN_READ_ROLES).
+      const seesMargin = ['ceo', 'import'].includes(requireSession().role);
+      return delay({ fxRates: mockFxRates.map((r) => ({ ...r, marginPct: seesMargin ? r.marginPct : null })) });
     },
     async upsert(currency, payload) {
       hasRole('ceo');

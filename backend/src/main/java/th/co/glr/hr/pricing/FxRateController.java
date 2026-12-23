@@ -40,12 +40,16 @@ public class FxRateController {
      * {@code importDutyPct} and landed-cost components stay gated to {@code RAW_COSTING_ROLES}
      * exactly as before; this rate alone cannot reconstruct that policy. Writes stay CEO-only.
      *
-     * <p>{@code marginPct} (ส่วนเผื่อ) IS costing policy, so {@link #list} blanks it for every reader but the CEO.
+     * <p>{@code marginPct} (ส่วนเผื่อ) IS costing policy, so {@link #list} blanks it for sales: only
+     * {@link #MARGIN_READ_ROLES}, who already read whole costings, see it.
      *
      * <p>If a test pinning this set fails, someone has re-narrowed or re-widened the gate: reopen
      * the ruling with the owner rather than editing the test to match the code.
      */
     private static final Set<String> READ_ROLES = Set.of("ceo", "import", "sales", "sales_manager");
+
+    /** Same audience as {@code PricingCostingService.RAW_COSTING_ROLES}, whose costing rows carry the margin too. */
+    private static final Set<String> MARGIN_READ_ROLES = Set.of("ceo", "import");
 
     private final FxRateRepository fxRates;
     private final SessionContext sessions;
@@ -63,7 +67,7 @@ public class FxRateController {
         UserPrincipal user = sessions.requireUser(session);
         requireReadRole(user);
         List<FxRateDto> rates = fxRates.findAll();
-        return Map.of("fxRates", CEO_ROLES.contains(user.role())
+        return Map.of("fxRates", MARGIN_READ_ROLES.contains(user.role())
             ? rates : rates.stream().map(FxRateDto::withoutMargin).toList());
     }
 
@@ -96,7 +100,7 @@ public class FxRateController {
         if ("THB".equals(code)) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "เงินบาทไม่ต้องตั้งส่วนเผื่อ");
         }
-        return Map.of("fxRate", fxRates.updateMargin(code, request.marginPct())
+        return Map.of("fxRate", fxRates.updateMargin(code, request.marginPct(), user.id())
             .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "ยังไม่มีอัตราแลกเปลี่ยนสำหรับสกุลเงิน " + code)));
     }
 

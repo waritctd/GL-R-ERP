@@ -106,11 +106,13 @@ class FxRateControllerTest {
 
     /** The margin is costing policy: sales read the same list for the rate, and must not see it. */
     @Test
-    void onlyTheCeoSeesTheMargin() throws Exception {
+    void salesDoNotSeeTheMargin() throws Exception {
         when(fxRates.findAll()).thenReturn(List.of(eur()));
-        mvc.perform(get("/api/fx-rates").session(session("ceo")))
-            .andExpect(jsonPath("$.fxRates[0].marginPct").value(8.6));
-        for (String role : List.of("import", "sales", "sales_manager")) {
+        for (String role : List.of("ceo", "import")) {
+            mvc.perform(get("/api/fx-rates").session(session(role)))
+                .andExpect(jsonPath("$.fxRates[0].marginPct").value(8.6));
+        }
+        for (String role : List.of("sales", "sales_manager")) {
             mvc.perform(get("/api/fx-rates").session(session(role)))
                 .andExpect(jsonPath("$.fxRates[0].rateToThb").value(36.8261))
                 .andExpect(jsonPath("$.fxRates[0].marginPct").value(nullValue()));
@@ -119,7 +121,7 @@ class FxRateControllerTest {
 
     @Test
     void marginIsSetByTheCeoOnly_from0To20Percent_andNotOnBaht() throws Exception {
-        when(fxRates.updateMargin(eq("EUR"), any())).thenReturn(Optional.of(eur()));
+        when(fxRates.updateMargin(eq("EUR"), any(), eq(1L))).thenReturn(Optional.of(eur()));
         for (String ok : List.of("0", "8.6", "20")) {
             mvc.perform(putMargin("EUR", ok, "ceo")).andExpect(status().isOk());
         }
@@ -130,7 +132,7 @@ class FxRateControllerTest {
         for (String role : WRITE_DENIED) {
             mvc.perform(putMargin("EUR", "8.6", role)).andExpect(status().isForbidden());
         }
-        verify(fxRates, times(3)).updateMargin(eq("EUR"), any());
+        verify(fxRates, times(3)).updateMargin(eq("EUR"), any(), eq(1L));
     }
 
     private MockHttpServletRequestBuilder putMargin(String currency, String pct, String role) {

@@ -506,6 +506,7 @@ public class LandedCostCalculator {
             + ",\"calculatedAt\":\"" + calculatedAt + "\""
             + ",\"formulaConfigId\":\"" + formulaConfig.formulaConfigId() + "\""
             + ",\"formulaConfigVersion\":\"" + formulaConfig.version() + "\""
+            + "," + item.fx().snapshotFields()
             + ",\"goodsCostTotalThb\":\"" + item.goodsCostThb() + "\""
             + ",\"requestedUnitBasis\":\"" + source.requestItem().requestedUnitBasis() + "\"}";
         return new PricingCostingWriteItem(
@@ -581,7 +582,7 @@ public class LandedCostCalculator {
             null,               // total_landed_cost_thb
             null,               // clearance_fee_thb — allocated across costable lines only
             item.productType(),
-            null,               // calculation_snapshot — no calculation happened
+            "{" + item.fx().snapshotFields() + "}", // no calculation happened, but goods cost used this rate
             reason,
             code
         );
@@ -837,8 +838,7 @@ public class LandedCostCalculator {
             + ",\"calculatedAt\":\"" + calculatedAt + "\""
             + ",\"formulaConfigId\":\"" + formulaConfig.formulaConfigId() + "\""
             + ",\"formulaConfigVersion\":\"" + formulaConfig.version() + "\""
-            + ",\"fxBaseRate\":\"" + item.fx().baseRate() + "\""
-            + ",\"fxMarginPct\":\"" + item.fx().marginPct() + "\""
+            + "," + item.fx().snapshotFields()
             + ",\"originCountryCode\":\"" + item.originCountryCode() + "\""
             + ",\"thicknessMm\":\"" + item.thicknessMm() + "\""
             + ",\"productType\":\"" + item.productType() + "\""
@@ -1080,7 +1080,12 @@ public class LandedCostCalculator {
 
     public record ResolvedSource(PricingRequestItemDto requestItem, FactoryQuoteDto quote, FactoryQuoteItemDto quoteItem) {}
     /** {@code rate} is what the cost used: {@code baseRate} plus the CEO's {@code marginPct} percent. */
-    public record FxSnapshot(BigDecimal rate, BigDecimal baseRate, BigDecimal marginPct, String source, LocalDate effectiveDate, Instant fetchedAt) {}
+    public record FxSnapshot(BigDecimal rate, BigDecimal baseRate, BigDecimal marginPct, String source, LocalDate effectiveDate, Instant fetchedAt) {
+        /** Every costing row records these, so its rate can be explained after the margin changes. */
+        String snapshotFields() {
+            return "\"fxBaseRate\":\"" + baseRate + "\",\"fxMarginPct\":\"" + marginPct + "\"";
+        }
+    }
     /** {@code freightGapItemIds}: request items whose freight group has NO band in the table (CEO freight may apply).
      * {@code tableFreightItemIds}: request items actually costed with the table's freight (a CEO value on them is stale). */
     public record CalculationResult(List<PricingCostingWriteItem> items, BigDecimal total, Set<Long> freightGapItemIds,

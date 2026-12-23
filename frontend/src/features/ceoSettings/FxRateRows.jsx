@@ -88,7 +88,8 @@ export function FxRateRows({ fxRates, showToast }) {
       : api.fxRates.upsert(currency, { rateToThb: Number(value) })),
     onSuccess: (_data, { currency, mode }) => {
       queryClient.invalidateQueries({ queryKey: queryKeys.fxRates() });
-      setEdit(null);
+      // Another row may be open by now: close only the one that was saved.
+      setEdit((e) => (e?.currency === currency && e.mode === mode ? null : e));
       showToast('success', mode === 'margin' ? `ตั้งส่วนเผื่อ ${currency} แล้ว` : `อัปเดตอัตรา ${currency} แล้ว`);
     },
     onError: (e) => showToast('error', e.message || 'บันทึกไม่สำเร็จ'),
