@@ -18,10 +18,19 @@ Two things to keep in mind:
 
 ## Slice 11: See stock and reserve it
 
-### 53. Stock ledger and opening stock from Excel · needs a decision
-The ground every other feature here stands on. Each model has a quantity per place (a warehouse, the port, a shop that holds our goods), and every change is one ledger row with who, when and why. Sales Support loads the Stock Excel once as the opening balance. The data model is the costly thing to get wrong, so it is designed first: models and how they tie to the price catalogue, places, units (แผ่น, ตร.ม., กล่อง), and the Excel layout.
-**Done when:** Sales Support can load the Stock Excel and see what will change before saying yes, every model then has a current quantity per place that equals the sum of its ledger rows, a second load never doubles anything, and the stock is marked ยังไม่นับ.
-- [ ] Design it (spec): `/architect stock ledger and opening stock from Excel`
+### 53. Stock ledger and opening stock from Excel · in-progress
+spec [0031](../specs/0031-stock-ledger.md)
+
+The ground every other feature here stands on. Each model has a quantity per place (a warehouse, the port, a shop that holds our goods), and every change is one ledger row with who, when and why. The admin loads the Stock Excel once as the opening balance, through a Claude session and with no import screen (owner, 2026-12-24). The data model is the costly thing to get wrong, so it is designed first: models and how they tie to the price catalogue, places, units (แผ่น, ตร.ม., กล่อง), and the Excel layout.
+**Done when:** the admin can load the Stock Excel after the owner has seen what will change and said yes, every model then has a current quantity per place that equals the sum of its ledger rows, a second load never doubles anything, and the stock is marked ยังไม่นับ.
+- [x] Design it (spec): `/architect stock ledger and opening stock from Excel`
+- [ ] Build it: `/develop stock ledger and opening stock from Excel`
+  - [ ] One model from ledger to screen: tables, writing a movement, reading it on a thin สต็อก page (AC-1 to AC-8, AC-12, AC-13)
+  - [ ] Safe for other features: undo, and the tie to the catalogue (AC-1, AC-3, AC-14)
+  - [ ] The load on a test database: preview, confirm, load again. Needs the real Excel layout (AC-9 to AC-12)
+  - [ ] The real numbers, after the owner approves the preview (AC-9, AC-10)
+- [ ] Verify it: `/check verify stock ledger and opening stock from Excel`
+- [ ] Test it: `/test stock ledger and opening stock from Excel`
 
 ### 54. หน้าสต็อก for every role · needs a decision
 One row per model, in place of the Stock Excel: current stock, reserved, free to sell, coming, and free after arrival. Open a row to see where the goods are. Search, filters, sorting, and the loading, empty and error states. สต็อก joins the menu of each role as on SK27, and the warehouse sees it read only. Boards SK01 to SK03 and SK25 to SK27.
