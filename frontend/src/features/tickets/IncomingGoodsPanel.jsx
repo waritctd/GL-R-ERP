@@ -6,7 +6,7 @@ import { Icon } from '../../components/common/Icon.jsx';
 import { cn } from '../../utils/cn.js';
 import { Modal } from '../../components/common/Modal.jsx';
 import { StatusBadge } from '../../components/common/StatusBadge.jsx';
-import { formatThaiDate } from '../../utils/format.js';
+import { formatDateNote, formatThaiDate } from '../../utils/format.js';
 import { IMPORT_STEPS, importStepIndex } from '../importProgress/importSteps.js';
 import { formatQty, STEP_DATE_KEY, stepLabel, stepTone } from '../fulfilment/shipmentRounds.js';
 
@@ -68,7 +68,7 @@ export function LotSheet({ ticketId, ir, lot: initialLot = null, lots = null, wa
         </ol>
         <div className="flex flex-col text-sm">
           {[['ชื่อเรือ / เที่ยวบิน / รถ', lot.vessel], ['ท่าเรือ', lot.port], ['ออกจากต้นทาง', lot.etdActualOn && formatThaiDate(lot.etdActualOn)],
-            ['คาดว่าถึงไทย', lot.etaOn && formatThaiDate(lot.etaOn)], ['ลูกค้าต้องการของ', wantedBy]].filter(([, v]) => v).map(([k, v]) => (
+            ['คาดว่าถึงไทย', lot.etaOn && formatThaiDate(lot.etaOn)], ['ลูกค้าต้องการของ', formatDateNote(wantedBy)]].filter(([, v]) => v).map(([k, v]) => (
             <div key={k} className="flex justify-between gap-3 border-t border-border-subtle py-1.5 first:border-t-0"><span className="text-text-muted">{k}</span><b className="text-right">{v}</b></div>
           ))}
         </div>

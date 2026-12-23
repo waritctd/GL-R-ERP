@@ -67,7 +67,7 @@ function quantityCell(item, language = 'TH') {
 // The values are the measured min-content of each column's WIDEST formattable value at the app's
 // 16px root (999,999 แผ่น · ฿999,999.99 · 99.99% · ฿999,999.99 · ฿999,999,999.99 → 90/88/54/88/123px),
 // rounded up, EXCEPT เป็นเงิน, which is sized for the FALLBACK font rather than Sarabun (Sarabun
-// arrives with `display=swap`, and on-prem, if fonts.googleapis.com is unreachable, `system-ui`
+// arrives with `font-display: swap`, and if the font file fails to load, `system-ui`
 // renders permanently, ~14% wider: ฿99,999,999.99 is 114px in Sarabun but 130.5px in the
 // fallback). 8.25rem/132px covers both. It costs รายละเอียด 8px at the narrowest in-band width, the
 // right trade: the description wraps, the total does not. They total 28.5rem; with gaps and panel

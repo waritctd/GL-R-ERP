@@ -549,7 +549,7 @@ export function TaxAllowanceReviewPage({ user, showToast }) {
             onChange={(event) => updateParams({ year: Number(event.target.value) })}
           >
             {yearOptions.map((year) => (
-              <option key={year} value={year}>{year}</option>
+              <option key={year} value={year}>{year + 543}</option>
             ))}
           </select>
         </FormField>

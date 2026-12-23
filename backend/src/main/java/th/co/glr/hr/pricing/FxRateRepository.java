@@ -2,6 +2,7 @@ package th.co.glr.hr.pricing;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -40,7 +41,8 @@ public class FxRateRepository {
     }
 
     public FxRateDto upsert(String currency, BigDecimal rateToThb, LocalDate effectiveDate, Long updatedBy) {
-        LocalDate date = effectiveDate != null ? effectiveDate : LocalDate.now();
+        // The Bangkok day: the server runs in UTC, and a date one day early would lose to BOT's rate for today.
+        LocalDate date = effectiveDate != null ? effectiveDate : LocalDate.now(ZoneId.of("Asia/Bangkok"));
         jdbc.update("""
             INSERT INTO sales.fx_rates (currency, rate_to_thb, effective_date, updated_by, updated_at, source)
             VALUES (:currency, :rate, :date, :updatedBy, now(), 'MANUAL')
@@ -60,8 +62,10 @@ public class FxRateRepository {
         return findByCurrency(currency).orElseThrow();
     }
 
-    public void upsertFromBot(String currency, BigDecimal rateToThb, LocalDate effectiveDate) {
-        jdbc.update("""
+    /** Writes a BOT rate under its publication date. A hand-typed rate is replaced only by a strictly later BOT date,
+     * and a BOT rate never by an earlier one. Returns false when the stored rate was kept. */
+    public boolean upsertFromBot(String currency, BigDecimal rateToThb, LocalDate effectiveDate) {
+        return jdbc.update("""
             INSERT INTO sales.fx_rates (currency, rate_to_thb, effective_date, updated_at, source, fetched_at)
             VALUES (:currency, :rate, :date, now(), 'BOT', now())
             ON CONFLICT (currency) DO UPDATE
@@ -70,11 +74,13 @@ public class FxRateRepository {
                 updated_at     = now(),
                 source         = 'BOT',
                 fetched_at     = now()
+            WHERE sales.fx_rates.effective_date < EXCLUDED.effective_date
+               OR (sales.fx_rates.effective_date = EXCLUDED.effective_date AND sales.fx_rates.source <> 'MANUAL')
             """,
             new MapSqlParameterSource()
                 .addValue("currency", currency)
                 .addValue("rate", rateToThb)
-                .addValue("date", effectiveDate));
+                .addValue("date", effectiveDate)) > 0;
     }
 
     private FxRateDto mapRow(java.sql.ResultSet rs) throws java.sql.SQLException {

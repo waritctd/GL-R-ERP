@@ -2,6 +2,7 @@ package th.co.glr.hr.pricing;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
@@ -33,7 +34,7 @@ class BotFxFetchServiceTest {
      * this same body regardless of which currency was requested — the URI itself, captured separately, is what
      * proves which currency/date was actually asked for). */
     private static final String VALID_BOT_JSON = """
-        {"result": {"data": {"data_detail": [{"currency_id": "USD", "selling": "36.5000"}]}}}
+        {"result": {"data": {"data_detail": [{"period": "2026-09-25", "currency_id": "USD", "selling": "36.5000"}]}}}
         """;
 
     /** — the case B1 exists for: a second manual call inside the 10-minute window must be refused with a 429
@@ -65,26 +66,60 @@ class BotFxFetchServiceTest {
 
     /** the Bangkok-date fix. */
     @Test
-    void aFetchAtOneThirtyAmBangkokTimeUsesTheBangkokCalendarDayNotTheUtcOne() {
+    void aFetchAsksUpToTheBangkokDayAndStoresTheRateUnderItsPublicationDate() {
         Instant fixedInstant = Instant.parse("2026-09-27T18:30:00Z");
         MutableClock clock = new MutableClock(fixedInstant);
         MockedRestClient rest = mockRestClient(VALID_BOT_JSON);
         FxRateRepository repo = mock(FxRateRepository.class);
+        when(repo.upsertFromBot(anyString(), any(), any())).thenReturn(true);
         BotFxFetchService service = serviceWithClock(repo, rest.client, clock, "fake-token");
 
         BotFxFetchService.FxFetchResult result = service.fetchNow();
 
-        assertThat(result.asOf()).isEqualTo("2026-09-28");
+        assertThat(result.asOf()).isEqualTo("2026-09-25");
+        assertThat(result.updated()).isEqualTo(5);
 
         ArgumentCaptor<String> uriCaptor = ArgumentCaptor.forClass(String.class);
         verify(rest.uriSpec, times(5)).uri(uriCaptor.capture());
         assertThat(uriCaptor.getAllValues()).allSatisfy(uri -> {
-            assertThat(uri).contains("start_period=2026-09-28").contains("end_period=2026-09-28");
-            assertThat(uri).doesNotContain("2026-09-27");
+            assertThat(uri).contains("start_period=2026-09-14").contains("end_period=2026-09-28");
         });
 
-        verify(repo, times(5)).upsertFromBot(
-            anyString(), eq(new BigDecimal("36.5000")), eq(LocalDate.of(2026, 9, 28)));
+        verify(repo, times(4)).upsertFromBot(
+            anyString(), eq(new BigDecimal("36.5000")), eq(LocalDate.of(2026, 9, 25)));
+    }
+
+    /** BOT quotes yen per 100; stored rates are per 1. The newest row with a rate wins, wherever it sits. */
+    @Test
+    void storesTheNewestRateAsBahtPerOneUnit() {
+        MockedRestClient rest = mockRestClient("""
+            {"result": {"data": {"data_detail": [
+              {"period": "2026-09-24", "currency_name_eng": "JAPAN : YEN (100 YEN) (JPY) ", "selling": "21.9999"},
+              {"period": "2026-09-25", "currency_name_eng": "JAPAN : YEN (100 YEN) (JPY) ", "selling": "21.6720"},
+              {"period": "2026-09-26", "selling": ""}]}}}
+            """);
+        FxRateRepository repo = mock(FxRateRepository.class);
+        BotFxFetchService service = serviceWithClock(repo, rest.client,
+            new MutableClock(Instant.parse("2026-09-27T12:00:00Z")), "fake-token");
+
+        BotFxFetchService.FxFetchResult result = service.fetchNow();
+
+        verify(repo).upsertFromBot("JPY", new BigDecimal("0.216720"), LocalDate.of(2026, 9, 25));
+        // The mock keeps every stored rate, so nothing may be reported as updated.
+        assertThat(result.updated()).isZero();
+        assertThat(result.asOf()).isEqualTo("2026-09-25");
+    }
+
+    @Test
+    void yenIsDividedByOneHundredEvenWhenBotStatesNoUnit() {
+        FxRateRepository repo = mock(FxRateRepository.class);
+        BotFxFetchService service = serviceWithClock(repo, mockRestClient(VALID_BOT_JSON).client,
+            new MutableClock(Instant.parse("2026-09-27T12:00:00Z")), "fake-token");
+
+        service.fetchNow();
+
+        verify(repo).upsertFromBot("JPY", new BigDecimal("0.365000"), LocalDate.of(2026, 9, 25));
+        verify(repo).upsertFromBot("USD", new BigDecimal("36.5000"), LocalDate.of(2026, 9, 25));
     }
 
     private BotFxFetchService serviceWithClock(FxRateRepository repo, RestClient restClient, Clock clock, String token) {
