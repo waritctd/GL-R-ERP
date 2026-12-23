@@ -8,8 +8,9 @@ export function formatThaiDate(value) {
   return `${date.getDate()} ${thaiMonths[date.getMonth()]} ${date.getFullYear() + 543}`;
 }
 
-// A d/m/20yy or 20yy-mm-dd that is not part of a longer run of digits or slashes.
-const NOTE_DATE = /(?<![\d/])(?:(\d{1,2})\/(\d{1,2})\/(20\d{2})|(20\d{2})-(\d{2})-(\d{2}))(?![\d/])/g;
+// A d/m/20yy or 20yy-mm-dd that is not part of a longer run of digits or slashes. The character before is captured, not a
+// lookbehind: Safari before 16.4 cannot parse one, and the whole bundle would fail to load.
+const NOTE_DATE = /(^|[^\d/])(?:(\d{1,2})\/(\d{1,2})\/(20\d{2})|(20\d{2})-(\d{2})-(\d{2}))(?![\d/])/g;
 
 /**
  * For the free-text "กำหนดวันที่ต้องการของ" note, on screen only: every complete CE date in it shows as a Thai date;
@@ -17,12 +18,12 @@ const NOTE_DATE = /(?<![\d/])(?:(\d{1,2})\/(\d{1,2})\/(20\d{2})|(20\d{2})-(\d{2}
  */
 export function formatDateNote(note) {
   if (!note) return note;
-  return note.replace(NOTE_DATE, (found, day, month, year, isoYear, isoMonth, isoDay) => {
+  return note.replace(NOTE_DATE, (found, before, day, month, year, isoYear, isoMonth, isoDay) => {
     const iso = `${year ?? isoYear}-${(month ?? isoMonth).padStart(2, '0')}-${(day ?? isoDay).padStart(2, '0')}`;
     const date = new Date(`${iso}T00:00:00Z`);
     // Rejects a day the month does not have, which Date would roll into the next one.
     if (Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== iso) return found;
-    return formatThaiDate(iso);
+    return before + formatThaiDate(iso);
   });
 }
 
