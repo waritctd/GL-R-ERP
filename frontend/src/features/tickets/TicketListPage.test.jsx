@@ -374,5 +374,15 @@ describe('TicketListPage', () => {
       expect(lastListArgs()).not.toHaveProperty('movementFrom');
       expect(lastListArgs()).not.toHaveProperty('movementTo');
     });
+
+    it('phone: the open filter sheet makes the page behind it inert', async () => {
+      window.matchMedia = (query) => ({ matches: true, media: query, addEventListener() {}, removeEventListener() {} });
+      const { container } = renderTicketListPage(salesUser, ['/tickets?inbox=0']);
+      const page = container.querySelector('.ticket-list-page');
+      expect(page.hasAttribute('inert')).toBe(false);
+      fireEvent.click(screen.getByRole('button', { name: /^ตัวกรอง/ }));
+      await screen.findByRole('dialog');
+      expect(page.hasAttribute('inert')).toBe(true);
+    });
   });
 });

@@ -1735,12 +1735,11 @@ export function PayrollPage({ user, showToast }) {
         {/* While the detail panel is an open overlay dialog (<1366px), the page behind the backdrop
             must be unreachable, not just dimmed, or Tab walks a keyboard/screen-reader user into
             content hidden only by z-index. `inert` removes the region from the accessibility tree
-            and tab order. `'' : undefined`, not a boolean: React 18 only renders the bare `inert`
-            attribute for a truthy STRING; `inert={true}` is dropped. */}
+            and tab order. Must be a boolean: React 19 drops an empty string. */}
         <div
           className="payroll-table-region mobile:hidden"
           style={{ '--payroll-table-columns': payrollGridColumns }}
-          inert={isOverlayPanel && detailOpen ? '' : undefined}
+          inert={isOverlayPanel && detailOpen}
         >
           <PayrollReconciliationAlert mismatches={payrollReconciliation.mismatches} />
           <DataTable

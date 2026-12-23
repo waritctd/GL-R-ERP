@@ -134,6 +134,15 @@ describe('PayrollPage adjustment inputs', () => {
     }
   });
 
+  it('below 1366px the open detail panel makes the table behind it inert', async () => {
+    window.matchMedia = (query) => ({ matches: false, media: query, addEventListener() {}, removeEventListener() {} });
+    const { container } = renderWithClient(<PayrollPage user={hrUser} showToast={vi.fn()} />);
+    const table = container.querySelector('.payroll-table-region');
+    fireEvent.click((await within(table).findAllByText(/พนักงาน ทดสอบ/))[0]);
+    await screen.findByRole('dialog');
+    expect(table.hasAttribute('inert')).toBe(true);
+  });
+
   it('allows clearing zero/default amounts and sends them as zeroes', async () => {
     renderWithClient(<PayrollPage user={hrUser} showToast={vi.fn()} />);
 
