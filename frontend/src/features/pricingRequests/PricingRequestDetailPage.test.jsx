@@ -661,6 +661,27 @@ describe('PricingRequestDetailPage Import factory-quote workflow', () => {
     expect((await screen.findByText(/CEO ตีกลับให้แก้ไข/)).parentElement.textContent).toContain('ระบุสเปกสินค้าไม่ครบ');
   });
 
+  // A legacy-shaped decision keeps the item table, whose import price reads the decision's costing.
+  it.each([
+    ['the costing\'s stored rate while the decision is open', 'DRAFT', '380.00/แผ่น'],
+    ['the FX list\'s rate once the decision is returned', 'RETURNED', '400.00/แผ่น'],
+  ])('CEO item table converts the import price at %s', async (_label, status, perPiece) => {
+    api.fxRates = { list: vi.fn().mockResolvedValue({ fxRates: [{ currency: 'EUR', rateToThb: 40 }] }) };
+    try {
+      api.pricingRequests.listPricingDecisions.mockResolvedValue({ items: [buildDecision({ status })] });
+      renderDetailPage({
+        user: ceoUser,
+        costings: [buildCosting({ id: 601, items: [{ id: 1, pricingRequestItemId: 1, rawCurrency: 'EUR', fxRate: 38 }] })],
+        factoryQuotes: [buildFactoryQuote({
+          items: [{ ...buildFactoryQuote().items[0], rawUnitPrice: 10, currency: 'EUR', sqmPerUnit: 0.36 }],
+        })],
+      });
+      await waitFor(() => expect(screen.getAllByTestId('pcr-import-price-1')[0].parentElement.textContent).toContain(perPiece));
+    } finally {
+      delete api.fxRates;
+    }
+  });
+
   it('unlocks the price grid once the factory is contacted (REQUESTED)', async () => {
     renderDetailPage({ user: importUser, factoryQuotes: [buildFactoryQuote({ status: 'REQUESTED' })] });
     await waitForLoaded();

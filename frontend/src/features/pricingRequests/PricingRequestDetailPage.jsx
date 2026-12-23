@@ -1935,6 +1935,10 @@ export function PricingRequestDetailPage({ user, showToast }) {
     const costing = costings.find((c) => c.id === currentDecision?.pricingCostingId);
     return new Map((costing?.items ?? []).map((ci) => [ci.id, ci]));
   }, [costings, currentDecision]);
+  // The costing line whose stored FX rate the read-only import price converts with. CEO view only (import
+  // keeps the plain rate its price grid shows), and not after a return: the next review recosts.
+  const importPriceCostingItem = (costingItem) => (
+    isCeo(user) && currentDecision?.status !== 'RETURNED' ? costingItem : undefined);
   const decisionSalesView = decisionSalesViewQuery.data;
   // Step 4: newest revision last (creation order) — the OPEN draft/ready-to-issue revision if one exists, else
   // the most recent (so a just-issued or just-cancelled quotation still shows).
@@ -2171,7 +2175,7 @@ export function PricingRequestDetailPage({ user, showToast }) {
       : ([item.brand, item.model].filter(Boolean).join(' ') || item.productDescription || '-');
     const factoryName = requestItem ? itemFactoryName(requestItem) : null;
     const importQuoteItem = requestItem ? importQuoteItemByRequestItem.get(requestItem.id) : null;
-    const importPriceThb = requestItem ? quotedPriceInThb(importQuoteItem, requestItem, fxRatesQuery.data, costingItem) : null;
+    const importPriceThb = requestItem ? quotedPriceInThb(importQuoteItem, requestItem, fxRatesQuery.data, importPriceCostingItem(costingItem)) : null;
     const productNode = requestItem ? (
       <>
         <span>{`โรงงาน (ที่ฝ่ายขายกรอก): ${requestItem.brand?.trim() || '—'}`}</span>
@@ -3536,9 +3540,8 @@ export function PricingRequestDetailPage({ user, showToast }) {
             // Import's own quoted price (the CURRENT factory quote's line for this item) — not the catalogue list price.
             // Absent until Import has typed a price.
             const importQuoteItem = importQuoteItemByRequestItem.get(item.id);
-            // Empty for roles that cannot read costings, which keeps them on the FX list's rate.
             const lineCostingItem = [...decisionCostingItems.values()].find((ci) => ci.pricingRequestItemId === item.id);
-            const importPriceThb = quotedPriceInThb(importQuoteItem, item, fxRatesQuery.data, lineCostingItem);
+            const importPriceThb = quotedPriceInThb(importQuoteItem, item, fxRatesQuery.data, importPriceCostingItem(lineCostingItem));
             const salesFactoryText = `โรงงาน (ที่ฝ่ายขายกรอก): ${salesBrandValue ?? '—'}`;
             const factoryMissing = !factoryName && item.stockSource == null;
             const assignedFactoryText = `โรงงานที่กำหนด (Import): ${factoryName ?? (item.stockSource != null ? '—' : 'ยังไม่ได้ระบุ')}`;
