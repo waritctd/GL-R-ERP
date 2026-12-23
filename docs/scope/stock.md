@@ -27,8 +27,8 @@ The ground every other feature here stands on. Each model has a quantity per pla
 - [ ] Build it: `/develop stock ledger and opening stock from Excel`
   - [ ] One model from ledger to screen: tables, writing a movement, reading it on a thin สต็อก page (AC-1 to AC-8, AC-12, AC-13)
   - [ ] Safe for other features: undo, and the tie to the catalogue (AC-1, AC-3, AC-14)
-  - [ ] The load on a test database: preview, confirm, load again. Needs the real Excel layout (AC-9 to AC-12)
-  - [ ] The real numbers, after the owner approves the preview (AC-9, AC-10)
+  - [ ] The load on a test database: preview, confirm, load again. The layout is in the spec (AC-9 to AC-12, AC-15)
+  - [ ] The real numbers, after the owner settles the places and the 4 shop sheets and approves the preview (AC-9, AC-10, AC-15)
 - [ ] Verify it: `/check verify stock ledger and opening stock from Excel`
 - [ ] Test it: `/test stock ledger and opening stock from Excel`
 

@@ -17,12 +17,14 @@ Several later features (53 to 64) change stock for different reasons, some at th
 
 The price catalogue cannot be the list of stock models. Each price import writes new `product_prices` rows with new ids and archives the old version. A code is also not unique there: the unique key is version, code, grade, size and surface.
 
-**Sources**: `docs/scope/stock.md`; boards SB01, SB02, SK02, SK17, SK19, SK20, SK21; "PRD 1 ระบบจองสต็อก" of 11 Dec 2569 (kept by the owner, not in this repository); owner answers of 2026-12-24.
+> ⚠️ The Excel and the boards use the same words for two different numbers. In the Excel, Stock ปัจจุบัน is what stands at the places **minus** what is reserved. On the boards and in PRD 1, Stock ปัจจุบัน is what really stands there, before reservations. The ledger holds the second one. If the load took the Excel's column, feature 55 would take every reservation off twice.
+
+**Sources**: `docs/scope/stock.md`; the Stock Excel dated 2026-11-15, read in place on 2026-12-24 (real data, kept out of this repository); boards SB01, SB02, SK02, SK17, SK19, SK20, SK21; "PRD 1 ระบบจองสต็อก" of 11 Dec 2569 (kept by the owner, not in this repository); owner answers of 2026-12-24.
 
 **Owner rulings, 2026-12-24, in this design session**:
 1. The admin loads the opening stock directly through a Claude session. There is no import screen and Sales Support uploads nothing. This replaces "Sales Support can load" in the scope, and agrees with PRD 1 section A.
 2. When goods leave and the portal shows less than that, always allow it and flag it. A place may go below zero.
-3. The owner supplies the Stock Excel so that the load follows its real layout.
+3. The owner supplied the Stock Excel, and the load follows its real layout.
 
 ## Requirements
 
@@ -40,12 +42,13 @@ The price catalogue cannot be the list of stock models. Each price import writes
 - **AC-6**: Goods may leave a place that shows less than that. The event is saved, the place shows its negative number, and the model carries the flag ยอดติดลบ until no place is below zero.
 - **AC-7**: Two changes to the same model at the same moment are both kept, and neither reads a stale quantity.
 - **AC-8**: Quantities are shown in แผ่น, with ตร.ม. and กล่อง from the model's own rates. A missing rate shows no converted number, never a guess.
-- **AC-9**: The load's preview writes nothing and lists per sheet: models matched, models to create, rows it cannot read, and the total per place against the Excel.
+- **AC-9**: The load's preview writes nothing and lists per sheet: models tied to the catalogue, models without a tie, rows added together, rows it cannot read, and the total per place against the Excel.
 - **AC-10**: Confirming writes everything or nothing. If the database has changed since the preview so that the result would differ, it stops and writes nothing.
 - **AC-11**: Loading the same file again writes no row. Loading a corrected file writes only the difference, and skips and reports any model that has already moved for another reason.
 - **AC-12**: Every loaded model is marked ยังไม่นับ until a count (feature 63) sets its count date.
 - **AC-13**: The seven roles of SB02 can read stock. `hr`, `qc` and `employee` get 403. No response holds a cost or price.
 - **AC-14**: A new price import does not break the tie between a stock model and the catalogue.
+- **AC-15**: The opening quantity comes from the place columns, before reservations. The preview proves it: for each row, places minus reserved equals the Excel's own Stock ปัจจุบัน, and every row that disagrees is listed.
 
 ## Options considered
 
@@ -76,7 +79,7 @@ Everything that moves stock goes through one service, `StockLedger`, in a new pa
 
 ## Rationale
 
-The file has about 1,300 models by the boards. At a few hundred ledger lines a day, summing with an index stays quick for years, so a second copy of the number buys nothing today and adds a way to be wrong.
+The Excel holds roughly ten times the 1,300 models the boards show, and many have no stock. At a few hundred ledger lines a day, summing with an index stays quick for years, so a second copy of the number buys nothing today and adds a way to be wrong.
 
 A stock model gets its own table because catalogue rows are replaced at each price import, and because PRD 1 (A3) wants models that have no price. The tie is by the catalogue's natural key, not by `price_id`.
 
@@ -93,10 +96,12 @@ The load is a tool, not a screen, by the owner's ruling. It is not a runner insi
 | Column | Type | Notes |
 |---|---|---|
 | `stock_model_id` | bigserial | primary key |
-| `brand` | text, required | the Excel sheet's brand |
-| `code` | text, required | full code, with its prefix |
-| `grade`, `size_label`, `surface` | text, required, default `''` | part of the identity |
-| `name`, `collection`, `color`, `look` | text, nullable | for search and filters |
+| `brand` | text, required | given per sheet in the mapping file |
+| `code` | text, required, default `''` | as the Excel writes it, trimmed. Empty when the Excel has none |
+| `size_label` | text, required, default `''` | for example `60x120` |
+| `grade`, `surface` | text, required, default `''` | the Excel has neither. Set only to keep apart two goods that share a code and size |
+| `name` | text, required | must not be empty when `code` is empty |
+| `collection`, `color`, `look` | text, nullable | for search and filters. Not in the Excel, filled from the matched catalogue row |
 | `pcs_per_sqm` | numeric(12,6), nullable, > 0 | แผ่น per ตร.ม. |
 | `pcs_per_box` | numeric(10,2), nullable, > 0 | แผ่น per กล่อง |
 | `catalog_factory_id` | FK `price_catalog.factories`, nullable | with the next line, the catalogue key |
@@ -104,9 +109,9 @@ The load is a tool, not a screen, by the owner's ruling. It is not a runner insi
 | `counted_at`, `counted_by` | nullable | null means ยังไม่นับ; written by feature 63 |
 | `created_by`, `created_at`, `archived_at` | | `archived_at` hides a model with no stock |
 
-Unique on upper cased and trimmed (`brand`, `code`, `grade`, `size_label`, `surface`). The catalogue key is unique where it is set.
+Two unique indexes, both on upper cased and trimmed text. With a code: (`brand`, `code`, `size_label`, `grade`, `surface`). With no code: (`brand`, `name`, `size_label`, `grade`, `surface`). The catalogue key is unique where it is set.
 
-`stock_place`: `stock_place_id`, `kind` (`WAREHOUSE`, `PORT`, `SHOP`), `name` (unique), `sort_order`, `archived_at`. The migration seeds no place. The load creates them, so no real shop name enters this repository.
+`stock_place`: `stock_place_id`, `kind` (`WAREHOUSE`, `PORT`, `SHOP`, `SHOWROOM`), `name` (unique), `sort_order`, `archived_at`. The migration seeds no place. The load creates them, so no real shop name enters this repository.
 
 `stock_event`, one per thing that happened
 
@@ -178,17 +183,45 @@ record Result(long stockModelId, long stockPlaceId, BigDecimal onHandAfter, bool
 2. **Confirm**. After the owner approves that exact report, the load file runs on the server as one transaction. It takes an advisory lock, works out the differences again, compares them with the preview's totals, and stops if they differ (AC-10).
 
 Rules:
-- The target per model and place is the Excel quantity. The row written is the target minus the model's existing `OPENING` rows at that place. Zero writes nothing.
+- The target per model and place is the sum of that place's column over the model's rows (see the layout below). The row written is the target minus the model's existing `OPENING` rows at that place. Zero writes nothing.
 - A model that has any event other than `OPENING` is skipped and reported. After go live, corrections are adjustments or counts (PRD 1, A7).
 - A model found in an earlier load but missing from the new file is reported and left alone.
-- Matching: brand and full code first. If more than one model or catalogue row fits, grade, size and surface decide. If that still leaves two, the row is an error for the admin, never a guess.
-- A code in the Excel but not in the catalogue becomes a model with no catalogue key (PRD 1, A3).
-- Any unreadable row blocks confirm until it is fixed or named in the admin's skip list.
-- One `OPENING` event per run, `request_key` = `opening:` plus the SHA-256 of the file and the skip list. `created_by` is the admin's employee id, given on the command line.
+- Tying to the catalogue: inside the brand's factory, compare the code as written, then without the 4 digit prefix on either side. If more than one row fits, size decides. If that still leaves two, the model gets no tie and is listed. Never a guess.
+- A code in the Excel but not in the catalogue becomes a model with no catalogue key (PRD 1, A3). A missing tie never blocks the load.
+- Any unreadable row blocks confirm until it is fixed in the Excel or answered in the **decisions file**. That file holds the admin's answers: rows to skip, rows to keep apart, a rate to use, a catalogue row to tie.
+- One `OPENING` event per run, `request_key` = `opening:` plus the SHA-256 of the Excel, the mapping file and the decisions file. `created_by` is the admin's employee id, given on the command line.
 - The reservation columns are counted in the report, not saved. Feature 55 loads them from the same file.
 - After confirm, the script compares the Excel with the database again per sheet.
 
-**Load format: ASSUMED.** Known from PRD 1 only: 32 sheets, one per brand; 4 more sheets of goods at shops; codes without their 4 digit prefix, which stands in the sheet's header; columns Pcs/sqm and Pcs/Box; quantities for the warehouse and the port; reservations as extra columns, black text with an IR and purple without. Column names and positions are not known. They live in one mapping file outside the code's logic. Build milestone 3 does not start until this block is replaced by the real layout.
+**The Excel layout** (read from the real file; described by meaning only, every example is made up):
+
+One workbook, 32 sheets, all visible: 28 brand sheets and 4 shop sheets. Row 1 is the heading and data starts at row 2. Columns stand in different positions on each sheet, so a column is found by its heading and its order, never by its letter. The order is the same everywhere:
+
+| Order | Meaning | What to know | Use |
+|---|---|---|---|
+| 1 | Code | Heading is empty or รหัส. Some sheets have it one column later, one sheet has none. Some cells are empty | identity |
+| 2 | Name | The heading is the brand with its 4 digit account numbers, sometimes several. The cell often ends with a shade or lot mark, for example `SAMPLE STONE GREY #A12` | name |
+| 3 | Size | text, `60x120` | identity |
+| 4 | Reservations, none to about 100 columns | one column per reservation, the heading holds the IR, customer and rep | feature 55 |
+| 5 | ยอดรวมจอง | sum of the reservations | the check |
+| 6 | Places, 1 to 7 columns | one column per place, แผ่น | **the opening quantity** |
+| 7 | Stock ปัจจุบัน | places minus ยอดรวมจอง, may be negative | the check, never loaded |
+| 8 | Goods on order | heading holds an order or invoice number | not loaded, feature 59 |
+| 9 | Free after arrival | formula | not loaded |
+| 10 | Pcs/sqm (or แผ่น/ตร.ม.), sqm, Pcs/Box, box/pallet | Pcs/Box is missing on about a third of the rows with stock | the two rates |
+| 11 | Received, returned, moved, broken, cut, lent, issued | free text with document numbers | not loaded, it is history |
+
+Reading rules:
+- **Mapping file**: one entry per sheet gives the brand, the factory, and for each place heading its `stock_place`. It holds real names, so it stays outside this repository with the Excel. The repository holds only a made up sample. A sheet or a place heading that is not in it blocks confirm. A few needed columns have no heading at all, so the entry names those by their position between two known headings.
+- **Places**: one place is spelled many ways and can fill two columns of the same sheet. Columns mapped to the same place are added.
+- **One model** is one brand, code and size. Rows that share them differ by shade or lot, so their quantities are added, since PRD 1 leaves lots for PRD 2. The model keeps the name shared by its rows, without the shade mark. The preview lists every group with the original names, those with stock first, and the admin may keep rows apart.
+- **No code**: brand, full name and size identify the model.
+- **Size** is compared without spaces or case, and `×` and `*` count as `x`. An empty size is allowed and listed.
+- **Rows with no stock** still become models, with no ledger row, so that later receipts have something to point at.
+- **The last row** with neither code nor name is the sheet's total. It is not loaded, only compared. Any other row like that with a quantity is unreadable.
+- **Quantities** are read as saved values. The place columns are added by the script, because a few sheets have a wrong or missing formula in Stock ปัจจุบัน. An empty cell is 0. Text or an error value in a place cell is unreadable. More than 2 decimals is unreadable. A negative place is loaded as it is and flagged.
+- **Rates**: if a model's rows disagree, the rate is left empty and listed until the decisions file picks one. A Pcs/sqm more than 5 percent away from the size is kept, with a warning.
+- **The 4 shop sheets** list goods under a shop's name, but their place columns are our own warehouses. They do not say how much stands at the shop. They are skipped until the owner explains them (see Follow-up).
 
 **API surface**:
 
@@ -212,7 +245,10 @@ There is no write endpoint in this feature. Feature 54 adds filters and sorting 
 | History | quantity after | running sum per model and place, in `stock_movement_id` order |
 | History | who | `hr.employee` name of `created_by` |
 | Post | today | `Asia/Bangkok` clock on the server |
-| Load | target quantities, rates, attributes | the Excel, by the mapping file |
+| Load | target quantities | the place columns, by the mapping file |
+| Load | rates | the Excel, then the decisions file, then the catalogue |
+| Load | brand, factory, places | the mapping file |
+| Load | collection, color, look | the matched catalogue row, else empty |
 | Load | who | employee id given by the admin |
 
 **Key invariants**:
@@ -240,6 +276,7 @@ The history shows staff names to all readers. PRD 1 already shows every adjustme
 - The same key twice moves once; different lines give 409; a second reversal is refused, verifies **AC-3**, **AC-4**
 - A loan larger than the place holds is saved and flagged, verifies **AC-6**
 - Load, load again, load a corrected file, load after a loan, verifies **AC-10**, **AC-11**
+- A made up workbook with moved columns, two columns for one place, a shared code with two shades, a row with no code, reservations and a total row; the opening equals the place columns, verifies **AC-9**, **AC-15**
 - Import a new price version; the model still finds its price row, verifies **AC-14**
 - `hr`, `qc` and `employee` get 403, verifies **AC-13**
 
@@ -259,13 +296,13 @@ Tracer Bullet: a thin thread to the screen first, then the load, then the real n
 7. Catalogue key and the lookup from a งาน line to a stock model, satisfies **AC-14**
 8. Correct the comment on `StockReservationRequest` that rules a ledger out, satisfies **AC-1**
 
-**Milestone 3: the load, on a test database** (needs the real layout)
-9. Replace the assumed format above, then write the mapping and the reader, satisfies **AC-9**
-10. Preview report, satisfies **AC-9**
+**Milestone 3: the load, on a test database**
+9. The reader, a made up sample workbook and a sample mapping file; the real mapping file is written outside the repository, satisfies **AC-9**, **AC-15**
+10. Preview report, satisfies **AC-9**, **AC-15**
 11. Confirm step, with lock, recheck, difference rule and check after, satisfies **AC-10**, **AC-11**, **AC-12**
 
-**Milestone 4: the real numbers**
-12. Preview against production data, owner approval of that exact report, confirm, check per sheet, satisfies **AC-9**, **AC-10**
+**Milestone 4: the real numbers** (needs the owner's answers on places and shop sheets, and a fresh Excel)
+12. Preview against production data, owner approval of that exact report, confirm, check per sheet, satisfies **AC-9**, **AC-10**, **AC-15**
 
 ## Consequences
 
@@ -277,6 +314,8 @@ Tracer Bullet: a thin thread to the screen first, then the load, then the real n
 - Stock may be negative, by ruling. It never blocks the warehouse, but a wrong number can stay until someone corrects it.
 - The load needs a technical person each time. That is accepted, since it is meant to run once.
 - The load writes `OPENING` rows by SQL, outside `StockLedger`. The table checks protect it, and no other type may do this.
+- Shades are added together, so the portal alone cannot say how many แผ่น share one shade. The Excel stays the only record of that until PRD 2.
+- Until feature 55 is live, the portal shows a higher Stock ปัจจุบัน than the Excel for every reserved model. That is correct, and people must be told.
 - A wrong event stays visible for ever, next to its reversal.
 
 **Neutral**:
@@ -286,7 +325,10 @@ Tracer Bullet: a thin thread to the screen first, then the load, then the real n
 
 ## Follow-up
 
-- [ ] Replace the assumed load format with the real layout of the Stock Excel (blocks milestone 3)
+- [ ] Owner: confirm which place headings are the same place, and which are still in use. The file has more places than PRD 1 names, and the port is empty (blocks milestone 4)
+- [ ] Owner: what the 4 shop sheets mean, and where the quantity standing at each shop is kept (blocks the shop part of milestone 4, and feature 62)
+- [ ] Owner: confirm that shades are added into one model. If not, lots must come into the ledger before the load
+- [ ] Owner: whether sample stock and showroom pieces count as free to sell. The load gives them their own places, so feature 55 can decide
 - [ ] Feature 55 loads the old reservations before ขายได้ is shown to sales
 - [ ] Feature 55 defines ขายได้ when on hand is negative. Recommended: show 0, with the ยอดติดลบ flag
 - [ ] Feature 62 keeps SK21's rule that a shop's sale never exceeds what it holds, unless the owner says the "always allow" ruling covers it
