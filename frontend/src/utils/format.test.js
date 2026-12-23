@@ -220,13 +220,17 @@ describe('displayRole', () => {
 });
 
 describe('formatDateNote', () => {
-  it('shows a note that is only a date as a Thai date', () => {
+  it('shows every complete date in the note as a Thai date and keeps the other text', () => {
     expect(formatDateNote('09/12/2026')).toBe('9 ธ.ค. 2569');
     expect(formatDateNote('2026-12-09')).toBe('9 ธ.ค. 2569');
+    expect(formatDateNote('ภายใน 09/12/2026')).toBe('ภายใน 9 ธ.ค. 2569');
+    expect(formatDateNote('ลูกค้าต้องการของ 9/12/2026')).toBe('ลูกค้าต้องการของ 9 ธ.ค. 2569');
+    expect(formatDateNote('ลูกค้าต้องการของ 2026-12-09')).toBe('ลูกค้าต้องการของ 9 ธ.ค. 2569');
+    expect(formatDateNote('09/12/2026-15/12/2026')).toBe('9 ธ.ค. 2569-15 ธ.ค. 2569');
   });
 
-  it('leaves every other note as typed', () => {
-    for (const note of ['Within 21/5/26', '09/12/2569', '31/02/2026', 'ภายใน 09/12/2026', '', null]) {
+  it('leaves everything that is not a complete valid CE date as typed', () => {
+    for (const note of ['Within 21/5/26', '09/12/2569', '31/02/2026', 'QN60-90 วัน มัดจำ 01/12/26', '109/12/2026', '09/12/20261', '', null]) {
       expect(formatDateNote(note)).toBe(note);
     }
   });

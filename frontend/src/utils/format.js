@@ -8,19 +8,22 @@ export function formatThaiDate(value) {
   return `${date.getDate()} ${thaiMonths[date.getMonth()]} ${date.getFullYear() + 543}`;
 }
 
+// A d/m/20yy or 20yy-mm-dd that is not part of a longer run of digits or slashes.
+const NOTE_DATE = /(?<![\d/])(?:(\d{1,2})\/(\d{1,2})\/(20\d{2})|(20\d{2})-(\d{2})-(\d{2}))(?![\d/])/g;
+
 /**
- * For the free-text "กำหนดวันที่ต้องการของ" note, on screen only: a note that is nothing but one CE date
- * (day/month/year, or ISO) shows as a Thai date; anything else is returned as typed.
+ * For the free-text "กำหนดวันที่ต้องการของ" note, on screen only: every complete CE date in it shows as a Thai date;
+ * all other text is returned as typed.
  */
 export function formatDateNote(note) {
-  const text = (note ?? '').trim();
-  const dmy = /^(\d{1,2})\/(\d{1,2})\/(20\d{2})$/.exec(text);
-  const iso = dmy ? `${dmy[3]}-${dmy[2].padStart(2, '0')}-${dmy[1].padStart(2, '0')}` : text;
-  if (!/^20\d{2}-\d{2}-\d{2}$/.test(iso)) return note;
-  const date = new Date(`${iso}T00:00:00Z`);
-  // Rejects a day the month does not have, which Date would roll into the next one.
-  if (Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== iso) return note;
-  return formatThaiDate(iso);
+  if (!note) return note;
+  return note.replace(NOTE_DATE, (found, day, month, year, isoYear, isoMonth, isoDay) => {
+    const iso = `${year ?? isoYear}-${(month ?? isoMonth).padStart(2, '0')}-${(day ?? isoDay).padStart(2, '0')}`;
+    const date = new Date(`${iso}T00:00:00Z`);
+    // Rejects a day the month does not have, which Date would roll into the next one.
+    if (Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== iso) return found;
+    return formatThaiDate(iso);
+  });
 }
 
 /** "21 ธ.ค. 2569 10:42", in Bangkok time. */
