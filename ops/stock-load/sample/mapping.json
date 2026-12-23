@@ -1,0 +1,30 @@
+{
+  "places": {
+    "โกดังตัวอย่าง ก": "WAREHOUSE",
+    "โกดังตัวอย่าง ข": "WAREHOUSE",
+    "ยังไม่ระบุที่เก็บ": "WAREHOUSE"
+  },
+  "sheets": {
+    "AURORA (S)": {
+      "brand": "Aurora",
+      "factory": "Aurora Factory",
+      "places": {
+        "STOCK โกดัง ก": "โกดังตัวอย่าง ก",
+        "โกดัง ก (ชั้น 2)": "โกดังตัวอย่าง ก",
+        "โกดัง ข": "โกดังตัวอย่าง ข"
+      }
+    },
+    "LUMEN": {
+      "brand": "Lumen",
+      "factory": "Lumen Factory",
+      "places": {"โกดัง ข": "โกดังตัวอย่าง ข"},
+      "unnamed_places": [{"after": "โกดัง ข", "before": "Stok ปัจจุบัน", "place": "ยังไม่ระบุที่เก็บ"}],
+      "pcs_per_sqm": {"after": "Free after arrival", "before": "ตร.ม"}
+    },
+    "ร้านตัวอย่าง": {
+      "brand": "ร้านตัวอย่าง",
+      "factory": null,
+      "places": {"โกดัง ก": "โกดังตัวอย่าง ก"}
+    }
+  }
+}
