@@ -15,6 +15,12 @@ updates:
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
+    groups:
+      # react-dom requires the matching react version, so they must move together
+      react:
+        patterns:
+          - "react"
+          - "react-dom"
 
   - package-ecosystem: github-actions
     directory: /

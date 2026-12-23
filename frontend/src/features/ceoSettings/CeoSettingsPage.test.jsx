@@ -12,6 +12,7 @@ vi.mock('../../api/index.js', () => ({
     fxRates: {
       list: vi.fn(),
       upsert: vi.fn(),
+      updateMargin: vi.fn(),
       fetchNow: vi.fn(),
     },
     priceCalcConfigs: {
@@ -88,6 +89,7 @@ describe('CeoSettingsPage', () => {
         { currency: 'USD', rateToThb: 36.5, effectiveDate: '2026-07-16', source: 'BOT' },
       ],
     });
+    api.fxRates.updateMargin.mockResolvedValue({});
     api.fxRates.upsert.mockResolvedValue({ fxRate: { currency: 'USD', rateToThb: 37 } });
     api.priceCalcConfigs.list.mockResolvedValue({
       configs: [{
@@ -122,6 +124,33 @@ describe('CeoSettingsPage', () => {
     expect(error.getAttribute('role')).toBe('alert');
     expect(input.getAttribute('aria-invalid')).toBe('true');
     expect(input.getAttribute('aria-describedby')).toBe(error.id);
+    expect(api.fxRates.upsert).not.toHaveBeenCalled();
+  });
+
+  it('shows the rate with its margin, previews while typing, refuses over 20% and saves the percent as typed', async () => {
+    api.fxRates.list.mockResolvedValue({
+      fxRates: [
+        { currency: 'USD', rateToThb: 34.3259, effectiveDate: '2026-12-22', source: 'BOT', marginPct: 2 },
+        // A hand-typed rate is final: its margin waits.
+        { currency: 'EUR', rateToThb: 40, effectiveDate: '2026-12-24', source: 'MANUAL', marginPct: 8.6 },
+      ],
+    });
+    renderCeoSettingsPage();
+
+    expect((await screen.findByTestId('fx-costing-rate-USD')).textContent).toBe('35.0124');
+    expect(screen.getByTestId('fx-costing-rate-EUR').textContent).toBe('40.0000');
+    expect(screen.getByText('พักไว้')).not.toBeNull();
+
+    fireEvent.click(screen.getAllByRole('button', { name: 'ตั้งส่วนเผื่อ' })[0]);
+    const input = screen.getByLabelText('ส่วนเผื่อ (%) USD');
+    fireEvent.change(input, { target: { value: '167' } });
+    expect(screen.getByRole('alert').textContent).toBe('ใส่ได้ 0 ถึง 20%');
+    expect(screen.getByRole('button', { name: 'บันทึก' }).disabled).toBe(true);
+
+    fireEvent.change(input, { target: { value: '2.5' } });
+    expect(screen.getByTestId('fx-costing-rate-USD').textContent).toBe('35.1840');
+    fireEvent.click(screen.getByRole('button', { name: 'บันทึก' }));
+    await waitFor(() => expect(api.fxRates.updateMargin).toHaveBeenCalledWith('USD', { marginPct: 2.5 }));
     expect(api.fxRates.upsert).not.toHaveBeenCalled();
   });
 

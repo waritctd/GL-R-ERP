@@ -85,6 +85,9 @@ export function landedCostBreakdown({ costingItem, formulaConfig, marginFraction
     rawCurrency: costingItem.rawCurrency,
     rawUnit: costingItem.rawUnit,
     fxRate: num(costingItem.fxRate),
+    // The BOT rate and the CEO's margin inside fxRate; absent on costings written before 2026-12-24.
+    fxBaseRate: num(snap.fxBaseRate),
+    fxMarginPct: num(snap.fxMarginPct),
     sqmPerPiece: num(costingItem.sqmPerUnit),
     goodsPerPiece,
     pieces,

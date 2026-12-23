@@ -1024,9 +1024,9 @@ export function TicketListPage({ user, showToast, viewSwitch = null }) {
     <div
       className="grid w-full grid-cols-1 gap-[18px] min-w-0 max-w-page ticket-list-page"
       // `inert` removes the page behind the sheet from focus order, pointer hit-testing and the
-      // accessibility tree. React 18 has no boolean-prop support for it, so the empty string emits
-      // the bare HTML attribute; aria-hidden covers browsers without inert.
-      {...(mobileSheetOpen ? { inert: '', 'aria-hidden': 'true' } : {})}
+      // accessibility tree. Must be a boolean: React 19 drops an empty string. aria-hidden covers
+      // browsers without inert.
+      {...(mobileSheetOpen ? { inert: true, 'aria-hidden': 'true' } : {})}
     >
       <SalesTabs role={user.role} salesSupport={isSalesSupport(user)} />
       <PageHeader

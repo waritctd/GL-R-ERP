@@ -305,7 +305,9 @@ export function CostCalculation({ row, priceMode }) {
       <h4 className="m-0 flex flex-wrap items-baseline justify-between gap-2 text-sm">
         <span>การคำนวณต้นทุน (ตามสูตร)</span>
         <span className="text-xs font-normal text-text-muted">
-          {[b.fxRate != null ? `อัตราแลกเปลี่ยน ${nf(b.fxRate)}` : null, fxDate ? `ณ ${formatThaiDate(fxDate)}` : null,
+          {[b.fxRate != null
+            ? `อัตราแลกเปลี่ยน ${nf(b.fxRate)}${b.fxMarginPct > 0 ? ` (ธปท. ${nf(b.fxBaseRate)} + เผื่อ ${nf(b.fxMarginPct)}%)` : ''}`
+            : null, fxDate ? `ณ ${formatThaiDate(fxDate)}` : null,
             row.costingItem?.calculationConfigVersion != null ? `สูตรเวอร์ชัน ${row.costingItem.calculationConfigVersion}` : null]
             .filter(Boolean).join(' · ')}
         </span>

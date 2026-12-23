@@ -484,6 +484,7 @@ export const API_ROUTES = {
   fxRates: {
     list: '/api/fx-rates',
     upsert: (currency) => `/api/fx-rates/${currency}`,
+    updateMargin: (currency) => `/api/fx-rates/${currency}/margin`,
     fetchNow: '/api/fx-rates/fetch-now',
   },
   priceCalcConfigs: {

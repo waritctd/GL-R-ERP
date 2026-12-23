@@ -68,6 +68,6 @@ class FxResolverTest {
     }
 
     private FxRateDto fxRate(String currency, String source, LocalDate effectiveDate, Instant fetchedAt) {
-        return new FxRateDto(1L, currency, new BigDecimal("38.5000"), effectiveDate, Instant.now(), source, fetchedAt);
+        return new FxRateDto(1L, currency, new BigDecimal("38.5000"), effectiveDate, Instant.now(), source, fetchedAt, null);
     }
 }

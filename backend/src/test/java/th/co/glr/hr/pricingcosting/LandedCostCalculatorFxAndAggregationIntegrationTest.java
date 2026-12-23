@@ -122,6 +122,8 @@ class LandedCostCalculatorFxAndAggregationIntegrationTest extends AbstractPostgr
     @Test
     void manualEurRate_reachesStartReview_andDecisionAndCostingRecordFxSourceManual() {
         seedManualFxRate("EUR", new BigDecimal("38.5000"), LocalDate.now());
+        // A hand-typed rate is final: a margin on file must not be added to it.
+        new FxRateRepository(jdbc).updateMargin("EUR", new BigDecimal("5"), ceoUserId);
 
         long pricingRequestId = singleItemReadyForReview("FX Manual Factory", "EUR");
 
@@ -142,6 +144,33 @@ class LandedCostCalculatorFxAndAggregationIntegrationTest extends AbstractPostgr
                 + "reasoning depends on, so it must be asserted, not believed")
             .isEqualTo("MANUAL");
         assertThat(costingItem.fxRate()).isEqualByComparingTo("38.5000");
+    }
+
+    /** The margin raises the cost and must never reach the selling side: the decision divides by its rate, so a margin
+     * there would make the customer's EUR price lower. */
+    @Test
+    void botRateMargin_raisesTheCostingRateOnly_andTheDecisionKeepsThePlainRate() {
+        FxRateRepository rates = new FxRateRepository(jdbc);
+        jdbc.update("DELETE FROM sales.fx_rates WHERE currency = 'EUR'", java.util.Map.of());
+        rates.upsertFromBot("EUR", new BigDecimal("36.8261"), LocalDate.now().minusDays(1));
+        rates.updateMargin("EUR", new BigDecimal("8.6"), ceoUserId);
+        // The next day's fetch replaces the rate and keeps the margin.
+        rates.upsertFromBot("EUR", new BigDecimal("36.9000"), LocalDate.now());
+
+        long pricingRequestId = singleItemReadyForReview("FX Margin Factory", "EUR");
+        PricingDecisionDto decision = decisionService.startReview(pricingRequestId,
+            new StartPricingDecisionRequest(new BigDecimal("0.20"), "EUR", null, UUID.randomUUID().toString()),
+            ceoActor);
+
+        assertThat(decision.fxRateUsed()).isEqualByComparingTo("36.9000");
+        PricingCostingItemDto item = costingRepository.find(decision.pricingCostingId())
+            .orElseThrow().items().get(0);
+        assertThat(item.fxRate()).isEqualByComparingTo("40.073400");
+        assertThat(item.goodsCostThb())
+            .isEqualByComparingTo(item.rawUnitPrice().multiply(new BigDecimal("40.0734")).setScale(4, java.math.RoundingMode.HALF_UP));
+        assertThat(jdbc.queryForObject("SELECT margin_updated_by FROM sales.fx_rates WHERE currency = 'EUR'",
+            java.util.Map.of(), Long.class)).isEqualTo(ceoUserId);
+        assertThat(item.calculationSnapshot().toString()).contains("fxBaseRate", "36.900000", "fxMarginPct", "8.60");
     }
 
     // P1a: every missing-factor problem across every item is reported together, in one 422

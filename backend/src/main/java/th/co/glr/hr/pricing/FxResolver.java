@@ -70,7 +70,7 @@ public final class FxResolver {
         String currency = firstText(currencyValue, "THB").toUpperCase();
         if ("THB".equals(currency)) {
             return fxRates.findByCurrency("THB")
-                .orElseGet(() -> new FxRateDto(0L, "THB", ONE, LocalDate.now(), null, "THB", null));
+                .orElseGet(() -> new FxRateDto(0L, "THB", ONE, LocalDate.now(), null, "THB", null, null));
         }
         FxRateDto rate = fxRates.findByCurrency(currency)
             .orElseThrow(() -> new ApiException(HttpStatus.UNPROCESSABLE_CONTENT,

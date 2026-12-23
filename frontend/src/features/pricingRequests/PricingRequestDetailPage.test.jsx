@@ -1830,9 +1830,11 @@ describe('CEO pricing workspace redesign — new-form decision, CEO view', () =>
           containerSqm: '450', itemContainerUnits: '0.666667', freightGroupContainerUnits: '1.041667',
           shipmentContainerUnits: '1.041667', freightRoundUpAboveSqm: '600', freightFullContainers: '1', freightRemainderSqm: '33.33',
           clearanceFullContainers: '1', clearanceRemainderSqm: '33.33',
+          fxBaseRate: '36.8261', fxMarginPct: '8.60',
         });
         await waitFor(() => expect(calc.textContent).toContain('160,000.00 × 0.666667 ÷ 1.041667 ตู้ (64%)'));
         const text = calc.textContent;
+        expect(text).toContain('อัตราแลกเปลี่ยน 37.9944 (ธปท. 36.8261 + เผื่อ 8.6%)');
         expect(text).toContain('28,000.00 × 0.666667 ÷ 1.041667 ตู้ (64%)');
         expect(text).toContain('1 ตู้ + 33.33 ตร.ม. · ความจุ 450 ตร.ม./ตู้ · เศษเกิน 600 ตร.ม. ปัดเป็นตู้เต็ม · แบ่งตามพื้นที่ในตู้');
         expect(text).not.toContain('แบ่งตาม ตร.ม. กับรายการอื่นในตู้เดียวกัน');
