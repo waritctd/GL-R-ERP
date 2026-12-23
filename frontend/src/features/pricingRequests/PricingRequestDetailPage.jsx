@@ -2171,7 +2171,7 @@ export function PricingRequestDetailPage({ user, showToast }) {
       : ([item.brand, item.model].filter(Boolean).join(' ') || item.productDescription || '-');
     const factoryName = requestItem ? itemFactoryName(requestItem) : null;
     const importQuoteItem = requestItem ? importQuoteItemByRequestItem.get(requestItem.id) : null;
-    const importPriceThb = requestItem ? quotedPriceInThb(importQuoteItem, requestItem, fxRatesQuery.data) : null;
+    const importPriceThb = requestItem ? quotedPriceInThb(importQuoteItem, requestItem, fxRatesQuery.data, costingItem) : null;
     const productNode = requestItem ? (
       <>
         <span>{`โรงงาน (ที่ฝ่ายขายกรอก): ${requestItem.brand?.trim() || '—'}`}</span>
@@ -3536,7 +3536,9 @@ export function PricingRequestDetailPage({ user, showToast }) {
             // Import's own quoted price (the CURRENT factory quote's line for this item) — not the catalogue list price.
             // Absent until Import has typed a price.
             const importQuoteItem = importQuoteItemByRequestItem.get(item.id);
-            const importPriceThb = quotedPriceInThb(importQuoteItem, item, fxRatesQuery.data);
+            // Empty for roles that cannot read costings, which keeps them on the FX list's rate.
+            const lineCostingItem = [...decisionCostingItems.values()].find((ci) => ci.pricingRequestItemId === item.id);
+            const importPriceThb = quotedPriceInThb(importQuoteItem, item, fxRatesQuery.data, lineCostingItem);
             const salesFactoryText = `โรงงาน (ที่ฝ่ายขายกรอก): ${salesBrandValue ?? '—'}`;
             const factoryMissing = !factoryName && item.stockSource == null;
             const assignedFactoryText = `โรงงานที่กำหนด (Import): ${factoryName ?? (item.stockSource != null ? '—' : 'ยังไม่ได้ระบุ')}`;

@@ -1816,6 +1816,9 @@ describe('CEO pricing workspace redesign — new-form decision, CEO view', () =>
         priceMode: 'SPECIAL_SQM',
         items: [nfItem({ pricingCostingItemId: 1, proposedMarginPct: 0.3, frozenLandedCostPerRequestedUnitThb: 14.1544 })],
         costings: [buildCosting({ id: 601, items: [costingItem] })],
+        factoryQuotes: [buildFactoryQuote({
+          items: [{ ...buildFactoryQuote().items[0], rawUnitPrice: 10, currency: 'EUR', sqmPerUnit: 0.36 }],
+        })],
       });
       await waitFor(() => expect(api.pricingFormulaConfig.get).toHaveBeenCalled());
       fireEvent.click(ceoTable().getByRole('button', { name: 'รายละเอียด SCG A1' }));
@@ -1834,6 +1837,8 @@ describe('CEO pricing workspace redesign — new-form decision, CEO view', () =>
         });
         await waitFor(() => expect(calc.textContent).toContain('160,000.00 × 0.666667 ÷ 1.041667 ตู้ (64%)'));
         const text = calc.textContent;
+        // ราคาจากฝ่ายนำเข้า converts with that same stored rate (10 EUR/แผ่น), not the FX list's.
+        expect(screen.getAllByTestId('pcr-import-thb-1')[0].textContent).toContain('379.94/แผ่น');
         expect(text).toContain('อัตราแลกเปลี่ยน 37.9944 (ธปท. 36.8261 + เผื่อ 8.6%)');
         expect(text).toContain('28,000.00 × 0.666667 ÷ 1.041667 ตู้ (64%)');
         expect(text).toContain('1 ตู้ + 33.33 ตร.ม. · ความจุ 450 ตร.ม./ตู้ · เศษเกิน 600 ตร.ม. ปัดเป็นตู้เต็ม · แบ่งตามพื้นที่ในตู้');
