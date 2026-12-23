@@ -661,6 +661,27 @@ describe('PricingRequestDetailPage Import factory-quote workflow', () => {
     expect((await screen.findByText(/CEO ตีกลับให้แก้ไข/)).parentElement.textContent).toContain('ระบุสเปกสินค้าไม่ครบ');
   });
 
+  // A legacy-shaped decision keeps the item table, whose import price reads the decision's costing.
+  it.each([
+    ['the costing\'s stored rate while the decision is open', 'DRAFT', '380.00/แผ่น'],
+    ['the FX list\'s rate once the decision is returned', 'RETURNED', '400.00/แผ่น'],
+  ])('CEO item table converts the import price at %s', async (_label, status, perPiece) => {
+    api.fxRates = { list: vi.fn().mockResolvedValue({ fxRates: [{ currency: 'EUR', rateToThb: 40 }] }) };
+    try {
+      api.pricingRequests.listPricingDecisions.mockResolvedValue({ items: [buildDecision({ status })] });
+      renderDetailPage({
+        user: ceoUser,
+        costings: [buildCosting({ id: 601, items: [{ id: 1, pricingRequestItemId: 1, rawCurrency: 'EUR', fxRate: 38 }] })],
+        factoryQuotes: [buildFactoryQuote({
+          items: [{ ...buildFactoryQuote().items[0], rawUnitPrice: 10, currency: 'EUR', sqmPerUnit: 0.36 }],
+        })],
+      });
+      await waitFor(() => expect(screen.getAllByTestId('pcr-import-price-1')[0].parentElement.textContent).toContain(perPiece));
+    } finally {
+      delete api.fxRates;
+    }
+  });
+
   it('unlocks the price grid once the factory is contacted (REQUESTED)', async () => {
     renderDetailPage({ user: importUser, factoryQuotes: [buildFactoryQuote({ status: 'REQUESTED' })] });
     await waitForLoaded();
@@ -1816,6 +1837,9 @@ describe('CEO pricing workspace redesign — new-form decision, CEO view', () =>
         priceMode: 'SPECIAL_SQM',
         items: [nfItem({ pricingCostingItemId: 1, proposedMarginPct: 0.3, frozenLandedCostPerRequestedUnitThb: 14.1544 })],
         costings: [buildCosting({ id: 601, items: [costingItem] })],
+        factoryQuotes: [buildFactoryQuote({
+          items: [{ ...buildFactoryQuote().items[0], rawUnitPrice: 10, currency: 'EUR', sqmPerUnit: 0.36 }],
+        })],
       });
       await waitFor(() => expect(api.pricingFormulaConfig.get).toHaveBeenCalled());
       fireEvent.click(ceoTable().getByRole('button', { name: 'รายละเอียด SCG A1' }));
@@ -1834,6 +1858,8 @@ describe('CEO pricing workspace redesign — new-form decision, CEO view', () =>
         });
         await waitFor(() => expect(calc.textContent).toContain('160,000.00 × 0.666667 ÷ 1.041667 ตู้ (64%)'));
         const text = calc.textContent;
+        // ราคาจากฝ่ายนำเข้า converts with that same stored rate (10 EUR/แผ่น), not the FX list's.
+        expect(screen.getAllByTestId('pcr-import-thb-1')[0].textContent).toContain('379.94/แผ่น');
         expect(text).toContain('อัตราแลกเปลี่ยน 37.9944 (ธปท. 36.8261 + เผื่อ 8.6%)');
         expect(text).toContain('28,000.00 × 0.666667 ÷ 1.041667 ตู้ (64%)');
         expect(text).toContain('1 ตู้ + 33.33 ตร.ม. · ความจุ 450 ตร.ม./ตู้ · เศษเกิน 600 ตร.ม. ปัดเป็นตู้เต็ม · แบ่งตามพื้นที่ในตู้');

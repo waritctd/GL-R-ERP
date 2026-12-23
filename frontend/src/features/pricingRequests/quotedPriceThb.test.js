@@ -32,6 +32,16 @@ describe('quotedPriceInThb', () => {
     expect(r.total).toBeCloseTo(20000); // 5 แผ่น
   });
 
+  it('converts with the costing item\'s stored rate (CEO margin included) when its currency matches', () => {
+    const usd = quote({ rawUnitPrice: 10, currency: 'USD', unitBasis: 'PER_PIECE' });
+    const fx = [{ currency: 'USD', rateToThb: 34.3257 }];
+    const costed = (rawCurrency, fxRate = 35.012418) => quotedPriceInThb(usd, request(), fx, { rawCurrency, fxRate });
+    expect(costed('USD').perPiece).toBeCloseTo(350.12, 2);
+    // another currency, or no stored rate: the FX list's plain rate
+    expect(costed('EUR').perPiece).toBeCloseTo(343.257, 3);
+    expect(costed('USD', null).perPiece).toBeCloseTo(343.257, 3);
+  });
+
   it.each([
     ['per_box', quote({ unitBasis: 'PER_BOX' }), request()],
     ['per_linear_m', quote({ unitBasis: 'PER_LINEAR_M' }), request()],
