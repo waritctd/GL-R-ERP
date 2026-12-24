@@ -18,7 +18,9 @@ import org.slf4j.LoggerFactory;
  */
 public final class AddressLines {
     private static final Logger log = LoggerFactory.getLogger(AddressLines.class);
-    private static final double WIDTH_MARGIN = 1.05; // Thai text prints a little wider than AWT measures it
+    // Thai text prints a little wider than AWT measures it, and Excel (the forms are also downloaded as .xls) draws the
+    // columns about 5% narrower than LibreOffice does
+    private static final double WIDTH_MARGIN = 1.12;
     private static final double ESTIMATED_CHAR_EM = 0.42; // average advance in the forms' narrow Thai fonts
 
     private AddressLines() {}
@@ -30,12 +32,6 @@ public final class AddressLines {
      * hold loses only its tail.
      */
     public static void write(Sheet sh, int row, int col, int lastCol, int nextLastCol, String address) {
-        write(sh, row, col, lastCol, nextLastCol, address, WIDTH_MARGIN);
-    }
-
-    /** As above, for a document whose viewer draws the columns narrower than LibreOffice does: {@code margin} is how much
-     * wider than measured the text is taken to be. */
-    public static void write(Sheet sh, int row, int col, int lastCol, int nextLastCol, String address, double margin) {
         String text = address == null ? "" : address.strip();
         Cell first = cell(sh, row, col);
         Font font = sh.getWorkbook().getFontAt(first.getCellStyle().getFontIndexAsInt());
@@ -46,7 +42,7 @@ public final class AddressLines {
         double nextWidth = widthPt(sh, col, nextLastCol);
         ToDoubleFunction<String> measure = measure(face, font.getFontHeightInPoints(), font.getBold(), font.getFontName());
         // Thai vowel and tone marks take no width; a font without them would count each as a full character
-        ToDoubleFunction<String> printed = line -> line.isEmpty() ? 0 : measure.applyAsDouble(line.replaceAll("\\p{Mn}", "")) * margin;
+        ToDoubleFunction<String> printed = line -> line.isEmpty() ? 0 : measure.applyAsDouble(line.replaceAll("\\p{Mn}", "")) * WIDTH_MARGIN;
         String[] lines = split(text, line -> printed.applyAsDouble(line) <= width, line -> printed.applyAsDouble(line) <= nextWidth);
         first.setCellValue(lines[0]);
         if (lines[1].isEmpty()) return;

@@ -111,7 +111,7 @@ public class BillingNoteRenderer {
             // Issuance freezes the bill date; an undated draft leaves this field blank.
             setStr(sh, 7, 6, thaiDate(doc.billDate()));
             // Downloaded as .xls: Excel draws C:E about 5% narrower than the LibreOffice estimate, so a wider margin
-            AddressLines.write(sh, 8, 2, 4, 4, doc.customerAddress(), 1.12);
+            AddressLines.write(sh, 8, 2, 4, 4, doc.customerAddress());
             setStr(sh, 8, 6, nullSafe(doc.docNumber() != null ? doc.docNumber() : "(ร่าง)"));
 
             // ── Line rows ─────────────────────────────────────────────────────

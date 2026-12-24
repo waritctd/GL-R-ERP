@@ -327,7 +327,11 @@ public class RemainingInvoiceService {
             itemsTotal, depositAmount, money.netAmount(), money.vatAmount(), money.grandTotal(), existing.status()), id);
         stored.setTypedTotal(id, typedTotal);
         // request #153: a save without the field keeps the stored choice (a never-chosen invoice stays as it printed)
+        // and another เรียน is another customer: the branch chosen for the one before goes back to สำนักงานใหญ่
         if (req != null && req.printedBranch() != null) stored.setPrintedBranch(id, req.printedBranch());
+        else if (!Objects.equals(existing.names(), snap.names())) {
+            stored.setPrintedBranch(id, th.co.glr.hr.customer.CustomerPrintRule.HEAD_OFFICE);
+        }
         stored.replaceItems(id, items);
 
         String reference = req != null && req.reference() != null ? req.reference() : existing.reference();

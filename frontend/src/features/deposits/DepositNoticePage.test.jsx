@@ -3,6 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { DepositNoticePage, depositAmounts, typedDepositAmounts } from './DepositNoticePage.jsx';
+import { startingPrintedBranch } from './PrintedBranchField.jsx';
 import { api } from '../../api/index.js';
 
 globalThis.React = React;
@@ -68,6 +69,15 @@ describe('depositAmounts', () => {
 });
 
 // feedback #88: a typed total is VAT-inclusive; VAT is backed out and the % follows the quotation total.
+describe('startingPrintedBranch', () => {
+  it('keeps what a saved document prints today, and only a new one starts on the head office', () => {
+    expect(startingPrintedBranch(null)).toBe('สำนักงานใหญ่');
+    expect(startingPrintedBranch({ printedBranch: null, customerBranch: null })).toBe('');
+    expect(startingPrintedBranch({ printedBranch: null, customerBranch: 'สาขา 00001' })).toBe('สาขา 00001');
+    expect(startingPrintedBranch({ printedBranch: '', customerBranch: null })).toBe('');
+  });
+});
+
 describe('typedDepositAmounts', () => {
   it('backs VAT out of the typed total and recomputes the percent', () => {
     expect(typedDepositAmounts(84112.15, 45000, 0.07)).toEqual({

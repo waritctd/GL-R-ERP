@@ -63,6 +63,16 @@ public final class CustomerPrintRule {
         return isDefaultJoin ? customerAddress.trim() : kept;
     }
 
+    /**
+     * The branch an older deposit notice prints joined to its address, or null: only when the printed address is exactly
+     * {@code baseAddress}, a space and the branch. An address that merely ends with the word was typed that way.
+     */
+    public static String joinedBranch(String printedAddress, String baseAddress, String branch, String taxId) {
+        String printed = branch(branch, taxId);
+        return printed != null && !isBlank(baseAddress) && printedAddress != null
+            && printedAddress.equals(baseAddress.trim() + " " + printed) ? printed : null;
+    }
+
     private static boolean isBlank(String value) {
         return value == null || value.isBlank();
     }

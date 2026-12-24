@@ -309,14 +309,17 @@ public class DepositNoticeService {
         }
         boolean fromMaster = fromQuotation || names.addresseeCustomerId() != null;
         // request #153: once a branch is chosen (now or on an earlier save) the address is stored without it
-        boolean branchChosen = req.printedBranch() != null || doc.printedBranch() != null;
+        // A re-point or another เรียน is another customer's document: the branch chosen for the one before does not carry over
+        String printedBranch = req.printedBranch() == null && (repointed || !java.util.Objects.equals(doc.names(), names))
+            ? th.co.glr.hr.customer.CustomerPrintRule.HEAD_OFFICE : req.printedBranch();
+        boolean branchChosen = printedBranch != null || doc.printedBranch() != null;
         var effective = new DepositNoticeDraftRequest(
             fromMaster ? quotationHeader.customerName() : req.customerName(),
             fromMaster ? quotationHeader.taxId() : req.customerTaxId(),
             fromMaster ? (branchChosen ? quotationHeader.addressOnly() : quotationHeader.address()) : req.customerAddress(),
             req.projectName(), fromQuotation ? reference : req.reference(),
             depositPercent,
-            req.notes(), items, req.expectedUpdatedAt(), req.preparerId(), null, null, typedTotal, req.printedBranch()
+            req.notes(), items, req.expectedUpdatedAt(), req.preparerId(), null, null, typedTotal, printedBranch
         );
         docs.update(docId, effective, doc.items(), doc.status(), names);
         DepositNoticeDto updated = docs.findById(docId).orElseThrow();
@@ -1902,6 +1905,7 @@ public class DepositNoticeService {
             }
         }
         String addressOnly = null;
+        boolean lookedUp = false;
         String projectName = blankToNull(reqProjectName);
         String branch = null;
         if ((customerTaxId == null || customerAddress == null) && customerId != null) {
@@ -1909,6 +1913,7 @@ public class DepositNoticeService {
             if (customer != null) {
                 // an address the caller typed stays the address; only a looked-up one comes from the customer
                 addressOnly = customerAddress != null ? customerAddress : blankToNull(customer.address());
+                lookedUp = true;
                 if (customerTaxId == null) {
                     customerTaxId = blankToNull(customer.taxId());
                 }
@@ -1919,7 +1924,8 @@ public class DepositNoticeService {
                 }
             }
         }
-        if (addressOnly == null) {
+        // a looked-up customer with no address has none: customerAddress is then its branch alone
+        if (addressOnly == null && !lookedUp) {
             addressOnly = customerAddress;
         }
         if (projectName == null) {

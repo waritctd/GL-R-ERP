@@ -854,9 +854,10 @@ public class DepositNoticeRepository {
                 th.co.glr.hr.customer.CustomerPrintRule.branch(chosen, taxId));
         }
         String address = printedAddress(rs);
-        String joined = th.co.glr.hr.customer.CustomerPrintRule.branch(rs.getString(
-            rs.getBoolean("customer_from_quotation") ? "quotation_customer_branch" : "own_customer_branch"), taxId);
-        return new PrintedCustomer(address, joined != null && address != null && address.endsWith(" " + joined) ? joined : null);
+        boolean fromQuotation = rs.getBoolean("customer_from_quotation");
+        return new PrintedCustomer(address, th.co.glr.hr.customer.CustomerPrintRule.joinedBranch(address,
+            rs.getString(fromQuotation ? "customer_address" : "own_customer_address"),
+            rs.getString(fromQuotation ? "quotation_customer_branch" : "own_customer_branch"), taxId));
     }
 
     /** The customer-list row the header came from: the quotation's (or the picked เรียน), else the deal's own customer
