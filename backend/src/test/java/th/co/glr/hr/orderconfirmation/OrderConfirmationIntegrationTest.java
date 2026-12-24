@@ -336,10 +336,9 @@ class OrderConfirmationIntegrationTest extends AbstractPostgresIntegrationTest {
         long pricingRequestId = driveToQuotationAccepted();
         orderConfirmation.confirmOrder(pricingRequestId, new OrderConfirmationRequests.ConfirmOrderRequest(null), salesActor);
 
-        // GLA-118: deposit policy is set by the OWNING sales rep (or a sales_manager) now, not account -- salesActor
-        // owns ticketId (created via ticketService.create(..., salesActor) in setUp).
+        // Spec 0034: the deposit policy is set by hand by the CEO only.
         TicketDto waived = ticketService.waiveDeposit(ticketId, DepositPolicy.CREDIT_CUSTOMER,
-            "ลูกค้าเครดิตชั้นดี อนุมัติเทอมเครดิตแทนมัดจำ", salesActor);
+            "ลูกค้าเครดิตชั้นดี อนุมัติเทอมเครดิตแทนมัดจำ", ceoActor);
         assertThat(waived.summary().depositPolicy()).isEqualTo(DepositPolicy.CREDIT_CUSTOMER);
 
         ticketService.recordFirstImportRequestIssued(ticketId, 0L, importActor); // pre-V184 shape: IR_ISSUED, no rows

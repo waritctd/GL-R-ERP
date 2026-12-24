@@ -73,14 +73,13 @@ class DepositPolicyAuthzIntegrationTest extends AbstractPostgresIntegrationTest 
             createEmployee(employees, "ผู้จัดการฝ่ายขาย", "deposit-salesmgr@glr.co.th"), "sales_manager");
     }
 
-    /** The case the narrowed gate must NOT open. Each of these roles used to be able to reach here (account/ceo via
-     * the old ACCOUNT_ROLES gate); another sales rep was never allowed, and is re-pinned here so the whole refusal
-     * set is exercised together. */
+    /** Spec 0034: setting the policy by hand takes a deal out of the import request rule, so only the CEO may. The
+     * owning rep and the sales manager, who could before, ask through the waiver request instead. */
     @Test
-    void nonOwningRoles_areRefusedSettingDepositPolicy_andTheRowIsUnchanged() {
+    void everyoneButTheCeo_isRefusedSettingDepositPolicy_andTheRowIsUnchanged() {
         long ticketId = createPricedDeal();
 
-        for (UserPrincipal stranger : List.of(otherSalesRep, importUser, accountUser, ceoUser)) {
+        for (UserPrincipal stranger : List.of(owner, salesManagerUser, otherSalesRep, importUser, accountUser)) {
             assertThatThrownBy(() ->
                 ticketService.waiveDeposit(ticketId, DepositPolicy.WAIVED, "ลองเปลี่ยนนโยบาย", stranger))
                 .describedAs("role %s must not be able to set the deposit policy", stranger.role())
@@ -92,16 +91,15 @@ class DepositPolicyAuthzIntegrationTest extends AbstractPostgresIntegrationTest 
         assertThat(depositPolicyReason(ticketId)).isNull();
     }
 
-    /** Rule FR-A-05, unchanged by this ticket: not even the owner may flip the policy once a deposit notice has
-     * actually been issued. */
+    /** Rule FR-A-05: not even the CEO may flip the policy once a deposit notice has actually been issued. */
     @Test
-    void depositPolicy_cannotChangeAfterNoticeIssued_evenForTheOwner() {
+    void depositPolicy_cannotChangeAfterNoticeIssued_evenForTheCeo() {
         long ticketId = createPricedDeal();
         advancePaymentStatus(ticketId, null, PaymentTrack.CUSTOMER_CONFIRMED);
         advancePaymentStatus(ticketId, PaymentTrack.CUSTOMER_CONFIRMED, PaymentTrack.DEPOSIT_NOTICE_ISSUED);
 
         assertThatThrownBy(() ->
-            ticketService.waiveDeposit(ticketId, DepositPolicy.WAIVED, "ขอเปลี่ยนนโยบาย", owner))
+            ticketService.waiveDeposit(ticketId, DepositPolicy.WAIVED, "ขอเปลี่ยนนโยบาย", ceoUser))
             .isInstanceOfSatisfying(ApiException.class,
                 e -> assertThat(e.getStatus()).isEqualTo(HttpStatus.CONFLICT));
 
@@ -126,9 +124,9 @@ class DepositPolicyAuthzIntegrationTest extends AbstractPostgresIntegrationTest 
         assertThat(paymentReceiptCount(ticketId)).isZero();
     }
 
-    /** #105/#107 (spec 0008): the rep asks, only a manager or the CEO decides, and the deal moves to รอส่ง. */
+    /** #105/#107 (spec 0008): the rep asks, only the CEO decides (spec 0034), and the deal moves to รอส่ง. */
     @Test
-    void waiverRequest_isDecidedOnlyByManagerOrCeo_thenGoodsWithoutOrderReceives() {
+    void waiverRequest_isDecidedOnlyByTheCeo_thenGoodsWithoutOrderReceives() {
         long ticketId = createPricedDeal();
         jdbc.update("UPDATE sales.ticket SET sales_stage = 'ORDER_RECEIVED' WHERE ticket_id = :id", Map.of("id", ticketId));
         advancePaymentStatus(ticketId, null, PaymentTrack.CUSTOMER_CONFIRMED);
@@ -149,21 +147,21 @@ class DepositPolicyAuthzIntegrationTest extends AbstractPostgresIntegrationTest 
         ticketService.requestDepositWaiver(unconfirmed, "ลูกค้าต่อรอง", owner);
         long orphan = ticketService.getDepositWaiver(unconfirmed, owner).id();
         jdbc.update("UPDATE sales.quotation SET doc_status = 'CANCELLED' WHERE ticket_id = :id", Map.of("id", unconfirmed));
-        assertConflict(() -> ticketService.decideDepositWaiver(unconfirmed, orphan, true, null, salesManagerUser));
+        assertConflict(() -> ticketService.decideDepositWaiver(unconfirmed, orphan, true, null, ceoUser));
 
         ticketService.requestDepositWaiver(ticketId, "ลูกค้าต่อรอง", owner);
         assertConflict(() -> ticketService.requestDepositWaiver(ticketId, "ซ้ำ", owner));
         long stale = ticketService.getDepositWaiver(ticketId, owner).id();
-        ticketService.decideDepositWaiver(ticketId, stale, false, "ขอเหตุผลเพิ่ม", salesManagerUser);
+        ticketService.decideDepositWaiver(ticketId, stale, false, "ขอเหตุผลเพิ่ม", ceoUser);
         ticketService.requestDepositWaiver(ticketId, "เหตุผลใหม่", owner);
         long requestId = ticketService.getDepositWaiver(ticketId, owner).id();
-        assertConflict(() -> ticketService.decideDepositWaiver(ticketId, stale, true, null, salesManagerUser));
-        for (UserPrincipal stranger : List.of(owner, otherSalesRep, accountUser, importUser)) {
+        assertConflict(() -> ticketService.decideDepositWaiver(ticketId, stale, true, null, ceoUser));
+        for (UserPrincipal stranger : List.of(owner, salesManagerUser, otherSalesRep, accountUser, importUser)) {
             assertForbidden(() -> ticketService.decideDepositWaiver(ticketId, requestId, true, null, stranger));
         }
         assertThat(depositPolicy(ticketId)).isEqualTo(DepositPolicy.REQUIRED);
 
-        ticketService.decideDepositWaiver(ticketId, requestId, true, null, salesManagerUser);
+        ticketService.decideDepositWaiver(ticketId, requestId, true, null, ceoUser);
         assertThat(depositPolicy(ticketId)).isEqualTo(DepositPolicy.WAIVED);
         assertThat(ticketService.getDepositWaiver(ticketId, owner).status()).isEqualTo("APPROVED");
         assertThat(column(ticketId, "sales_stage")).isEqualTo(DealStage.DELIVERY_SCHEDULING);

@@ -359,6 +359,36 @@ public class TicketController {
         return detail(user, ticketService.decideDepositWaiver(id, request.requestId(), request.approve(), request.note(), user));
     }
 
+    // Order before the deposit, by CEO approval (docs/specs/0034).
+    @GetMapping("/{id}/ir-before-deposit")
+    TicketService.IrBeforeDepositView irBeforeDeposit(@PathVariable long id, HttpSession session) {
+        return ticketService.getIrBeforeDeposit(id, sessions.requireUser(session));
+    }
+
+    @PostMapping("/{id}/ir-before-deposit")
+    TicketDetailResponse requestIrBeforeDeposit(@PathVariable long id,
+                                                @Valid @RequestBody DealReasonRequest request,
+                                                HttpSession session) {
+        UserPrincipal user = sessions.requireUser(session);
+        return detail(user, ticketService.requestIrBeforeDeposit(id, request.reason(), user));
+    }
+
+    @PostMapping("/{id}/ir-before-deposit/decision")
+    TicketDetailResponse decideIrBeforeDeposit(@PathVariable long id,
+                                               @Valid @RequestBody IrBeforeDepositDecisionRequest request,
+                                               HttpSession session) {
+        UserPrincipal user = sessions.requireUser(session);
+        return detail(user, ticketService.decideIrBeforeDeposit(id, request.requestId(), request.approve(), request.note(), user));
+    }
+
+    @PostMapping("/{id}/ir-before-deposit/cancel")
+    TicketDetailResponse cancelIrBeforeDeposit(@PathVariable long id,
+                                               @Valid @RequestBody IrBeforeDepositCancelRequest request,
+                                               HttpSession session) {
+        UserPrincipal user = sessions.requireUser(session);
+        return detail(user, ticketService.cancelIrBeforeDeposit(id, request.requestId(), user));
+    }
+
     @GetMapping("/{id}/stage-correction")
     StageCorrectionResponse stageCorrection(@PathVariable long id, HttpSession session) {
         UserPrincipal user = sessions.requireUser(session);
@@ -413,6 +443,12 @@ public class TicketController {
 
     record DealReasonRequest(@jakarta.validation.constraints.NotBlank
                              @jakarta.validation.constraints.Size(max = 2000) String reason) {}
+
+    /** {@code requestId} null: the CEO approves a blocked deal nobody asked about, {@code note} is the reason. */
+    record IrBeforeDepositDecisionRequest(Long requestId, @jakarta.validation.constraints.NotNull Boolean approve,
+                                          @jakarta.validation.constraints.Size(max = 2000) String note) {}
+
+    record IrBeforeDepositCancelRequest(@jakarta.validation.constraints.NotNull Long requestId) {}
 
     record DepositWaiverDecisionRequest(@jakarta.validation.constraints.NotNull Long requestId,
                                         @jakarta.validation.constraints.NotNull Boolean approve,

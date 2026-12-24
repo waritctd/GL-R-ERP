@@ -48,6 +48,7 @@ flowchart TD
     N -->|"Required"| O["Sales issues deposit notice"]
     O --> P["Account/CEO records deposit paid<br/>stage DEPOSIT_RECEIVED"]
     N -->|"Waived / not required / credit"| Q["Deposit bypass allowed"]
+    O -->|"CEO approves ordering before the deposit (spec 0034)"| R
     P --> R{"Fulfilment source"}
     Q --> R
     R -->|"Direct import"| S["Factory purchase order(s)<br/>OPEN -> SHIPPING -> RECEIVED at GLR warehouse"]
@@ -178,8 +179,10 @@ Lost reasons:
 | `DEPOSIT_PAID` | `DEPOSIT_NOTICE_ISSUED` | account or CEO | - | `DEPOSIT_PAID`, auto `DEPOSIT_RECEIVED` |
 | `RECORD_PAYMENT` | payable > 0 and not fully paid, active | account or CEO | kind, amount | inserts receipt; may set `FULLY_PAID` |
 | `SET_BILLING` | visible active deal | account or CEO | dueDate | stores billing/follow-up dates |
-| `WAIVE_DEPOSIT` | active | account or CEO | policy, reason | sets `WAIVED`, `NOT_REQUIRED`, or `CREDIT_CUSTOMER` |
-| `ISSUE_IMPORT_REQUEST` | quotation issued and deposit ready/bypassed, no fulfilment | import or CEO | - | `IR_ISSUED`, auto `PROCUREMENT` |
+| `WAIVE_DEPOSIT` | active, no deposit notice issued | CEO only (spec 0034) | policy, reason | sets `WAIVED`, `NOT_REQUIRED`, or `CREDIT_CUSTOMER` |
+| `ISSUE_IMPORT_REQUEST` | active deal; on a `REQUIRED` deal the deposit is confirmed by accounting or the CEO approved ordering before it (spec 0034) | owner rep or CEO | - | `IR_ISSUED`, auto `PROCUREMENT` |
+| `REQUEST_IR_BEFORE_DEPOSIT` | `REQUIRED` deal, deposit not confirmed, nothing waiting | owner rep, sales manager | reason | bell to the CEO |
+| `DECIDE_IR_BEFORE_DEPOSIT` | same deal | CEO only | approve, note (reason when refusing or when nobody asked) | approval opens the import request for that deal only; the deposit stays owed |
 | `IR_SENT` | `IR_ISSUED` | import or CEO | - | `IR_SENT` |
 | `SHIPPING` | `IR_SENT` | import or CEO | - | `SHIPPING` |
 | `GOODS_RECEIVED` | `SHIPPING` | import or CEO | - | `GOODS_RECEIVED`; may move deposit-paid deals to awaiting final payment |
@@ -204,7 +207,7 @@ Lost reasons:
 | 3 | Buyer-direct entry | Set `entry_channel=BUYER_DIRECT`; issue/accept a `BUYER` quotation; designer-side quotation is skipped by policy, not by a new state. |
 | 4 | Multiple recipients / re-quote | Generate recipient-scoped quotation chains for `DESIGNER`, `OWNER`, and/or `BUYER`; later versions supersede within the same recipient chain. |
 | 5 | Deposit waived | Account/CEO sets `deposit_policy=WAIVED` with reason; import can issue IR after customer confirmation without deposit notice/payment. |
-| 6 | Deposit not required | Account/CEO sets `deposit_policy=NOT_REQUIRED`; import can issue IR through the same bypass path. |
+| 6 | Deposit not required | The CEO sets `deposit_policy=NOT_REQUIRED` (or approves a waiver request); the import request is not held on such a deal. |
 | 7 | Product fully in stock | Import/CEO reserves stock for all lines; as built this sets `FROM_STOCK` and `PROCUREMENT`, with no IR required. Note: an earlier handoff phrase said `GOODS_RECEIVED`; code uses `FROM_STOCK`. |
 | 8 | Partial stock / partial delivery | Reserve stock for covered quantities, deliver stock first if needed, then warehouse remainder after goods are available; status moves `PARTIALLY_DELIVERED` to `FULLY_DELIVERED`. |
 | 9 | Pay in full before delivery | Account/CEO records balance/full payment before delivery; payment becomes `FULLY_PAID`, but `close` still waits for delivery complete. |

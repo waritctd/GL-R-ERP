@@ -60,9 +60,11 @@ class DealQuotationUndoOrderConfirmationIntegrationTest extends DirectQuotationD
         assertThat(partyStatus(partyId)).as("fixture: confirmation awards the party").isEqualTo("AWARDED");
         assertThat(summary(deal).salesStage()).isEqualTo(DealStage.ORDER_RECEIVED);
         assertThat(itemCount(deal)).isEqualTo(2);
+        ticketService.requestIrBeforeDeposit(deal, "ขอสั่งก่อนรับมัดจำ", salesActor); // spec 0034: must not outlive the undo
 
         PromoteToDealResultDto result = confirmer.undoOrderConfirmation(approved.id(), "ลูกค้าแจ้งว่ากดผิด", null, salesActor);
 
+        assertThat(ticketService.getIrBeforeDeposit(deal, salesActor).request().status()).isEqualTo("CANCELLED");
         assertThat(result.ticketId()).isEqualTo(deal);
         assertThat(result.ticket().status()).isEqualTo(TicketStatus.DRAFT);
         assertThat(result.ticket().paymentStatus()).isNull();
@@ -91,8 +93,9 @@ class DealQuotationUndoOrderConfirmationIntegrationTest extends DirectQuotationD
             + " ORDER BY event_id", Map.of("id", deal), String.class))
             .as("the automatic move to ORDER_RECEIVED is gone; the earlier move onto the quotation's stage stays")
             .containsExactly(DealStage.QUOTE_OWNER);
-        // Net event log == the log before the confirmation, plus exactly the one undo event, last.
+        // Net event log == the log before the confirmation, plus the ask made above and the one undo event, last.
         List<String> expectedKinds = new ArrayList<>(kindsBeforeConfirm);
+        expectedKinds.add(TicketEventKind.POLICY_CHANGED);
         expectedKinds.add(TicketEventKind.ORDER_CONFIRMATION_UNDONE);
         assertThat(eventKinds(deal)).isEqualTo(expectedKinds);
 
@@ -274,7 +277,7 @@ class DealQuotationUndoOrderConfirmationIntegrationTest extends DirectQuotationD
         long deal = pipelineTicket(salesActor);
         DealQuotationDto approved = approvedDirectQuotation(deal, salesActor);
         ticketService.requestDepositWaiver(deal, "ลูกค้าต่อรอง", salesActor);
-        ticketService.decideDepositWaiver(deal, ticketService.getDepositWaiver(deal, salesActor).id(), true, null, salesManagerActor);
+        ticketService.decideDepositWaiver(deal, ticketService.getDepositWaiver(deal, salesActor).id(), true, null, ceoActor);
 
         confirmer.confirmOrderFromDirectQuotation(approved.id(), salesActor);
         assertThat(summary(deal).salesStage()).isEqualTo(DealStage.DELIVERY_SCHEDULING);
@@ -290,7 +293,7 @@ class DealQuotationUndoOrderConfirmationIntegrationTest extends DirectQuotationD
         jdbc.update("UPDATE sales.ticket_item SET qty_from_stock = qty WHERE ticket_id = :id", Map.of("id", c.deal()));
         ticketService.requestDepositWaiver(c.deal(), "ลูกค้าต่อรอง", salesActor);
         ticketService.decideDepositWaiver(c.deal(), ticketService.getDepositWaiver(c.deal(), salesActor).id(), true,
-            null, salesManagerActor);
+            null, ceoActor);
         assertThat(summary(c.deal()).fulfillmentStatus()).isEqualTo(th.co.glr.hr.ticket.FulfilmentStatus.FROM_STOCK);
 
         confirmer.undoOrderConfirmation(c.quotation().id(), "กดผิด", null, salesActor);

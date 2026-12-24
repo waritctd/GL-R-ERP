@@ -2834,6 +2834,82 @@ public class TicketRepository {
                 .addValue("by", decidedBy).addValue("note", note));
     }
 
+    // ── Order before the deposit, by CEO approval (V301, docs/specs/0034) ──
+
+    public Optional<IrBeforeDepositDto> latestIrBeforeDeposit(long ticketId) {
+        return jdbc.query("""
+            SELECT w.*,
+                   NULLIF(TRIM(COALESCE(r.first_name_th, '') || ' ' || COALESCE(r.last_name_th, '')), '') AS requested_name,
+                   NULLIF(TRIM(COALESCE(d.first_name_th, '') || ' ' || COALESCE(d.last_name_th, '')), '') AS decided_name
+              FROM sales.ir_before_deposit_request w
+              LEFT JOIN hr.employee r ON r.employee_id = w.requested_by
+              LEFT JOIN hr.employee d ON d.employee_id = w.decided_by
+             WHERE w.ticket_id = :id
+             ORDER BY w.request_id DESC
+             LIMIT 1
+            """, Map.of("id", ticketId), (rs, i) -> new IrBeforeDepositDto(rs.getLong("request_id"), rs.getString("status"),
+                rs.getString("reason"), rs.getLong("requested_by"), rs.getString("requested_name"),
+                rs.getTimestamp("requested_at").toInstant(), rs.getString("decided_name"),
+                rs.getTimestamp("decided_at") == null ? null : rs.getTimestamp("decided_at").toInstant(),
+                rs.getString("decision_note")))
+            .stream().findFirst();
+    }
+
+    /**
+     * For a deal whose order is not confirmed yet: would an import request made now end up waiting for a deposit?
+     * Yes when an approved quotation asks for one (the create step confirms the order from it), or when the deal has
+     * lines and no approved quotation at all. A lead with nothing to order, or a 0 percent quotation, is not held.
+     */
+    public boolean unconfirmedDealWouldOweDeposit(long ticketId) {
+        return Boolean.TRUE.equals(jdbc.queryForObject("""
+            SELECT EXISTS (SELECT 1 FROM sales.quotation q
+                            WHERE q.ticket_id = :id AND q.doc_status = 'APPROVED' AND COALESCE(q.deposit_percent, 1) > 0)
+                OR (NOT EXISTS (SELECT 1 FROM sales.quotation q WHERE q.ticket_id = :id AND q.doc_status = 'APPROVED')
+                    AND EXISTS (SELECT 1 FROM sales.ticket_item i WHERE i.ticket_id = :id))
+            """, Map.of("id", ticketId), Boolean.class));
+    }
+
+    public boolean hasApprovedIrBeforeDeposit(long ticketId) {
+        return Boolean.TRUE.equals(jdbc.queryForObject("""
+            SELECT EXISTS (SELECT 1 FROM sales.ir_before_deposit_request
+                            WHERE ticket_id = :id AND status = 'APPROVED')
+            """, Map.of("id", ticketId), Boolean.class));
+    }
+
+    public void insertIrBeforeDeposit(long ticketId, String reason, long requestedBy) {
+        jdbc.update("""
+            INSERT INTO sales.ir_before_deposit_request (ticket_id, reason, requested_by)
+            VALUES (:ticketId, :reason, :by)
+            """, Map.of("ticketId", ticketId, "reason", reason, "by", requestedBy));
+    }
+
+    /** The CEO approves with nobody asking: one row, APPROVED from the start. */
+    public void insertApprovedIrBeforeDeposit(long ticketId, String reason, long ceoId) {
+        jdbc.update("""
+            INSERT INTO sales.ir_before_deposit_request (ticket_id, reason, requested_by, status, decided_by, decided_at)
+            VALUES (:ticketId, :reason, :by, 'APPROVED', :by, now())
+            """, Map.of("ticketId", ticketId, "reason", reason, "by", ceoId));
+    }
+
+    /** PENDING to APPROVED, REJECTED or CANCELLED. Returns the rows changed (0: it was decided meanwhile). */
+    public int decideIrBeforeDeposit(long requestId, String status, long decidedBy, String note) {
+        return jdbc.update("""
+            UPDATE sales.ir_before_deposit_request
+               SET status = :status, decided_by = :by, decided_at = now(), decision_note = :note
+             WHERE request_id = :id AND status = 'PENDING'
+            """, new MapSqlParameterSource().addValue("id", requestId).addValue("status", status)
+                .addValue("by", decidedBy).addValue("note", note));
+    }
+
+    /** The order confirmation was undone: the terms may change, so nothing asked or approved carries over. */
+    public int cancelIrBeforeDeposit(long ticketId) {
+        return jdbc.update("""
+            UPDATE sales.ir_before_deposit_request
+               SET status = 'CANCELLED', decided_at = COALESCE(decided_at, now())
+             WHERE ticket_id = :id AND status IN ('PENDING', 'APPROVED')
+            """, Map.of("id", ticketId));
+    }
+
     @Transactional
     public void reserveStock(long ticketId, List<StockReservationRequest.Line> lines) {
         MapSqlParameterSource[] batch = new MapSqlParameterSource[lines.size()];
