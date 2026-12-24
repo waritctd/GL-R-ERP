@@ -4171,7 +4171,9 @@ public class TicketService {
 
     /** The deal asks for a deposit and accounting has confirmed none. An issued deposit notice is not money. */
     private static boolean awaitsDepositForImport(TicketSummaryDto s) {
-        return DepositPolicy.REQUIRED.equals(s.depositPolicy()) && !DEPOSIT_IN.contains(s.paymentStatus());
+        // Set.of refuses a null lookup: an order that is not confirmed has no payment status.
+        return DepositPolicy.REQUIRED.equals(s.depositPolicy())
+            && (s.paymentStatus() == null || !DEPOSIT_IN.contains(s.paymentStatus()));
     }
 
     /** The one rule both import request write paths and the deal page read. No role skips it, the CEO included. */
@@ -4185,12 +4187,22 @@ public class TicketService {
         }
     }
 
+    /**
+     * What the deal page shows and what can be asked or approved: the deal is active, the rule blocks it, and an
+     * import request made now would really wait for a deposit. Narrower than the rule on purpose, so a new lead or a
+     * closed deal shows no card and rings no CEO; the rule itself ({@link #importRequestBlocked}) stays strict.
+     */
+    private boolean importRequestHeld(TicketSummaryDto s) {
+        return DealLifecycle.ACTIVE.equals(s.lifecycle()) && importRequestBlocked(s)
+            && (s.paymentStatus() != null || tickets.unconfirmedDealWouldOweDeposit(s.id()));
+    }
+
     /** Whether the import request is blocked right now, and the latest request to order before the deposit. */
     public record IrBeforeDepositView(boolean blocked, IrBeforeDepositDto request) {}
 
     public IrBeforeDepositView getIrBeforeDeposit(long ticketId, UserPrincipal actor) {
         TicketSummaryDto s = requireViewAccess(ticketId, actor).summary();
-        return new IrBeforeDepositView(importRequestBlocked(s), tickets.latestIrBeforeDeposit(ticketId).orElse(null));
+        return new IrBeforeDepositView(importRequestHeld(s), tickets.latestIrBeforeDeposit(ticketId).orElse(null));
     }
 
     /** Whoever may create the import request (owner rep, grant holder, CEO), or a sales manager. */
@@ -4211,7 +4223,7 @@ public class TicketService {
         }
         requireActive(s);
         String why = requireReason(reason);
-        if (!importRequestBlocked(s)) {
+        if (!importRequestHeld(s)) {
             throw new ApiException(HttpStatus.CONFLICT, "งานนี้สร้างใบขอซื้อ (IR) ได้อยู่แล้ว ไม่ต้องขออนุมัติ");
         }
         if (pendingIrBeforeDeposit(ticketId).isPresent()) {
@@ -4237,7 +4249,7 @@ public class TicketService {
         TicketSummaryDto s = requireTicketLocked(ticketId).summary();
         requireActive(s);
         Optional<IrBeforeDepositDto> pending = pendingIrBeforeDeposit(ticketId);
-        if (approve && !importRequestBlocked(s)) {
+        if (approve && !importRequestHeld(s)) {
             throw new ApiException(HttpStatus.CONFLICT, "อนุมัติไม่ได้: งานนี้สร้างใบขอซื้อ (IR) ได้อยู่แล้ว");
         }
         if (requestId == null) {
@@ -4251,6 +4263,11 @@ public class TicketService {
             tickets.insertApprovedIrBeforeDeposit(ticketId, why, actor.id());
             tickets.addEvent(ticketId, actor.id(), actor.name(), TicketEventKind.POLICY_CHANGED,
                 s.salesStage(), s.salesStage(), "อนุมัติให้สั่งก่อนรับมัดจำ — " + why);
+            if (s.createdById() != actor.id()) {
+                notifications.notifyEmployeeAtLink(s.createdById(), "IR_BEFORE_DEPOSIT_APPROVED",
+                    "อนุมัติให้สั่งก่อนรับมัดจำ\n" + DealNoticeText.dealLabel(s.code(), s.customerName()) + noteSuffix(why),
+                    "/tickets/" + ticketId);
+            }
             return requireTicket(ticketId);
         }
         IrBeforeDepositDto request = pending
@@ -5118,8 +5135,8 @@ public class TicketService {
                 actions.add(new TicketActionDto("DECIDE_DEPOSIT_WAIVER", "policy", "อนุมัติไม่เก็บมัดจำ", List.of("approve")));
             }
         }
-        // Spec 0034: the read is skipped for every deal that does not wait for a deposit.
-        if (awaitsDepositForImport(s) && !tickets.hasApprovedIrBeforeDeposit(s.id())) {
+        // Spec 0034: the reads are skipped for every deal that does not wait for a deposit.
+        if (awaitsDepositForImport(s) && importRequestHeld(s)) {
             Optional<IrBeforeDepositDto> waiting = pendingIrBeforeDeposit(s.id());
             if ("ceo".equals(actor.role())) {
                 actions.add(new TicketActionDto("DECIDE_IR_BEFORE_DEPOSIT", "policy", "อนุมัติให้สั่งก่อนรับมัดจำ", List.of("approve")));

@@ -112,6 +112,11 @@ class ImportRequestNoDepositIntegrationTest extends AbstractPostgresIntegrationT
             Map.of("t", ticketId), String.class)).isEqualTo("REQUIRED/DEPOSIT_NOTICE_ISSUED");
         assertRefused(HttpStatus.CONFLICT, () -> service.createDrafts(otherDeal, null, owner));
 
+        // A deal with nothing to order yet is refused by the rule but shows no card and takes no request.
+        long lead = insertTicket("DEP-LEAD", "REQUIRED", null);
+        assertThat(ticketService.getIrBeforeDeposit(lead, owner).blocked()).isFalse();
+        assertRefused(HttpStatus.CONFLICT, () -> ticketService.requestIrBeforeDeposit(lead, "ขอไว้ก่อน", owner));
+
         // Nobody asked: the CEO approves with a reason, and only then can create.
         assertRefused(HttpStatus.BAD_REQUEST, () -> ticketService.decideIrBeforeDeposit(otherDeal, null, true, " ", ceo));
         ticketService.decideIrBeforeDeposit(otherDeal, null, true, "ลูกค้าประจำ", ceo);

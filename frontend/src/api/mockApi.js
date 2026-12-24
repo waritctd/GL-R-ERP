@@ -2573,6 +2573,11 @@ function mockImportRequestBlocked(ticket) {
 function mockRequireDepositInForImportRequest(ticket) {
   if (mockImportRequestBlocked(ticket)) fail('ออกใบขอซื้อ (IR) ได้เมื่อบัญชียืนยันรับมัดจำแล้ว หรือ CEO อนุมัติให้สั่งก่อนรับมัดจำ', 409);
 }
+// TicketService.importRequestHeld: what the page shows and what can be asked. The mock keeps the confirmed case only;
+// the unconfirmed case (an approved quotation that asks for a deposit) is decided by the Java service.
+function mockImportRequestHeld(ticket) {
+  return (ticket.lifecycle ?? 'ACTIVE') === 'ACTIVE' && mockImportRequestBlocked(ticket) && ticket.paymentStatus != null;
+}
 const mockLatestIrBeforeDeposit = (ticket) => (ticket.irBeforeDeposit ?? []).at(-1) ?? null;
 
 // TicketService.isFromStock / decisionStageOpen.
@@ -6580,6 +6585,8 @@ function mockRestoreParty(was) {
 
 // The part of an order-confirmation undo a bid-result undo needs on each deal.
 function mockRevertConfirmation(deal) {
+  // Spec 0034: nothing asked or approved about ordering before the deposit carries over an undo.
+  for (const r of deal.irBeforeDeposit ?? []) if (r.status === 'PENDING' || r.status === 'APPROVED') r.status = 'CANCELLED';
   const promotion = mockConfirmedQuotationEvent(deal);
   const autoStage = (e) => e.kind === 'STAGE_CHANGED' && e.message === 'อัตโนมัติจากขั้นตอนของดีล';
   const stage = deal.events.find((e) => e.id >= (promotion?.id ?? Infinity) && autoStage(e))?.fromStatus;
@@ -11221,7 +11228,7 @@ function buildTicketActions(user, ticket) {
     if (user.role === 'ceo' && waiverPending) {
       add('DECIDE_DEPOSIT_WAIVER', 'policy', 'อนุมัติไม่เก็บมัดจำ', { requiredFields: ['approve'] });
     }
-    if (mockImportRequestBlocked(ticket)) {
+    if (mockImportRequestHeld(ticket)) {
       const waiting = mockLatestIrBeforeDeposit(ticket)?.status === 'PENDING' ? mockLatestIrBeforeDeposit(ticket) : null;
       if (user.role === 'ceo') {
         add('DECIDE_IR_BEFORE_DEPOSIT', 'policy', 'อนุมัติให้สั่งก่อนรับมัดจำ', { requiredFields: ['approve'] });
@@ -14177,7 +14184,8 @@ export const api = {
     // ── Order before the deposit, by CEO approval (docs/specs/0034; the Java service decides) ──
     async getIrBeforeDeposit(id) {
       const ticket = findTicketRaw(Number(id));
-      return delay({ blocked: mockImportRequestBlocked(ticket), request: mockLatestIrBeforeDeposit(ticket) });
+      requireSession();
+      return delay({ blocked: mockImportRequestHeld(ticket), request: mockLatestIrBeforeDeposit(ticket) });
     },
     async requestIrBeforeDeposit(id, payload) {
       const ticket = findTicketRaw(Number(id));
@@ -14185,7 +14193,7 @@ export const api = {
       if (!(isSalesOwner(ticket, user) || ['sales_manager', 'ceo'].includes(user.role))) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
       requireActive(ticket);
       if (!(payload.reason || '').trim()) fail('ต้องระบุเหตุผล', 400);
-      if (!mockImportRequestBlocked(ticket)) fail('งานนี้สร้างใบขอซื้อ (IR) ได้อยู่แล้ว ไม่ต้องขออนุมัติ', 409);
+      if (!mockImportRequestHeld(ticket)) fail('งานนี้สร้างใบขอซื้อ (IR) ได้อยู่แล้ว ไม่ต้องขออนุมัติ', 409);
       if (mockLatestIrBeforeDeposit(ticket)?.status === 'PENDING') fail('มีคำขอที่รออนุมัติอยู่แล้ว', 409);
       (ticket.irBeforeDeposit ??= []).push({ id: Date.now(), status: 'PENDING', reason: payload.reason.trim(), requestedBy: user.employeeId ?? user.id, requestedByName: user.name, requestedAt: new Date().toISOString(), decidedByName: null, decidedAt: null, decisionNote: null });
       return delay({ ticket: buildTicketDetail(ticket) });
@@ -14197,7 +14205,7 @@ export const api = {
       requireActive(ticket);
       const latest = mockLatestIrBeforeDeposit(ticket);
       const pending = latest?.status === 'PENDING' ? latest : null;
-      if (payload.approve && !mockImportRequestBlocked(ticket)) fail('อนุมัติไม่ได้: งานนี้สร้างใบขอซื้อ (IR) ได้อยู่แล้ว', 409);
+      if (payload.approve && !mockImportRequestHeld(ticket)) fail('อนุมัติไม่ได้: งานนี้สร้างใบขอซื้อ (IR) ได้อยู่แล้ว', 409);
       const now = new Date().toISOString();
       if (payload.requestId == null) {
         if (!payload.approve) fail('ต้องระบุคำขอที่จะไม่อนุมัติ', 400);

@@ -2855,6 +2855,20 @@ public class TicketRepository {
             .stream().findFirst();
     }
 
+    /**
+     * For a deal whose order is not confirmed yet: would an import request made now end up waiting for a deposit?
+     * Yes when an approved quotation asks for one (the create step confirms the order from it), or when the deal has
+     * lines and no approved quotation at all. A lead with nothing to order, or a 0 percent quotation, is not held.
+     */
+    public boolean unconfirmedDealWouldOweDeposit(long ticketId) {
+        return Boolean.TRUE.equals(jdbc.queryForObject("""
+            SELECT EXISTS (SELECT 1 FROM sales.quotation q
+                            WHERE q.ticket_id = :id AND q.doc_status = 'APPROVED' AND COALESCE(q.deposit_percent, 1) > 0)
+                OR (NOT EXISTS (SELECT 1 FROM sales.quotation q WHERE q.ticket_id = :id AND q.doc_status = 'APPROVED')
+                    AND EXISTS (SELECT 1 FROM sales.ticket_item i WHERE i.ticket_id = :id))
+            """, Map.of("id", ticketId), Boolean.class));
+    }
+
     public boolean hasApprovedIrBeforeDeposit(long ticketId) {
         return Boolean.TRUE.equals(jdbc.queryForObject("""
             SELECT EXISTS (SELECT 1 FROM sales.ir_before_deposit_request
