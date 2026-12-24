@@ -60,9 +60,11 @@ class DealQuotationUndoOrderConfirmationIntegrationTest extends DirectQuotationD
         assertThat(partyStatus(partyId)).as("fixture: confirmation awards the party").isEqualTo("AWARDED");
         assertThat(summary(deal).salesStage()).isEqualTo(DealStage.ORDER_RECEIVED);
         assertThat(itemCount(deal)).isEqualTo(2);
+        ticketService.requestIrBeforeDeposit(deal, "ขอสั่งก่อนรับมัดจำ", salesActor); // spec 0034: must not outlive the undo
 
         PromoteToDealResultDto result = confirmer.undoOrderConfirmation(approved.id(), "ลูกค้าแจ้งว่ากดผิด", null, salesActor);
 
+        assertThat(ticketService.getIrBeforeDeposit(deal, salesActor).request().status()).isEqualTo("CANCELLED");
         assertThat(result.ticketId()).isEqualTo(deal);
         assertThat(result.ticket().status()).isEqualTo(TicketStatus.DRAFT);
         assertThat(result.ticket().paymentStatus()).isNull();
@@ -91,8 +93,9 @@ class DealQuotationUndoOrderConfirmationIntegrationTest extends DirectQuotationD
             + " ORDER BY event_id", Map.of("id", deal), String.class))
             .as("the automatic move to ORDER_RECEIVED is gone; the earlier move onto the quotation's stage stays")
             .containsExactly(DealStage.QUOTE_OWNER);
-        // Net event log == the log before the confirmation, plus exactly the one undo event, last.
+        // Net event log == the log before the confirmation, plus the ask made above and the one undo event, last.
         List<String> expectedKinds = new ArrayList<>(kindsBeforeConfirm);
+        expectedKinds.add(TicketEventKind.POLICY_CHANGED);
         expectedKinds.add(TicketEventKind.ORDER_CONFIRMATION_UNDONE);
         assertThat(eventKinds(deal)).isEqualTo(expectedKinds);
 

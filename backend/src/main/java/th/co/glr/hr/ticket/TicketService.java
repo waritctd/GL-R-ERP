@@ -4232,10 +4232,11 @@ public class TicketService {
         tickets.insertIrBeforeDeposit(ticketId, why, actor.id());
         tickets.addEvent(ticketId, actor.id(), actor.name(), TicketEventKind.POLICY_CHANGED,
             s.salesStage(), s.salesStage(), "ขอสั่งของก่อนรับมัดจำ (รอ CEO อนุมัติ) — " + why);
-        notifications.notifyByRoleAtLink("ceo", "IR_BEFORE_DEPOSIT_REQUESTED",
+        // Bell only, no mail (spec 0034, Q4).
+        notifications.notifyByRoleBellOnly("ceo", "IR_BEFORE_DEPOSIT_REQUESTED",
             actor.name() + " ขอสั่งของก่อนรับมัดจำ รออนุมัติ\n"
                 + DealNoticeText.dealLabel(s.code(), s.customerName()) + "\nเหตุผล: " + why,
-            "/tickets/" + ticketId, actor.id());
+            "/tickets/" + ticketId);
         return requireTicket(ticketId);
     }
 
@@ -4264,7 +4265,7 @@ public class TicketService {
             tickets.addEvent(ticketId, actor.id(), actor.name(), TicketEventKind.POLICY_CHANGED,
                 s.salesStage(), s.salesStage(), "อนุมัติให้สั่งก่อนรับมัดจำ — " + why);
             if (s.createdById() != actor.id()) {
-                notifications.notifyEmployeeAtLink(s.createdById(), "IR_BEFORE_DEPOSIT_APPROVED",
+                notifications.notifyEmployeeBellOnly(s.createdById(), "IR_BEFORE_DEPOSIT_APPROVED",
                     "อนุมัติให้สั่งก่อนรับมัดจำ\n" + DealNoticeText.dealLabel(s.code(), s.customerName()) + noteSuffix(why),
                     "/tickets/" + ticketId);
             }
@@ -4287,9 +4288,9 @@ public class TicketService {
             s.salesStage(), s.salesStage(), outcome + noteSuffix(note));
         String message = outcome + "\n" + DealNoticeText.dealLabel(s.code(), s.customerName()) + noteSuffix(note);
         String type = approve ? "IR_BEFORE_DEPOSIT_APPROVED" : "IR_BEFORE_DEPOSIT_REJECTED";
-        notifications.notifyEmployeeAtLink(request.requestedBy(), type, message, "/tickets/" + ticketId);
+        notifications.notifyEmployeeBellOnly(request.requestedBy(), type, message, "/tickets/" + ticketId);
         if (s.createdById() != request.requestedBy() && s.createdById() != actor.id()) {
-            notifications.notifyEmployeeAtLink(s.createdById(), type, message, "/tickets/" + ticketId);
+            notifications.notifyEmployeeBellOnly(s.createdById(), type, message, "/tickets/" + ticketId);
         }
         return requireTicket(ticketId);
     }
