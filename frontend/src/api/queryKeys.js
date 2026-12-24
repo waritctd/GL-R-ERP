@@ -251,6 +251,7 @@ export const queryKeys = {
   // chain with it, with no per-site call. Number()-coerced through ticketDetail.
   documentChain: (ticketId) => [...queryKeysTicketDetail(ticketId), 'documentChain'],
   customersSearch: (q) => ['customers', 'search', q ?? ''],
+  customerBranches: (customerId) => ['customers', 'branches', customerId ?? null],
   // Every accounting customer code (รหัสลูกค้า picker). Outside the ['customers'] prefix on purpose: saving a
   // customer field invalidates that prefix, and the code list does not change with it.
   accountingCodes: () => ['accountingCodes'],

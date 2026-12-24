@@ -61,11 +61,12 @@ public class RemainingInvoiceRepository {
                r.issued_by_id, r.issued_by_name, r.issued_at,
                r.addressee_customer_id, r.typed_total, r.delivery_request_id,
                r.ai_number, r.ai_date, r.ai_attachment_id, r.partial, r.revises_id,
+               r.printed_branch, qc.customer_id AS header_customer_id,
                """ + AI_AWAITING_SQL + """
                AS ai_awaiting_money
           FROM sales.remaining_invoice r
           LEFT JOIN LATERAL (
-              SELECT c.name, c.tax_id, c.address, c.branch
+              SELECT c.customer_id, c.name, c.tax_id, c.address, c.branch
                 FROM customers.customer c
                WHERE c.customer_id = COALESCE(r.addressee_customer_id, (
                      SELECT dp.customer_id
@@ -123,7 +124,8 @@ public class RemainingInvoiceRepository {
             r.itemsTotal(), r.depositDeduction(), r.netAmount(), r.vatAmount(), r.grandTotal(),
             r.createdById(), r.createdByName(), r.preparerId(), r.preparerName(), r.createdAt(), r.updatedAt(),
             r.issuedById(), r.issuedByName(), r.issuedAt(), r.addresseeCustomerId(), r.typedTotal(), r.deliveryRequestId(), items,
-            r.aiNumber(), r.aiDate(), r.aiAttachmentId(), r.aiAwaitingMoney(), r.partial(), null, null, r.revisesId());
+            r.aiNumber(), r.aiDate(), r.aiAttachmentId(), r.aiAwaitingMoney(), r.partial(), null, null, r.revisesId(),
+            r.printedBranch(), r.customerId());
     }
 
     @SuppressWarnings("unchecked")
@@ -137,7 +139,9 @@ public class RemainingInvoiceRepository {
             (Long) rs.getObject("superseded_by_id"),
             rs.getString("reference"), rs.getString("deposit_reference"), localDate(rs, "doc_date"), notes,
             rs.getString("customer_name"), rs.getString("customer_tax_id"),
-            th.co.glr.hr.customer.CustomerPrintRule.branch(rs.getString("customer_branch"), rs.getString("customer_tax_id")),
+            // request #153: the branch the rep chose, else (never chosen) the customer's own branch as before
+            th.co.glr.hr.customer.CustomerPrintRule.branch(rs.getString("printed_branch") != null ? rs.getString("printed_branch")
+                : rs.getString("customer_branch"), rs.getString("customer_tax_id")),
             th.co.glr.hr.customer.CustomerPrintRule.addressOnly(rs.getString("customer_address"), rs.getString("customer_branch"), rs.getString("customer_tax_id")),
             rs.getString("project_name"),
             rs.getBigDecimal("items_total"), rs.getBigDecimal("deposit_deduction"),
@@ -148,7 +152,8 @@ public class RemainingInvoiceRepository {
             (Long) rs.getObject("issued_by_id"), rs.getString("issued_by_name"), offsetDateTime(rs, "issued_at"),
             (Long) rs.getObject("addressee_customer_id"), rs.getBigDecimal("typed_total"), (Long) rs.getObject("delivery_request_id"), List.of(),
             rs.getString("ai_number"), localDate(rs, "ai_date"), (Long) rs.getObject("ai_attachment_id"), rs.getBoolean("ai_awaiting_money"),
-            rs.getBoolean("partial"), null, null, (Long) rs.getObject("revises_id"));
+            rs.getBoolean("partial"), null, null, (Long) rs.getObject("revises_id"),
+            rs.getString("printed_branch"), (Long) rs.getObject("header_customer_id"));
     }
 
     private static LocalDate localDate(java.sql.ResultSet rs, String col) throws java.sql.SQLException {
@@ -209,6 +214,12 @@ public class RemainingInvoiceRepository {
         jdbc.update("UPDATE sales.remaining_invoice SET typed_total = :t WHERE id = :id",
             new MapSqlParameterSource().addValue("t", typedTotal == null ? null : typedTotal.setScale(2, java.math.RoundingMode.HALF_UP))
                 .addValue("id", id));
+    }
+
+    /** Request #153: the branch printed after the company name. Null is "never chosen" and prints the customer's own. */
+    public void setPrintedBranch(long id, String printedBranch) {
+        jdbc.update("UPDATE sales.remaining_invoice SET printed_branch = :b WHERE id = :id",
+            new MapSqlParameterSource().addValue("b", th.co.glr.hr.customer.CustomerPrintRule.chosenBranch(printedBranch)).addValue("id", id));
     }
 
     public void setDeliveryRequest(long id, Long deliveryRequestId) {

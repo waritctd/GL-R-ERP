@@ -457,6 +457,7 @@ export const API_ROUTES = {
     updateContact: (customerId, contactId) => `/api/customers/${customerId}/contacts/${contactId}`,
     projects: (customerId) => `/api/customers/${customerId}/projects`,
     createProject: (customerId) => `/api/customers/${customerId}/projects`,
+    branches: (customerId) => `/api/customers/${customerId}/branches`,
   },
   dashboard: {
     summary: '/api/dashboard/summary',

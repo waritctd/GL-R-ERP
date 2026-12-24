@@ -242,6 +242,8 @@ public class BillingNoteService {
         long id = stored.insertDraft(customerId, type, null, req == null ? null : req.billDate(),
             req == null ? null : req.paymentDueNote(), req == null ? null : req.note(),
             customer.name(), customer.taxId(), customer.branch(), customer.address(), actor.id(), actor.name());
+        // request #153: the chosen branch; without one the note prints the customer's own branch, as before
+        if (req != null && req.printedBranch() != null) stored.setPrintedBranch(id, req.printedBranch());
 
         List<BillingNoteLineSelection> selections = req == null || req.lines() == null ? List.of() : req.lines();
         writeLines(id, customerId, null, selections);
@@ -272,6 +274,7 @@ public class BillingNoteService {
         // RemainingInvoiceService#updateDraft's own re-snapshot discipline.
         CustomerDto customer = requireCustomer(existing.customerId());
         stored.updateCustomerSnapshot(id, customer.name(), customer.taxId(), customer.branch(), customer.address());
+        if (req != null && req.printedBranch() != null) stored.setPrintedBranch(id, req.printedBranch());
 
         if (req != null && req.lines() != null) {
             writeLines(id, existing.customerId(), id, req.lines());
@@ -362,6 +365,7 @@ public class BillingNoteService {
         long newId = stored.insertDraft(issued.customerId(), issued.type(), id, issued.billDate(),
             issued.paymentDueNote(), issued.note(), issued.customerName(), issued.customerTaxId(),
             issued.customerBranch(), issued.customerAddress(), actor.id(), actor.name());
+        stored.setPrintedBranch(newId, issued.printedBranch()); // a revision prints the branch its original does
 
         stored.releaseLines(id); // free the predecessor's claimed sources for the new draft below
         List<BillingNoteRepository.ResolvedLine> copied = issued.lines().stream()

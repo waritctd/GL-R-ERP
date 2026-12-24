@@ -49,5 +49,9 @@ public record BillingNoteDocumentDto(
     String            settledByName,
     OffsetDateTime    settledAt,
 
-    List<BillingNoteLineDto> lines
+    List<BillingNoteLineDto> lines,
+
+    // V299 (request #153): the rep's stored choice. null = never chosen (customerBranch is then the customer's own
+    // branch, as before), "" = print none, else the name. customerBranch is what prints either way.
+    String            printedBranch
 ) {}

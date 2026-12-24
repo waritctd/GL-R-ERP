@@ -213,6 +213,22 @@ public class CustomerController {
         return Map.of("project", projects.create(customerId, req.name()));
     }
 
+    // The branches a document of this customer may print after the company name (request #153). สำนักงานใหญ่ is always
+    // offered and is not in the list.
+    @GetMapping("/{customerId}/branches")
+    Map<String, List<String>> listBranches(@PathVariable long customerId, HttpSession session) {
+        return Map.of("branches", customerService.listBranches(customerId, sessions.requireUser(session)));
+    }
+
+    // Saves a branch on the customer; the gate is CustomerService#addBranch.
+    @PostMapping("/{customerId}/branches")
+    Map<String, List<String>> addBranch(@PathVariable long customerId, @Valid @RequestBody AddBranchRequest req,
+                                        HttpSession session) {
+        return Map.of("branches", customerService.addBranch(customerId, req.name(), sessions.requireUser(session)));
+    }
+
+    record AddBranchRequest(@NotBlank(message = "กรุณาระบุชื่อสาขา") @Size(max = 100) String name) {}
+
     record CreateCustomerRequest(
         @NotBlank @Size(max = 200) String name,
         @Size(max = 20)  String taxId,

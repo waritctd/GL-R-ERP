@@ -192,6 +192,18 @@ class DepositNoticeIssueGuardIntegrationTest extends AbstractPostgresIntegration
         assertThat(emptyItems.items()).isEqualTo(updated.items());
         assertThat(emptyItems.subtotal()).isEqualByComparingTo("75.03");
         assertThat(emptyItems.depositAmount()).isEqualByComparingTo("15.01");
+
+        // request #153: a notice with no stored choice stays "never chosen" through a save that carries none; a chosen
+        // branch, "print none" (blank) and a later save without a choice are each kept as stored
+        assertThat(emptyItems.printedBranch()).isNull();
+        DepositNoticeDto chosen = depositNoticeService.update(draftId, printedBranch(" สาขา 00001 "), salesActor);
+        assertThat(chosen.printedBranch()).isEqualTo("สาขา 00001");
+        assertThat(chosen.customerBranch()).isEqualTo("สาขา 00001");
+        assertThat(chosen.customerAddress()).isEqualTo("Bangkok");
+        assertThat(depositNoticeService.update(draftId, printedBranch(""), salesActor).customerBranch()).isNull();
+        DepositNoticeDto kept = depositNoticeService.update(draftId, printedBranch(null), salesActor);
+        assertThat(kept.printedBranch()).isEmpty();
+        assertThat(kept.customerAddress()).isEqualTo("Bangkok");
     }
 
     // The deal page's confirm dialog showed amounts read at T0; the draft was saved since. Issuing
@@ -327,6 +339,11 @@ class DepositNoticeIssueGuardIntegrationTest extends AbstractPostgresIntegration
     // issued deposit notice through the real Steps 1-6 services.
 
     private record IssuedNoticeFixture(long ticketId, long pricingRequestId, long docId, String docNumber) {}
+
+    private static DepositNoticeDraftRequest printedBranch(String branch) {
+        return new DepositNoticeDraftRequest("ACME", "0100000000000", "Bangkok", "Showroom", "REF-2", null, null, null,
+            null, null, null, null, null, branch);
+    }
 
     private DepositNoticeDraftRequest secondDraftHeader() {
         return draftHeader(new BigDecimal("0.50"));

@@ -33,4 +33,14 @@ class CustomerPrintRuleTest {
         assertThat(CustomerPrintRule.addressWithBranch("12 ซอยตัวอย่าง", HQ, "3100000000074")).isEqualTo("12 ซอยตัวอย่าง");
         assertThat(CustomerPrintRule.addressWithBranch("12 ซอยตัวอย่าง", HQ, "0105500000074")).isEqualTo("12 ซอยตัวอย่าง " + HQ);
     }
+
+    /** request #153: never chosen, chosen none and a chosen name stay three different stored values. */
+    @Test
+    void aChosenBranchKeepsNeverChosenApartFromPrintNone() {
+        assertThat(CustomerPrintRule.chosenBranch(null)).isNull();
+        assertThat(CustomerPrintRule.chosenBranch("  ")).isEmpty();
+        assertThat(CustomerPrintRule.chosenBranch(" สาขา 00001 ")).isEqualTo("สาขา 00001");
+        assertThat(CustomerPrintRule.branch("", "0105500000074")).isNull();
+        assertThat(CustomerPrintRule.branch("สาขา 00001", "3100000000074")).isNull();
+    }
 }

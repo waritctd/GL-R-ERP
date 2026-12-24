@@ -40,7 +40,7 @@ public class BillingNoteRepository {
         SELECT id, customer_id, type, base_number, version, doc_number, status, superseded_by_id,
                revision_of_id, cancel_reason, cancelled_by_id, cancelled_by_name, cancelled_at,
                bill_date, payment_due_note, payment_appointment_date, received_by_name, received_at, note,
-               customer_name, customer_tax_id, customer_branch, customer_address,
+               customer_name, customer_tax_id, customer_branch, customer_address, printed_branch,
                total_amount,
                created_by_id, created_by_name, created_at, updated_at,
                issued_by_id, issued_by_name, issued_at,
@@ -411,7 +411,8 @@ public class BillingNoteRepository {
             r.cancelledByName(), r.cancelledAt(), r.billDate(), r.paymentDueNote(), r.paymentAppointmentDate(),
             r.receivedByName(), r.receivedAt(), r.note(), r.customerName(), r.customerTaxId(), r.customerBranch(),
             r.customerAddress(), r.totalAmount(), r.createdById(), r.createdByName(), r.createdAt(), r.updatedAt(),
-            r.issuedById(), r.issuedByName(), r.issuedAt(), r.settledById(), r.settledByName(), r.settledAt(), lines);
+            r.issuedById(), r.issuedByName(), r.issuedAt(), r.settledById(), r.settledByName(), r.settledAt(), lines,
+            r.printedBranch());
     }
 
     private static BillingNoteDocumentDto mapRow(java.sql.ResultSet rs) throws java.sql.SQLException {
@@ -424,14 +425,16 @@ public class BillingNoteRepository {
             localDate(rs, "bill_date"), rs.getString("payment_due_note"), localDate(rs, "payment_appointment_date"),
             rs.getString("received_by_name"), offsetDateTime(rs, "received_at"), rs.getString("note"),
             rs.getString("customer_name"), rs.getString("customer_tax_id"),
-            th.co.glr.hr.customer.CustomerPrintRule.branch(rs.getString("customer_branch"), rs.getString("customer_tax_id")),
+            // request #153: the branch the rep chose, else (never chosen) the customer's own branch as before
+            th.co.glr.hr.customer.CustomerPrintRule.branch(rs.getString("printed_branch") != null ? rs.getString("printed_branch")
+                : rs.getString("customer_branch"), rs.getString("customer_tax_id")),
             th.co.glr.hr.customer.CustomerPrintRule.addressOnly(rs.getString("customer_address"), rs.getString("customer_branch"), rs.getString("customer_tax_id")),
             rs.getBigDecimal("total_amount"),
             (Long) rs.getObject("created_by_id"), rs.getString("created_by_name"),
             offsetDateTime(rs, "created_at"), offsetDateTime(rs, "updated_at"),
             (Long) rs.getObject("issued_by_id"), rs.getString("issued_by_name"), offsetDateTime(rs, "issued_at"),
             (Long) rs.getObject("settled_by_id"), rs.getString("settled_by_name"), offsetDateTime(rs, "settled_at"),
-            List.of());
+            List.of(), rs.getString("printed_branch"));
     }
 
     private static LocalDate localDate(java.sql.ResultSet rs, String col) throws java.sql.SQLException {
@@ -514,6 +517,12 @@ public class BillingNoteRepository {
             """, new MapSqlParameterSource()
                 .addValue("id", id).addValue("billDate", billDate)
                 .addValue("paymentDueNote", paymentDueNote).addValue("note", note));
+    }
+
+    /** Request #153: the branch printed after the company name. Null is "never chosen" and prints the customer's own. */
+    public void setPrintedBranch(long id, String printedBranch) {
+        jdbc.update("UPDATE sales.billing_note SET printed_branch = :b WHERE id = :id AND status = 'DRAFT'",
+            new MapSqlParameterSource().addValue("b", th.co.glr.hr.customer.CustomerPrintRule.chosenBranch(printedBranch)).addValue("id", id));
     }
 
     public int updateCustomerSnapshot(long id, String customerName, String customerTaxId,

@@ -33,13 +33,17 @@ import {
 } from './createDepositNoticeDraft.js';
 import { DocumentPreparerSelect } from './DocumentPreparerSelect.jsx';
 import { AddresseeSection, KEEP_NAMES } from './AddresseePicker.jsx';
+import { HEAD_OFFICE, PrintedBranchField, companyTaxId, printedCustomerLine, startingPrintedBranch } from './PrintedBranchField.jsx';
 import { ReferenceQuotationSheet } from './ReferenceQuotationSheet.jsx';
 import { invalidateDealDocuments } from '../documentChain/documentChain.js';
 
-// CustomerPrintRule#addressWithBranch: a branch prints only for a customer with a tax id (feedback #72).
-// A person's 13-digit id (starts 1-8) has no branch either (feedback #74).
-const companyTaxId = (taxId) => { const id = String(taxId ?? '').replace(/[\s-]/g, ''); return id !== '' && !/^[1-8]\d{12}$/.test(id); };
-const printedCustomerAddress = (address, branch, taxId) => [address, companyTaxId(taxId) ? branch : null].filter(Boolean).join(' ');
+// Request #153: the address box holds the address alone. A notice saved before the rep could choose the branch still has
+// it joined to the end of its address (the server names it in customerBranch), so the form shows the address without it.
+function addressWithoutJoinedBranch(doc) {
+  const address = doc.customerAddress ?? '';
+  const joined = doc.printedBranch == null && doc.customerBranch ? ` ${doc.customerBranch}` : null;
+  return joined && address.endsWith(joined) ? address.slice(0, -joined.length) : address;
+}
 
 function money(v) {
   if (v == null) return '—';
@@ -315,6 +319,8 @@ function buildPayloadFrom(form, expectedUpdatedAt) {
     depositTotal:    form.depositTotal === '' ? null : Number(form.depositTotal),
     notes:           form.notes,
     preparerId:      form.preparerId ?? null,
+    // request #153: null keeps the stored choice; a customer with no company tax id has no branch to choose
+    printedBranch:   companyTaxId(form.customerTaxId) ? form.printedBranch ?? null : null,
     ...form.names,
     expectedUpdatedAt,
     items: form.items.filter((it) => !isBlankRow(it)).map((it, idx) => ({
@@ -413,6 +419,9 @@ export function DepositNoticePage({ user, ticketId, onBack, backTo, backLabel = 
     // เรียน (feedback #74): the pending choice sent on save, and the label shown meanwhile for a reset
     names: KEEP_NAMES,
     addresseeName: null,
+    // request #153: the branch printed after the company name, and the customer record its saved branches belong to
+    printedBranch: HEAD_OFFICE,
+    branchCustomerId: null,
   });
 
   // Reads (TanStack Query) --- Mount only LOADS existing documents — it must never create one as a side effect
@@ -473,16 +482,6 @@ export function DepositNoticePage({ user, ticketId, onBack, backTo, backLabel = 
 
   // payloadKey of what the page would save, as of the last load/seed or successful save.
   const savedKeyRef = useRef(null);
-  // The customer whose address the form filled in: its branch follows the tax id the document ends up printing.
-  const autoAddressCustomerRef = useRef(null);
-  function changeTaxId(value) {
-    const auto = autoAddressCustomerRef.current;
-    setField('customerTaxId', value);
-    // Only while the address is still the filled one: an address the rep typed is theirs.
-    if (auto && form.customerAddress === printedCustomerAddress(auto.address, auto.branch, form.customerTaxId)) {
-      setField('customerAddress', printedCustomerAddress(auto.address, auto.branch, value));
-    }
-  }
 
   function populateForm(d, customerList = []) {
     // The tax id / address filled from the customer master below are NOT "as loaded": savedKeyRef is seeded from the
@@ -490,15 +489,15 @@ export function DepositNoticePage({ user, ticketId, onBack, backTo, backLabel = 
     // shows). If taxId/address already saved in draft, use them directly Otherwise try to match customerName against
     // master
     let taxId   = d.customerTaxId   ?? '';
-    let address = d.customerAddress ?? '';
+    const storedAddress = addressWithoutJoinedBranch(d);
+    let address = storedAddress;
     const match = d.customerName ? customerList.find(
       (c) => c.name.trim().toLowerCase() === d.customerName.trim().toLowerCase()
     ) : null;
     if (match && (!taxId || !address)) {
       taxId   = taxId   || match.taxId   || '';
-      address = address || printedCustomerAddress(match.address, match.branch, taxId);
+      address = address || match.address || '';
     }
-    autoAddressCustomerRef.current = match && address === printedCustomerAddress(match.address, match.branch, taxId) ? match : null;
     const seeded = {
       customerName:    d.customerName   ?? '',
       customerTaxId:   taxId,
@@ -513,11 +512,13 @@ export function DepositNoticePage({ user, ticketId, onBack, backTo, backLabel = 
       preparerId:      d.preparerId    ?? null,
       names:           KEEP_NAMES,
       addresseeName:   null,
+      printedBranch:   startingPrintedBranch(d),
+      branchCustomerId: d.customerId ?? match?.id ?? null,
       // A qty < 0 line is the quotation's ส่วนลดพิเศษ: its qty is not editable and is allowed past the qty > 0 check.
       items:           (d.items ?? []).map((it) => ({ ...it, discount: Number(it.qty) < 0 })),
     };
     savedKeyRef.current = payloadKey(buildPayloadFrom({
-      ...seeded, customerTaxId: d.customerTaxId ?? '', customerAddress: d.customerAddress ?? '',
+      ...seeded, customerTaxId: d.customerTaxId ?? '', customerAddress: storedAddress,
     }, null));
     setForm(seeded);
   }
@@ -698,13 +699,15 @@ export function DepositNoticePage({ user, ticketId, onBack, backTo, backLabel = 
     }
   }
 
+  // Another customer starts on สำนักงานใหญ่ again: the chosen branch belonged to the customer before.
   function selectCustomer(c) {
-    autoAddressCustomerRef.current = c;
     setForm((f) => ({
       ...f,
       customerName:    c.name,
       customerTaxId:   c.taxId ?? '',
-      customerAddress: printedCustomerAddress(c.address, c.branch, c.taxId),
+      customerAddress: c.address ?? '',
+      printedBranch:   HEAD_OFFICE,
+      branchCustomerId: c.id,
     }));
     setCsSearch('');
     clearFieldError('customerName');
@@ -719,12 +722,15 @@ export function DepositNoticePage({ user, ticketId, onBack, backTo, backLabel = 
       addresseeName: null,
       customerName: c.name,
       customerTaxId: c.taxId ?? '',
-      customerAddress: printedCustomerAddress(c.address, c.branch, c.taxId),
+      customerAddress: c.address ?? '',
+      printedBranch: HEAD_OFFICE,
+      branchCustomerId: c.id,
     }));
   }
 
   function resetAddressee() {
-    setForm((f) => ({ ...f, names: { ...f.names, addresseeCustomerId: null, addresseeReset: true }, addresseeName: 'ลูกค้าตามใบเสนอราคา' }));
+    setForm((f) => ({ ...f, names: { ...f.names, addresseeCustomerId: null, addresseeReset: true }, addresseeName: 'ลูกค้าตามใบเสนอราคา',
+      printedBranch: HEAD_OFFICE, branchCustomerId: null }));
   }
 
 
@@ -1053,7 +1059,11 @@ export function DepositNoticePage({ user, ticketId, onBack, backTo, backLabel = 
                 </div>
                 <div className="col-span-full">
                   <span className="block text-2xs font-bold uppercase text-text-muted">ที่อยู่</span>
-                  <strong className="whitespace-pre-line">{form.customerAddress || '-'}</strong>
+                  <strong className="whitespace-pre-line">{doc?.customerAddress || form.customerAddress || '-'}</strong>
+                </div>
+                <div className="col-span-full">
+                  <span className="block text-2xs font-bold uppercase text-text-muted">บนเอกสารจะพิมพ์ว่า</span>
+                  <strong className="break-words">{printedCustomerLine(doc?.customerName, doc?.printedBranch == null ? null : doc.customerBranch, doc?.customerTaxId) || '-'}</strong>
                 </div>
               </div>
             ) : (
@@ -1087,7 +1097,7 @@ export function DepositNoticePage({ user, ticketId, onBack, backTo, backLabel = 
                 </FormField>
                 <FormField label="เลขประจำตัวผู้เสียภาษี" htmlFor="doc-customer-tax">
                   <input id="doc-customer-tax" value={form.customerTaxId}
-                    onChange={(e) => changeTaxId(e.target.value)} placeholder="0000000000000" />
+                    onChange={(e) => setField('customerTaxId', e.target.value)} placeholder="0000000000000" />
                 </FormField>
                 <div className="col-span-full">
                   <FormField label="ที่อยู่" htmlFor="doc-customer-address">
@@ -1102,6 +1112,10 @@ export function DepositNoticePage({ user, ticketId, onBack, backTo, backLabel = 
                   </details>
                 ) : null}
                 </>)}
+                {/* While a reset to the quotation's customer is pending the header is not known yet: saved, it shows again. */}
+                <PrintedBranchField idPrefix="doc" showToast={showToast} customerId={form.branchCustomerId}
+                  customerName={form.addresseeName ? null : form.customerName} taxId={form.customerTaxId}
+                  value={form.printedBranch} onChange={(v) => setField('printedBranch', v)} />
                 <FormField label="โครงการ" htmlFor="doc-project">
                   <input id="doc-project" value={form.projectName}
                     onChange={(e) => setField('projectName', e.target.value)} placeholder="โครงการ…" />

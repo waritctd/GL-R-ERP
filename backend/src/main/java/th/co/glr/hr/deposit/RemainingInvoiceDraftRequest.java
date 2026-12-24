@@ -26,8 +26,20 @@ public record RemainingInvoiceDraftRequest(
     // spec 0029: bill only the picked lines (create only; a revision keeps it). null/false = the whole remainder.
     Boolean partial,
     // the picks of a partial notice: resolved line seq and quantity; null on an update keeps the stored picks
-    List<PartialPick> lines
+    List<PartialPick> lines,
+    // request #153: the branch printed in brackets after the company name. null keeps what is stored (create: สำนักงานใหญ่),
+    // blank prints none.
+    @Size(max = 100) String printedBranch
 ) {
+    /** Keeps the stored printed branch. */
+    public RemainingInvoiceDraftRequest(Long quotationId, String reference, String depositReference, LocalDate docDate,
+                                        List<String> notes, Long preparerId, Long addresseeCustomerId, Boolean addresseeReset,
+                                        java.math.BigDecimal typedTotal, Long deliveryRequestId, Boolean partial,
+                                        List<PartialPick> lines) {
+        this(quotationId, reference, depositReference, docDate, notes, preparerId, addresseeCustomerId, addresseeReset,
+            typedTotal, deliveryRequestId, partial, lines, null);
+    }
+
     /** {@code description} (optional) is the line text the rep saw for this seq; a different resolved text means the quotation changed. */
     public record PartialPick(int seq, java.math.BigDecimal qty, String description) {
         public PartialPick(int seq, java.math.BigDecimal qty) { this(seq, qty, null); }
@@ -37,7 +49,7 @@ public record RemainingInvoiceDraftRequest(
                                         List<String> notes, Long preparerId, Long addresseeCustomerId, Boolean addresseeReset,
                                         java.math.BigDecimal typedTotal, Long deliveryRequestId) {
         this(quotationId, reference, depositReference, docDate, notes, preparerId, addresseeCustomerId, addresseeReset,
-            typedTotal, deliveryRequestId, null, null);
+            typedTotal, deliveryRequestId, null, (List<PartialPick>) null);
     }
 
     public RemainingInvoiceDraftRequest(Long quotationId, String reference, String depositReference, LocalDate docDate,

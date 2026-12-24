@@ -468,6 +468,23 @@ function mockPrintsBranch(taxId) {
   return id !== '' && !/^[1-8]\d{12}$/.test(id);
 }
 
+// customers.customer_branch (V299, request #153): the branches reps added per customer id.
+const MOCK_HEAD_OFFICE = 'สำนักงานใหญ่';
+const mockCustomerBranches = new Map();
+// CustomerRepository#branchNames: the customer's own branch, then the added ones, never สำนักงานใหญ่.
+function mockBranchNames(customerId) {
+  const customer = mockCustomers.find((c) => c.id === Number(customerId));
+  const names = [String(customer?.branch ?? '').trim(), ...(mockCustomerBranches.get(Number(customerId)) ?? [])];
+  return [...new Set(names.filter((n) => n && n !== MOCK_HEAD_OFFICE))];
+}
+// printed_branch (V299): a sent value is the rep's choice ('' = print none), an absent one keeps what is stored.
+// customerBranch is what prints: the choice under CustomerPrintRule#branch, else (never chosen) `ownBranch` as before.
+function mockApplyPrintedBranch(row, payload, ownBranch = null) {
+  row.printedBranch = payload?.printedBranch != null ? String(payload.printedBranch).trim() : row.printedBranch ?? null;
+  const branch = row.printedBranch ?? ownBranch;
+  row.customerBranch = branch && mockPrintsBranch(row.customerTaxId) ? branch : null;
+}
+
 const mockCustomers = [
   { id: 1, name: 'บริษัท สมมติก้าวไกล คอนสตรัคชั่น จำกัด',  taxId: '0105565012345', customerCode: 'S001', address: '123 ถนนสุขุมวิท แขวงคลองเตย กรุงเทพฯ 10110', branch: 'สำนักงานใหญ่', phone: '02-123-4567' },
   { id: 2, name: 'บริษัท สมมติ ดีเวลลอปเมนท์ จำกัด', taxId: '0105556789012', customerCode: 'S002-1', address: '456 ถนนรัชดาภิเษก แขวงลาดยาว กรุงเทพฯ 10900',  branch: 'สำนักงานใหญ่', phone: '02-234-5678' },
@@ -1545,9 +1562,8 @@ function mockDepositNoticeHeaderAutofill(ticket, payload) {
     const customer = mockCustomers.find((c) => c.id === ticket.customerId);
     if (customer) {
       if (customerTaxId == null) customerTaxId = blankToNull(customer.taxId);
-      if (customerAddress == null) {
-        customerAddress = blankToNull([customer.address, mockPrintsBranch(customerTaxId) ? customer.branch : null].filter(Boolean).join(' '));
-      }
+      // request #153: the address alone; the branch prints after the name (printedBranch)
+      if (customerAddress == null) customerAddress = blankToNull(customer.address);
     }
   }
   if (projectName == null) {
@@ -21483,6 +21499,27 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       mockProjects.push(project);
       return delay({ project });
     },
+    // Mirrors CustomerController#listBranches / CustomerService#listBranches.
+    async branches(customerId) {
+      requireCustomerViewer();
+      return delay({ branches: mockBranchNames(customerId) });
+    },
+    // Mirrors CustomerService#addBranch: sales, the CEO, or a MANAGE_ALL_SALES_DOCUMENTS / ISSUE_BILLING_NOTE holder.
+    // ⚠️ AUTHZ CAVEAT: an approximation, never the authority.
+    async addBranch(customerId, name) {
+      const user = requireSession();
+      if (!(['sales', 'ceo'].includes(user.role) || holdsAllSalesDocumentsGrant(user) || user.canIssueBillingNote)) {
+        fail('ไม่มีสิทธิ์เพิ่มสาขาของลูกค้า', 403);
+      }
+      if (!mockCustomers.some((c) => c.id === Number(customerId))) fail('ไม่พบลูกค้ารายนี้', 404);
+      const branch = String(name ?? '').trim();
+      if (!branch) fail('กรุณาระบุชื่อสาขา', 400);
+      if (branch.length > 100) fail('name ยาวเกินกำหนด', 400);
+      if (branch !== MOCK_HEAD_OFFICE && !mockBranchNames(customerId).includes(branch)) {
+        mockCustomerBranches.set(Number(customerId), [...(mockCustomerBranches.get(Number(customerId)) ?? []), branch]);
+      }
+      return delay({ branches: mockBranchNames(customerId) });
+    },
   },
 
   // Mirrors DepositNoticeController + DepositNoticeService (deposit/).
@@ -21560,7 +21597,11 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
         notes, items, issuedByName: null, preparerName: ticket.createdByName ?? user.name, preparerId: ticket.createdById ?? user.id,
         hasPdf: false, hasXlsx: false,
         createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
+        // the deal's own customer while the notice carries its name (DepositNoticeRepository#headerCustomerId)
+        customerId: payload.customerName == null || payload.customerName === ticket.customerName ? ticket.customerId ?? null : null,
       });
+      // every new notice starts on สำนักงานใหญ่ (DepositNoticeService#createDraftInternal)
+      mockApplyPrintedBranch(doc, { printedBranch: payload.printedBranch ?? MOCK_HEAD_OFFICE });
       mockDepositNotices.push(doc);
       return delay({ depositNotice: structuredClone(doc) });
     },
@@ -21638,6 +21679,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
           updatedAt: new Date(Math.max(Date.now(), (Date.parse(doc.updatedAt) || 0) + 1)).toISOString(),
         });
         mockApplyIssueNames(doc, payload, ticketForName);
+        mockApplyPrintedBranch(doc, payload);
         Object.assign(doc, buildMockDoc(doc));
         return delay({ depositNotice: structuredClone(doc) });
       }
@@ -21665,6 +21707,8 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
         updatedAt:       new Date(Math.max(Date.now(), (Date.parse(doc.updatedAt) || 0) + 1)).toISOString(),
       });
       mockApplyIssueNames(doc, payload, ticketForName);
+      if (doc.addresseeCustomerId != null) doc.customerId = doc.addresseeCustomerId;
+      mockApplyPrintedBranch(doc, payload);
       const updated = buildMockDoc(doc);
       Object.assign(doc, updated);
       return delay({ depositNotice: structuredClone(doc) });
@@ -21921,7 +21965,10 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
         createdAt: now, updatedAt: now,
         issuedById: null, issuedByName: null, issuedAt: null,
         items: snap.items.map((it, i) => ({ id: `${id}-${i + 1}`, remainingInvoiceId: id, ...it })),
+        customerId: ticket.customerId ?? null,
       });
+      // every new invoice starts on สำนักงานใหญ่ (RemainingInvoiceService#createDraft)
+      mockApplyPrintedBranch(mockRemainingInvoices.at(-1), { printedBranch: payload.printedBranch ?? MOCK_HEAD_OFFICE });
       return delay({ remainingInvoice: structuredClone(mockRemainingInvoices.find((r) => r.id === id)) });
     },
 
@@ -21957,6 +22004,8 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       requireRemainingInvoiceWriteGate(ticket);
       if (row.status !== 'DRAFT') fail('ใบแจ้งหนี้ส่วนที่เหลือนี้ไม่ได้อยู่ในสถานะร่าง (DRAFT)', 409);
       mockApplyIssueNames(row, payload, ticket);
+      row.customerId = row.addresseeCustomerId ?? ticket.customerId ?? null;
+      mockApplyPrintedBranch(row, payload, row.customerBranch);
       // the dialog sends its whole body, so an absent typedTotal clears it (RemainingInvoiceService#updateDraft)
       const snap = row.partial
         ? mockApplyPartial(ticket, mockRemainingInvoiceSnapshot(ticket),
@@ -22175,7 +22224,10 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
         issuedById: null, issuedByName: null, issuedAt: null,
         settledById: null, settledByName: null, settledAt: null,
         lines: [],
+        printedBranch: null,
       };
+      // without a choice the note prints the customer's own branch, as before (BillingNoteService#createDraft)
+      mockApplyPrintedBranch(note, payload, customer.branch);
       // Resolve/validate lines BEFORE pushing the note — mirrors @Transactional: a line-validation failure (cap,
       // unknown source, already-claimed, fully-paid, bad MANUAL fields) must leave no trace, not an orphan DRAFT
       // with zero lines.
@@ -22206,7 +22258,8 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       const customer = mockCustomers.find((c) => c.id === row.customerId);
       if (customer) {
         row.customerName = customer.name; row.customerTaxId = customer.taxId;
-        row.customerBranch = customer.taxId ? customer.branch : null; row.customerAddress = customer.address;
+        row.customerAddress = customer.address;
+        mockApplyPrintedBranch(row, payload, customer.branch);
       }
       if (payload.lines != null) mockWriteBillingNoteLines(row, payload.lines);
       row.updatedAt = new Date().toISOString();
@@ -24798,6 +24851,8 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
         hasPdf: false, hasXlsx: false,
         createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
       });
+      doc.customerId = ticket.customerId ?? null;
+      mockApplyPrintedBranch(doc, { printedBranch: MOCK_HEAD_OFFICE });
       mockDepositNotices.push(doc);
 
       pushPricingRequestEvent(pr, user, 'DEPOSIT_NOTICE_DRAFTED_FROM_QUOTATION', pr.status, pr.status,

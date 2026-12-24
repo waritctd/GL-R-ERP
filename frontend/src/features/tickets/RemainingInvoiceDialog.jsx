@@ -9,6 +9,7 @@ import { ConfirmDialog } from '../../components/common/ConfirmDialog.jsx';
 import { DialogSummary } from '../../components/common/DocumentDialogParts.jsx';
 import { FormField } from '../../components/common/FormField.jsx';
 import { AddresseeSection, KEEP_NAMES } from '../deposits/AddresseePicker.jsx';
+import { HEAD_OFFICE, PrintedBranchField, companyTaxId, startingPrintedBranch } from '../deposits/PrintedBranchField.jsx';
 import { DocumentPreparerSelect } from '../deposits/DocumentPreparerSelect.jsx';
 import { Modal } from '../../components/common/Modal.jsx';
 import { useIsMobile } from '../../hooks/useIsMobile.js';
@@ -84,6 +85,11 @@ function Section({ title, children }) {
 /** เรียน as the stored invoice shows it (feedback #74). */
 function shownNames(draft) {
   return { addressee: { name: draft.customerName, detail: customerDetail(draft.customerTaxId, draft.customerAddress) } };
+}
+
+/** The customer whose line the invoice prints, for สาขาที่พิมพ์ท้ายชื่อบริษัท (request #153). */
+function branchCustomerOf(draft) {
+  return { id: draft.customerId ?? null, name: draft.customerName, taxId: draft.customerTaxId };
 }
 
 function customerDetail(taxId, address) {
@@ -595,6 +601,8 @@ function DraftEditor({ draft, issuedOfSameQuotation, issuedMode = false, onCance
   // เรียน (feedback #74): the pending choice sent on save, and what the picker shows meanwhile
   const [names, setNames] = useState(KEEP_NAMES);
   const [shown, setShown] = useState(() => shownNames(draft));
+  const [printedBranch, setPrintedBranch] = useState(() => startingPrintedBranch(draft));
+  const [branchCustomer, setBranchCustomer] = useState(() => branchCustomerOf(draft));
   const [saving, setSaving] = useState(false);
   const [issuing, setIssuing] = useState(false);
   // Issuing mints the legal document number and cannot be undone, so it asks first.
@@ -614,8 +622,17 @@ function DraftEditor({ draft, issuedOfSameQuotation, issuedMode = false, onCance
     setTypedTotal(draft.typedTotal != null ? String(draft.typedTotal) : '');
     setNames(KEEP_NAMES);
     setShown(shownNames(draft));
+    setPrintedBranch(startingPrintedBranch(draft));
+    setBranchCustomer(branchCustomerOf(draft));
     setNotes(draft.notes ?? []);
   }, [draft]);
+
+  // What every save sends. printedBranch: null keeps the stored choice (a customer with no company tax id has none).
+  function draftBody() {
+    return { reference, depositReference, docDate, notes, preparerId, typedTotal: typedTotal === '' ? null : Number(typedTotal),
+      printedBranch: companyTaxId(branchCustomer.taxId) ? printedBranch : null,
+      ...(draft.partial ? { lines: picksToLines(picks, pickLines) } : {}), ...names };
+  }
 
   function toggleNote(text) {
     setNotes((current) => (current.includes(text) ? current.filter((n) => n !== text) : [...current, text]));
@@ -633,7 +650,7 @@ function DraftEditor({ draft, issuedOfSameQuotation, issuedMode = false, onCance
     setError(null);
     setSaving(true);
     try {
-      await api.storedRemainingInvoices.update(draft.id, { reference, depositReference, docDate, notes, preparerId, typedTotal: typedTotal === '' ? null : Number(typedTotal), ...(draft.partial ? { lines: picksToLines(picks, pickLines) } : {}), ...names });
+      await api.storedRemainingInvoices.update(draft.id, draftBody());
       await onSaved?.();
     } catch (err) {
       await reloadPicksIfChanged(err);
@@ -652,7 +669,7 @@ function DraftEditor({ draft, issuedOfSameQuotation, issuedMode = false, onCance
     setError(null);
     setIssuing(true);
     try {
-      await api.storedRemainingInvoices.update(draft.id, { reference, depositReference, docDate, notes, preparerId, typedTotal: typedTotal === '' ? null : Number(typedTotal), ...(draft.partial ? { lines: picksToLines(picks, pickLines) } : {}), ...names });
+      await api.storedRemainingInvoices.update(draft.id, draftBody());
       await api.storedRemainingInvoices.issue(draft.id);
       await onIssued?.();
     } catch (err) {
@@ -722,11 +739,21 @@ function DraftEditor({ draft, issuedOfSameQuotation, issuedMode = false, onCance
           onPick={(c) => {
             setNames({ addresseeCustomerId: c.id, addresseeReset: null });
             setShown({ addressee: { name: c.name, detail: customerDetail(c.taxId, c.address) } });
+            // another customer starts on สำนักงานใหญ่ again
+            setPrintedBranch(HEAD_OFFICE);
+            setBranchCustomer({ id: c.id, name: c.name, taxId: c.taxId });
           }}
           onReset={() => {
             setNames({ addresseeCustomerId: null, addresseeReset: true });
             setShown({ addressee: { name: 'ลูกค้าตามใบเสนอราคา', detail: null } });
+            // the quotation's customer is not known here until the save: the list shows again after it
+            setPrintedBranch(HEAD_OFFICE);
+            setBranchCustomer({ id: null, name: null, taxId: null });
           }} />
+        <div className={FIELD_GRID}>
+          <PrintedBranchField idPrefix="remaining-invoice" showToast={showToast} customerId={branchCustomer.id}
+            customerName={branchCustomer.name} taxId={branchCustomer.taxId} value={printedBranch} onChange={setPrintedBranch} />
+        </div>
       </Section>
 
       <Section title="ข้อมูลเอกสาร">

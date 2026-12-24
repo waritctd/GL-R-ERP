@@ -226,10 +226,13 @@ public class DepositNoticeService {
 
         var effective = new DepositNoticeDraftRequest(
             header.customerNameOr(req.customerName() != null ? req.customerName() : s.customerName()),
-            header.taxId(), header.address(),
+            // request #153: the address box holds the address alone; the branch prints after the name
+            header.taxId(), header.addressOnly(),
             header.projectName(), reference,
             effectiveDepositPercent,
-            notes, items, null, actor.id()
+            notes, items, null, actor.id(), null, null, null,
+            // every new notice starts on สำนักงานใหญ่, whatever the customer record says
+            req.printedBranch() != null ? req.printedBranch() : th.co.glr.hr.customer.CustomerPrintRule.HEAD_OFFICE
         );
 
         long docId = docs.createDraft(ticketId, effective, items, actor.name(), names);
@@ -305,13 +308,15 @@ public class DepositNoticeService {
                 names.addresseeCustomerId());
         }
         boolean fromMaster = fromQuotation || names.addresseeCustomerId() != null;
+        // request #153: once a branch is chosen (now or on an earlier save) the address is stored without it
+        boolean branchChosen = req.printedBranch() != null || doc.printedBranch() != null;
         var effective = new DepositNoticeDraftRequest(
             fromMaster ? quotationHeader.customerName() : req.customerName(),
             fromMaster ? quotationHeader.taxId() : req.customerTaxId(),
-            fromMaster ? quotationHeader.address() : req.customerAddress(),
+            fromMaster ? (branchChosen ? quotationHeader.addressOnly() : quotationHeader.address()) : req.customerAddress(),
             req.projectName(), fromQuotation ? reference : req.reference(),
             depositPercent,
-            req.notes(), items, req.expectedUpdatedAt(), req.preparerId(), null, null, typedTotal
+            req.notes(), items, req.expectedUpdatedAt(), req.preparerId(), null, null, typedTotal, req.printedBranch()
         );
         docs.update(docId, effective, doc.items(), doc.status(), names);
         DepositNoticeDto updated = docs.findById(docId).orElseThrow();
@@ -368,6 +373,7 @@ public class DepositNoticeService {
         changed(parts, "ชื่อลูกค้า", before.customerName(), after.customerName());
         changed(parts, "เลขผู้เสียภาษี", before.customerTaxId(), after.customerTaxId());
         changed(parts, "ที่อยู่", before.customerAddress(), after.customerAddress());
+        if (after.printedBranch() != null) changed(parts, "สาขาที่พิมพ์ท้ายชื่อ", before.printedBranch(), after.printedBranch());
         changed(parts, "โครงการ", before.projectName(), after.projectName());
         changed(parts, "หมายเหตุ", String.join(" / ", before.notes()), String.join(" / ", after.notes()));
         if (!sameLines(before.items(), after.items())) {
@@ -648,8 +654,8 @@ public class DepositNoticeService {
         return docs.findById(docId).orElseThrow();
     }
 
-    /** The STORED notice as the renderer prints it: only stored fields (createDraft already appended the customer's
-     * branch to the stored address, so it prints there once). A DRAFT has no issue date yet and prints {@code today}, and
+    /** The STORED notice as the renderer prints it. The branch the rep chose prints in brackets after the name (request
+     * #153); a notice with no choice still carries its branch at the end of the address and prints it there once. A DRAFT has no issue date yet and prints {@code today}, and
      * prints ฉบับร่าง in the number cell (presentation only; nothing stored changes) so the file cannot pass for issued. */
     DepositNoticeRenderModel renderModel(DepositNoticeDto doc, LocalDate today) {
         // a DRAFT file (ฉบับร่าง) never carries a real signature
@@ -657,7 +663,8 @@ public class DepositNoticeService {
             : docs.findPreparerSignature(doc.preparerId());
         return new DepositNoticeRenderModel(doc.issueDate() != null ? doc.issueDate() : today,
             doc.docNumber() != null ? doc.docNumber() : "ฉบับร่าง",
-            doc.customerName(), null, doc.customerTaxId(), doc.customerAddress(), doc.projectName(), doc.reference(),
+            doc.customerName(), doc.printedBranch() == null ? null : doc.customerBranch(), doc.customerTaxId(),
+            doc.customerAddress(), doc.projectName(), doc.reference(),
             doc.items(), doc.subtotal(), doc.depositPercent(), doc.depositAmount(), doc.vatAmount(), doc.totalPayable(),
             doc.preparerName(),
             sig.map(x -> x.image()).orElse(null));
@@ -1760,12 +1767,11 @@ public class DepositNoticeService {
 
     /** Resolved customer-master header fields, shared by createDraft (deposit notice) and the
      * remaining-invoice methods below — see {@link #resolveCustomerHeader} for the lookup rule.
-     * {@code branch} is carried standalone: createDraft only folds branch INTO the joined address
-     * string, but the remaining invoice's B7 line needs it
-     * separately ("<name> (<branch>) / เลขประจำตัวผู้เสียภาษี : <taxId>"). {@code addressOnly} is
-     * the address WITHOUT the branch folded in, because the remaining invoice's B8 must not repeat
-     * the branch (B7 already shows it in parens) — {@code address} itself is what createDraft
-     * builds (address+branch joined) and must not change. */
+     * {@code branch} is the customer's own branch, carried standalone for the B7 line
+     * ("<name> (<branch>) / เลขประจำตัวผู้เสียภาษี : <taxId>"). {@code addressOnly} is the address WITHOUT
+     * the branch folded in: what the remaining invoice stores, and since request #153 the deposit notice too.
+     * {@code address} is the older joined form (address + branch), still used for a deposit notice with no
+     * chosen branch and by {@link #quotationBuyer}. */
     // Package-private (not private) — reused by RemainingInvoiceService's own customer snapshot.
     record CustomerHeaderInfo(String taxId, String address, String addressOnly, String branch, String projectName,
                               String customerName) {
@@ -1901,7 +1907,8 @@ public class DepositNoticeService {
         if ((customerTaxId == null || customerAddress == null) && customerId != null) {
             CustomerDto customer = customers.findById(customerId).orElse(null);
             if (customer != null) {
-                addressOnly = blankToNull(customer.address());
+                // an address the caller typed stays the address; only a looked-up one comes from the customer
+                addressOnly = customerAddress != null ? customerAddress : blankToNull(customer.address());
                 if (customerTaxId == null) {
                     customerTaxId = blankToNull(customer.taxId());
                 }
