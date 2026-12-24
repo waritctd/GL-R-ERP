@@ -436,25 +436,22 @@ class TicketServiceTest {
     }
 
     @Test
-    void waiveDeposit_ownerOrSalesManagerOnlyAndIssueImportRequestCanBypassNotice() {
-        // Deposit policy is set by the OWNING sales rep, or sales_manager as a backup.
-        // salesActor (id 1L) owns ticket 10L (stubDeal's createdById), so it grants here; the
-        // account/ceo roles do not.
+    void waiveDeposit_isForTheCeoOnly() {
+        // Spec 0034: setting the policy by hand takes a deal out of the import request rule, so only the CEO may.
+        // salesActor (id 1L) owns ticket 10L and is refused like everyone else.
         stubDeal(10L, 1L, TicketStatus.QUOTATION_ISSUED, List.of(), null, null,
             DealStage.ORDER_RECEIVED, null);
 
-        service.waiveDeposit(10L, DepositPolicy.WAIVED, "ลูกค้าเครดิตดี", salesActor);
+        service.waiveDeposit(10L, DepositPolicy.WAIVED, "ลูกค้าเครดิตดี", ceoActor);
 
-        verify(ticketRepo).updateDepositPolicy(10L, DepositPolicy.WAIVED, "ลูกค้าเครดิตดี", 1L);
-        verify(ticketRepo).addEvent(eq(10L), eq(1L), anyString(),
+        verify(ticketRepo).updateDepositPolicy(10L, DepositPolicy.WAIVED, "ลูกค้าเครดิตดี", 4L);
+        verify(ticketRepo).addEvent(eq(10L), eq(4L), anyString(),
             eq(TicketEventKind.POLICY_CHANGED), eq(DealStage.ORDER_RECEIVED), eq(DealStage.ORDER_RECEIVED),
             eq("deposit_policy → WAIVED — ลูกค้าเครดิตดี"));
-        // account, ceo, and a non-owning sales rep are still refused. sales_manager is NOT in
-        // this list — see waiveDeposit_grantsSalesManagerAsBackupOwner below.
         assertForbidden(() -> service.waiveDeposit(10L, DepositPolicy.WAIVED, "account ขอเอง", accountActor));
-        assertForbidden(() -> service.waiveDeposit(10L, DepositPolicy.WAIVED, "ceo ขอเอง", ceoActor));
+        assertForbidden(() -> service.waiveDeposit(10L, DepositPolicy.WAIVED, "เจ้าของงานขอเอง", salesActor));
         assertForbidden(() -> service.waiveDeposit(10L, DepositPolicy.WAIVED, "sales อื่นขอเอง", otherSales));
-        assertBadRequest(() -> service.waiveDeposit(10L, DepositPolicy.WAIVED, " ", salesActor));
+        assertBadRequest(() -> service.waiveDeposit(10L, DepositPolicy.WAIVED, " ", ceoActor));
 
     }
 

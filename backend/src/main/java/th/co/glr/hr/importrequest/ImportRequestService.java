@@ -383,7 +383,7 @@ public class ImportRequestService {
      * Raises AND ISSUES one ใบขอซื้อ per FACTORY on the deal that does not already have a live one
      * (no DRAFT is left behind; each row comes back ISSUED with a doc number and step
      * CONTACTED, and the first one moves the deal to PROCUREMENT). All-or-nothing: a missing lead time,
-     * an empty item list or the payment gate refuses the whole call with a 409 before anything is
+     * an empty item list or the deposit rule (spec 0034) refuses the whole call with a 409 before anything is
      * written. Resolves each
      * line's factory per {@link ImportRequestQueryRepository#factoryResolutionCandidates}'s cascade —
      * see that method's Javadoc for the order and {@link #resolveFactoryGroups} for the match-or-create
@@ -418,8 +418,12 @@ public class ImportRequestService {
         TicketSnapshot snapshot = requireTicket(ticketId);
         requireDealActive(snapshot);
         requireSomethingToOrder(ticketId);
+        // Spec 0034: a deal that asks for a deposit waits for accounting or the CEO. After the order is confirmed above
+        // (that sets the policy), before anything of the request is written.
+        TicketSummaryDto summary = requireTicketSummary(ticketId);
+        ticketService.requireDepositInForImportRequest(summary);
         // Raising the import request is itself the import decision.
-        ticketService.recordProcurementSourceImplied(requireTicketSummary(ticketId), actor.id());
+        ticketService.recordProcurementSourceImplied(summary, actor.id());
 
         // 400 before anything is written (the picker and auto-create below both write).
         Map<String, ImportRequestRequests.NewFactoryLeadTimeInput> suppliedLeadTimes =
@@ -737,6 +741,11 @@ public class ImportRequestService {
                 "กรุณาระบุระยะเวลานำเข้า (วัน) ของโรงงาน " + draft.factoryName());
         }
 
+        // Spec 0034: a factory's first issue waits for the deposit. A new version of an issued request does not: that
+        // order is already with the factory.
+        if (draft.version() <= 1) {
+            ticketService.requireDepositInForImportRequest(requireTicketSummary(draft.ticketId()));
+        }
         String override = request == null || request.docNumber() == null
             || request.docNumber().isBlank() ? null : request.docNumber().strip();
         return issueStoredDraft(draft, override, dealSnapshot, actor);
@@ -744,7 +753,7 @@ public class ImportRequestService {
 
     /**
      * The write half of {@link #issue}: everything AFTER the issuability checks (status, items, lead
-     * time, payment gate). Shared with {@link #createDrafts}, which pre-checks every new factory and
+     * time, deposit rule). Shared with {@link #createDrafts}, which pre-checks every new factory and
      * then issues each freshly inserted row through here, so the two paths cannot drift.
      */
     private ImportRequestDto issueStoredDraft(ImportRequestDto draft, String override,

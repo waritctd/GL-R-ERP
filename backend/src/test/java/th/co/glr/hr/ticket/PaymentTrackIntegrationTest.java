@@ -250,7 +250,7 @@ class PaymentTrackIntegrationTest extends AbstractPostgresIntegrationTest {
         // paymentStatus is non-null and not CUSTOMER_CONFIRMED).
         // Deposit policy is set by the OWNING sales rep (or a sales_manager) -- salesActor owns
         // this deal (buildDealToQuotationAccepted creates it under salesRepId).
-        ticketService.waiveDeposit(deal.ticketId(), DepositPolicy.WAIVED, "ทดสอบ bypass path", salesActor);
+        ticketService.waiveDeposit(deal.ticketId(), DepositPolicy.WAIVED, "ทดสอบ bypass path", ceoActor);
         assertThat(depositPolicyOf(deal.ticketId())).isEqualTo(DepositPolicy.WAIVED);
 
         // site 1: null -> CUSTOMER_CONFIRMED (the bypass path's entry edge is identical to REQUIRED's).
@@ -336,12 +336,10 @@ class PaymentTrackIntegrationTest extends AbstractPostgresIntegrationTest {
         long ticketId = createBareTicket();
         tickets.updatePaymentStatusUnchecked(ticketId, PaymentTrack.DEPOSIT_NOTICE_ISSUED);
 
-        // Driven as salesActor (the deal's owner, createBareTicket's salesRepId) rather
-        // than accountActor -- accountActor is not allowed to touch the deposit
-        // policy at all, so it would 403 on the ownership gate before ever reaching this
-        // guard. salesActor IS the owner, so this isolates guard c (FR-A-05) on its own.
+        // Driven as the CEO, the one role that may set the policy by hand (spec 0034), so this isolates guard c
+        // (FR-A-05) on its own.
         assertThatThrownBy(() -> ticketService.waiveDeposit(
-                ticketId, DepositPolicy.WAIVED, "สายเกินไป", salesActor))
+                ticketId, DepositPolicy.WAIVED, "สายเกินไป", ceoActor))
             .isInstanceOfSatisfying(ApiException.class,
                 e -> assertThat(e.getStatus()).isEqualTo(HttpStatus.CONFLICT));
 
@@ -354,7 +352,7 @@ class PaymentTrackIntegrationTest extends AbstractPostgresIntegrationTest {
     void confirmOrder_onANoDepositDeal_notifiesAccount_andAReConfirmSendsNothingMore() {
         long accountId = mailer.seedRoleEmployee("account");
         Deal deal = buildDealToQuotationAccepted("nodeposit-notice");
-        ticketService.waiveDeposit(deal.ticketId(), DepositPolicy.WAIVED, "ทดสอบแจ้งบัญชี", salesActor);
+        ticketService.waiveDeposit(deal.ticketId(), DepositPolicy.WAIVED, "ทดสอบแจ้งบัญชี", ceoActor);
 
         orderConfirmation.confirmOrder(
             deal.pricingRequestId(), new ConfirmOrderRequest(UUID.randomUUID().toString()), salesActor);

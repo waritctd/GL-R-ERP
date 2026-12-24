@@ -2564,6 +2564,22 @@ function requireDepositPolicyOwner(ticket) {
   return user;
 }
 
+// TicketService.importRequestBlocked (docs/specs/0034): a deal that asks for a deposit waits for accounting or the CEO.
+const MOCK_DEPOSIT_IN = ['DEPOSIT_PAID', 'AWAITING_FINAL_PAYMENT', 'FULLY_PAID'];
+function mockImportRequestBlocked(ticket) {
+  return ticket.depositPolicy === 'REQUIRED' && !MOCK_DEPOSIT_IN.includes(ticket.paymentStatus)
+    && !(ticket.irBeforeDeposit ?? []).some((r) => r.status === 'APPROVED');
+}
+function mockRequireDepositInForImportRequest(ticket) {
+  if (mockImportRequestBlocked(ticket)) fail('ออกใบขอซื้อ (IR) ได้เมื่อบัญชียืนยันรับมัดจำแล้ว หรือ CEO อนุมัติให้สั่งก่อนรับมัดจำ', 409);
+}
+// TicketService.importRequestHeld: what the page shows and what can be asked. The mock keeps the confirmed case only;
+// the unconfirmed case (an approved quotation that asks for a deposit) is decided by the Java service.
+function mockImportRequestHeld(ticket) {
+  return (ticket.lifecycle ?? 'ACTIVE') === 'ACTIVE' && mockImportRequestBlocked(ticket) && ticket.paymentStatus != null;
+}
+const mockLatestIrBeforeDeposit = (ticket) => (ticket.irBeforeDeposit ?? []).at(-1) ?? null;
+
 // TicketService.isFromStock / decisionStageOpen.
 function itemFromStock(item) {
   return Number(item.qty ?? 0) > 0 && Number(item.qtyFromStock ?? 0) >= Number(item.qty ?? 0);
@@ -6569,6 +6585,8 @@ function mockRestoreParty(was) {
 
 // The part of an order-confirmation undo a bid-result undo needs on each deal.
 function mockRevertConfirmation(deal) {
+  // Spec 0034: nothing asked or approved about ordering before the deposit carries over an undo.
+  for (const r of deal.irBeforeDeposit ?? []) if (r.status === 'PENDING' || r.status === 'APPROVED') r.status = 'CANCELLED';
   const promotion = mockConfirmedQuotationEvent(deal);
   const autoStage = (e) => e.kind === 'STAGE_CHANGED' && e.message === 'อัตโนมัติจากขั้นตอนของดีล';
   const stage = deal.events.find((e) => e.id >= (promotion?.id ?? Infinity) && autoStage(e))?.fromStatus;
@@ -11199,7 +11217,7 @@ function buildTicketActions(user, ticket) {
     // in setDepositPolicy), so advertising the action past that point would offer a button that
     // dies on click.
     const depositWaivableNow = ticket.paymentStatus == null || ticket.paymentStatus === 'CUSTOMER_CONFIRMED';
-    if ((owner || user.role === 'sales_manager') && depositWaivableNow) {
+    if (user.role === 'ceo' && depositWaivableNow) { // CEO only since spec 0034
       add('WAIVE_DEPOSIT', 'policy', 'นโยบายมัดจำ', { requiredFields: ['policy', 'reason'] });
     }
     const waiverPending = ticket.depositWaiver?.status === 'PENDING';
@@ -11207,8 +11225,17 @@ function buildTicketActions(user, ticket) {
       && !waiverPending && mockWaiverQuotationOut(ticket)) {
       add('REQUEST_DEPOSIT_WAIVER', 'policy', 'ขอไม่เก็บมัดจำ', { requiredFields: ['reason'] });
     }
-    if (['sales_manager', 'ceo'].includes(user.role) && waiverPending) {
+    if (user.role === 'ceo' && waiverPending) {
       add('DECIDE_DEPOSIT_WAIVER', 'policy', 'อนุมัติไม่เก็บมัดจำ', { requiredFields: ['approve'] });
+    }
+    if (mockImportRequestHeld(ticket)) {
+      const waiting = mockLatestIrBeforeDeposit(ticket)?.status === 'PENDING' ? mockLatestIrBeforeDeposit(ticket) : null;
+      if (user.role === 'ceo') {
+        add('DECIDE_IR_BEFORE_DEPOSIT', 'policy', 'อนุมัติให้สั่งก่อนรับมัดจำ', { requiredFields: ['approve'] });
+      } else if (!waiting && (owner || user.role === 'sales_manager')) {
+        add('REQUEST_IR_BEFORE_DEPOSIT', 'policy', 'ขอ CEO อนุมัติสั่งก่อนรับมัดจำ', { requiredFields: ['reason'] });
+      }
+      if (waiting && waiting.requestedBy === (user.employeeId ?? user.id)) add('CANCEL_IR_BEFORE_DEPOSIT', 'policy', 'ยกเลิกคำขอ');
     }
     const correction = ticket.stageCorrection;
     if ((owner || user.role === 'sales_manager') && correction?.status !== 'PENDING') {
@@ -14033,9 +14060,9 @@ export const api = {
       if (!(payload.reason || '').trim()) fail('ต้องระบุเหตุผลนโยบายมัดจำ', 400);
       const ticket = findTicketRaw(Number(id));
       requireActive(ticket);
-      // The OWNING sales rep or a sales_manager — not account, not ceo. See
-      // requireDepositPolicyOwner's comment above.
-      const user = requireDepositPolicyOwner(ticket);
+      // CEO only since spec 0034: a rep asks through the waiver request instead.
+      const user = requireSession();
+      if (user.role !== 'ceo') fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
       // Mirrors TicketService.waiveDeposit Rule 4 (FR-A-05): once a deposit notice has been issued (payment track
       // past CUSTOMER_CONFIRMED), the policy can't be waived after the fact — that is a credit note, not a policy
       // change. Same position as Java: after the owner check.
@@ -14140,7 +14167,7 @@ export const api = {
       const ticket = findTicketRaw(Number(id));
       requireActive(ticket);
       const user = requireSession();
-      if (!['sales_manager', 'ceo'].includes(user.role)) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
+      if (user.role !== 'ceo') fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
       if (ticket.depositWaiver?.status !== 'PENDING') fail('ไม่มีคำขอที่รออนุมัติ', 409);
       if (ticket.depositWaiver.id !== payload.requestId) fail('คำขอเปลี่ยนไปแล้ว กรุณาตรวจสอบคำขอล่าสุดก่อนตัดสิน', 409);
       if (payload.approve && ticket.paymentStatus != null && ticket.paymentStatus !== 'CUSTOMER_CONFIRMED') {
@@ -14152,6 +14179,54 @@ export const api = {
         ticket.depositPolicy = 'WAIVED';
         if (ticket.paymentStatus === 'CUSTOMER_CONFIRMED') autoAdvanceStage(ticket, 'DELIVERY_SCHEDULING', user);
       }
+      return delay({ ticket: buildTicketDetail(ticket) });
+    },
+    // ── Order before the deposit, by CEO approval (docs/specs/0034; the Java service decides) ──
+    async getIrBeforeDeposit(id) {
+      const ticket = findTicketRaw(Number(id));
+      requireSession();
+      return delay({ blocked: mockImportRequestHeld(ticket), request: mockLatestIrBeforeDeposit(ticket) });
+    },
+    async requestIrBeforeDeposit(id, payload) {
+      const ticket = findTicketRaw(Number(id));
+      const user = requireSession();
+      if (!(isSalesOwner(ticket, user) || ['sales_manager', 'ceo'].includes(user.role))) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
+      requireActive(ticket);
+      if (!(payload.reason || '').trim()) fail('ต้องระบุเหตุผล', 400);
+      if (!mockImportRequestHeld(ticket)) fail('งานนี้สร้างใบขอซื้อ (IR) ได้อยู่แล้ว ไม่ต้องขออนุมัติ', 409);
+      if (mockLatestIrBeforeDeposit(ticket)?.status === 'PENDING') fail('มีคำขอที่รออนุมัติอยู่แล้ว', 409);
+      (ticket.irBeforeDeposit ??= []).push({ id: Date.now(), status: 'PENDING', reason: payload.reason.trim(), requestedBy: user.employeeId ?? user.id, requestedByName: user.name, requestedAt: new Date().toISOString(), decidedByName: null, decidedAt: null, decisionNote: null });
+      return delay({ ticket: buildTicketDetail(ticket) });
+    },
+    async decideIrBeforeDeposit(id, payload) {
+      const ticket = findTicketRaw(Number(id));
+      const user = requireSession();
+      if (user.role !== 'ceo') fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
+      requireActive(ticket);
+      const latest = mockLatestIrBeforeDeposit(ticket);
+      const pending = latest?.status === 'PENDING' ? latest : null;
+      if (payload.approve && !mockImportRequestHeld(ticket)) fail('อนุมัติไม่ได้: งานนี้สร้างใบขอซื้อ (IR) ได้อยู่แล้ว', 409);
+      const now = new Date().toISOString();
+      if (payload.requestId == null) {
+        if (!payload.approve) fail('ต้องระบุคำขอที่จะไม่อนุมัติ', 400);
+        if (pending) fail('มีคำขอที่รออนุมัติอยู่ กรุณาตัดสินคำขอนั้น', 409);
+        if (!(payload.note || '').trim()) fail('ต้องระบุเหตุผล', 400);
+        (ticket.irBeforeDeposit ??= []).push({ id: Date.now(), status: 'APPROVED', reason: payload.note.trim(), requestedBy: user.employeeId ?? user.id, requestedByName: user.name, requestedAt: now, decidedByName: user.name, decidedAt: now, decisionNote: null });
+        return delay({ ticket: buildTicketDetail(ticket) });
+      }
+      if (!pending) fail('ไม่มีคำขอที่รออนุมัติ', 409);
+      if (pending.id !== payload.requestId) fail('คำขอเปลี่ยนไปแล้ว กรุณาตรวจสอบคำขอล่าสุดก่อนตัดสิน', 409);
+      if (!payload.approve && !(payload.note || '').trim()) fail('ต้องระบุเหตุผล', 400);
+      Object.assign(pending, { status: payload.approve ? 'APPROVED' : 'REJECTED', decidedByName: user.name, decidedAt: now, decisionNote: payload.note || null });
+      return delay({ ticket: buildTicketDetail(ticket) });
+    },
+    async cancelIrBeforeDeposit(id, payload) {
+      const ticket = findTicketRaw(Number(id));
+      const user = requireSession();
+      const latest = mockLatestIrBeforeDeposit(ticket);
+      if (latest?.status !== 'PENDING' || latest.id !== payload.requestId) fail('ไม่มีคำขอที่รออนุมัติ', 409);
+      if (latest.requestedBy !== (user.employeeId ?? user.id)) fail('ยกเลิกได้เฉพาะผู้ที่ส่งคำขอ', 403);
+      Object.assign(latest, { status: 'CANCELLED', decidedAt: new Date().toISOString() });
       return delay({ ticket: buildTicketDetail(ticket) });
     },
     async receiveGoodsWithoutOrder(id, payload) {
@@ -18298,6 +18373,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       requireActive(ticket);
       mockEnsureOrderConfirmed(ticket, null, user); // an old deal's order is confirmed by its first IR
       mockAutoConfirmOrder(ticket, user);
+      mockRequireDepositInForImportRequest(ticket);
       // Supplied per-factory lead times: 400 on a bad value, before anything is written.
       const suppliedLeadTimes = new Map();
       for (const lt of request?.leadTimes ?? []) {
@@ -18455,6 +18531,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       requireActive(ticket);
       if (row.status !== 'DRAFT') fail('ใบขอซื้อฉบับนี้ออกเลขไปแล้ว', 409);
       if (row.items.length === 0) fail('ใบขอซื้อยังไม่มีรายการสินค้า', 409);
+      if ((row.version ?? 1) <= 1) mockRequireDepositInForImportRequest(ticket); // a new version of an issued IR is not held
       mockRefuseMissingCodes(mockImportRequestDto(row).items.filter((i) => i.codeMissing).map((i) => mockLineName(i)));
       // Mirrors ImportRequestService.issue: a draft naming a line that is now covered from stock is refused.
       if (row.items.some((it) => {

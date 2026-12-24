@@ -2276,6 +2276,7 @@ public class DealQuotationService {
     private Reverted revertConfirmation(TicketSummaryDto locked, DealQuotationDto quotation,
                                         TicketRepository.PromotionEvent promotion) {
         long ticketId = locked.id();
+        tickets.cancelIrBeforeDeposit(ticketId); // spec 0034: the terms may change, so no ask or approval carries over
         String restoreStage = tickets.firstAutoStageFromAfter(ticketId, promotion.eventId()).orElse(null);
         Instant restoreStageAt = restoreStage == null ? null
             : tickets.latestStageChangeAtBefore(ticketId, promotion.eventId()).orElse(null);
