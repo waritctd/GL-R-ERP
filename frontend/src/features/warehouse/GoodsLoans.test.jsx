@@ -1,9 +1,10 @@
 import React from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../../api/index.js';
 import { bangkokTodayIso, addDaysIso } from '../../utils/format.js';
+import { shortOnCancel } from '../fulfilment/GoodsReturnPage.jsx';
 import { loanProblem } from './GoodsLoanForm.jsx';
 import { dueState } from './GoodsLoans.jsx';
 import { GoodsReturnForm, returnProblem } from './GoodsReturnForm.jsx';
@@ -36,6 +37,12 @@ describe('ใบยืม and ใบรับคืน (spec 0032)', () => {
     expect(back({ good: '0', damaged: '0' })).toContain('อย่างน้อย 1 รายการ');
   });
 
+  it('warns before a cancel takes a model below zero, adding up its lines (AC-13)', () => {
+    const l = (lineNo, qtyGood) => ({ lineNo, stockModelId: 3, qtyGood, qtyAtPlace: 5 });
+    expect(shortOnCancel({ lines: [l(1, 3), l(2, 2)] })).toEqual([]);
+    expect(shortOnCancel({ lines: [l(1, 3), l(2, 3)] })).toMatchObject([{ stockModelId: 3, qtyGood: 6 }]);
+  });
+
   it('says how long is left, and is late only from the day after the due date (AC-3)', () => {
     const today = bangkokTodayIso();
     expect(dueState({ state: 'OUT', daysLate: 0, dueOn: addDaysIso(today, 7) })[0]).toBe('อีก 7 วัน');
@@ -49,9 +56,14 @@ describe('ใบยืม and ใบรับคืน (spec 0032)', () => {
       stockPlaceId: 1, placeName: 'โกดังตัวอย่าง', dueOn: '2026-12-31', daysLate: 0, qtyLent: 8, qtyOut: 8, lines: [{ id: 5, stockModelId: 3, itemCode: 'TL-1', description: 'กระเบื้อง', qtyLent: 8, qtyOut: 8 }] } });
     api.goodsReturns.issue.mockResolvedValue({ id: 1, warnings: [] });
     const onIssued = vi.fn();
-    render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><GoodsReturnForm loanId={9} onClose={() => {}} onIssued={onIssued} /></QueryClientProvider>);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(<QueryClientProvider client={client}><GoodsReturnForm loanId={9} onClose={() => {}} onIssued={onIssued} /></QueryClientProvider>);
     expect((await screen.findByTestId('return-good-0')).value).toBe('8');
     fireEvent.change(screen.getByTestId('return-damaged-0'), { target: { value: '1' } });
+    expect(screen.getByTestId('return-good-0').value).toBe('7');
+    // A phone that reconnects reads the loan again: what was typed stays.
+    await act(() => client.refetchQueries({ queryKey: ['goods-loans', 'one', 9] }));
+    expect(api.goodsLoans.get).toHaveBeenCalledTimes(2);
     expect(screen.getByTestId('return-good-0').value).toBe('7');
     fireEvent.click(screen.getByTestId('return-issue'));
     await waitFor(() => expect(onIssued).toHaveBeenCalled());

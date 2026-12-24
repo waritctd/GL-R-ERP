@@ -24,22 +24,33 @@ import { paperBack } from './GoodsLoanPage.jsx';
 /** The pieces that moved the stock: good ones of models the ledger counts. */
 const intoStock = (r) => sumQty(r.lines.filter((l) => l.stockModelId).map((l) => l.qtyGood));
 
+/** The models that go below zero when the paper is cancelled. A paper with no loan may name a model on more than one line. */
+export function shortOnCancel(paper) {
+  const models = new Map();
+  for (const l of paper.lines) {
+    if (l.stockModelId && l.qtyGood > 0) models.set(l.stockModelId, { ...l, qtyGood: sumQty([models.get(l.stockModelId)?.qtyGood, l.qtyGood]) });
+  }
+  return [...models.values()].filter((l) => l.qtyAtPlace != null && l.qtyAtPlace < l.qtyGood);
+}
+
 function Cancel({ paper, onDone, onClose }) {
   const [reason, setReason] = useState('');
   const action = useMutation({ mutationFn: () => api.goodsReturns.cancel(paper.id, reason.trim()), onSuccess: onDone });
   const pieces = intoStock(paper);
-  const short = paper.lines.filter((l) => l.stockModelId && l.qtyGood > 0 && l.qtyAtPlace != null && l.qtyAtPlace < l.qtyGood);
+  const short = shortOnCancel(paper);
+  const loan = useQuery({ queryKey: queryKeys.goodsLoan(paper.loanId ?? 0), queryFn: () => api.goodsLoans.get(paper.loanId).then((r) => r.goodsLoan), enabled: paper.loanId != null }).data;
   return (
     <PaperDialog danger title="ยกเลิกใบรับคืนสินค้า" sub={joined(paper.docNumber, returnSource(paper))} confirm="ยืนยันยกเลิกใบรับคืน" dismiss="ไม่ยกเลิก" action={action} onClose={onClose} ready={reason.trim().length >= MIN_REASON}
       items={[
         pieces > 0 ? `ตัด Stock ปัจจุบัน ${qtyText(pieces)} แผ่น ออกจาก${paper.placeName}` : 'Stock ไม่เปลี่ยน',
         paper.loanId ? `ใบยืม ${paper.loanNumber} กลับมาค้างคืน ${qtyText(sumQty([paper.qtyGood, paper.qtyDamaged]))} แผ่น` : null,
+        loan?.state === 'WRITTEN_OFF' ? `เปิดยอดที่ปิดไว้กลับมาด้วย ${qtyText(loan.qtyClosed)} แผ่น` : null,
         `ใบยังเปิดดูได้ มีคำว่า ยกเลิก กำกับ เลข ${paper.docNumber} ไม่ถูกนำไปใช้ซ้ำ`,
       ]}>
       <ReasonField label="เหตุผลที่ยกเลิก" value={reason} onChange={setReason} />
       {short.length ? (
         <StockAlert>
-          {short.map((l) => <span key={l.lineNo}>{itemName(l)} ใน{paper.placeName} เหลือ {qtyText(l.qtyAtPlace)} แผ่น ต้องตัดออก {qtyText(l.qtyGood)} แผ่น</span>)}
+          {short.map((l) => <span key={l.stockModelId}>{itemName(l)} ใน{paper.placeName} เหลือ {qtyText(l.qtyAtPlace)} แผ่น ต้องตัดออก {qtyText(l.qtyGood)} แผ่น</span>)}
           <span>ยังยกเลิกได้ ระบบเตือนและขึ้น ยอดติดลบ ที่รุ่นนั้น</span>
         </StockAlert>
       ) : null}
@@ -83,7 +94,9 @@ export function GoodsReturnPage({ user }) {
   const files = ['pdf', 'xlsx'].map((format) => <FileButton key={format} format={format} name={`ใบรับคืนสินค้า-${paper.docNumber}`} className={btn} load={(f) => api.goodsReturns.file(paper.id, f)} />);
   const cancel = canCancel ? <Button type="button" variant={phone ? 'text' : 'secondary'} className={cn(btn, 'text-danger-dark')} data-testid="return-cancel" onClick={() => setCancelling(true)}>ยกเลิกใบรับคืน</Button> : null;
   const note = joined(cancelled ? `ยกเลิกแล้ว · ${paper.cancelReason}` : null, paper.note ? `หมายเหตุ: ${paper.note}` : null);
-  const warnings = saved ? <SavedWarnings warnings={saved} done="ยกเลิกใบรับคืนแล้ว" /> : cancelled ? null : <SavedWarnings warnings={state?.warnings} done="ออกใบรับคืนแล้ว" />;
+  // The browser keeps the state over a reload, so only what is below zero now is said.
+  const stillShort = state?.warnings?.filter((w) => paper.lines.some((l) => l.stockModelId === w.stockModelId && l.qtyAtPlace < 0));
+  const warnings = saved ? <SavedWarnings warnings={saved} done="ยกเลิกใบรับคืนแล้ว" /> : cancelled ? null : <SavedWarnings warnings={stillShort} done="ออกใบรับคืนแล้ว" />;
   const dialog = cancelling ? <Cancel paper={paper} onClose={() => setCancelling(false)} onDone={async (r) => { setCancelling(false); setSaved(r.warnings); await refresh(); }} /> : null;
 
   if (phone) {

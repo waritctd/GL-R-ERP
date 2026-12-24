@@ -50,11 +50,15 @@ export function returnProblem(d) {
 export function GoodsReturnForm({ loanId = null, onClose, onIssued }) {
   const places = useQuery({ queryKey: queryKeys.goodsLoanPick('places'), queryFn: () => api.goodsLoans.places().then((r) => r.places) });
   const loan = useQuery({ queryKey: queryKeys.goodsLoan(loanId ?? 0), queryFn: () => api.goodsLoans.get(loanId).then((r) => r.goodsLoan), enabled: loanId != null, refetchOnMount: 'always' });
-  const failed = places.error ?? loan.error;
-  if (failed || !places.data || (loanId != null && (!loan.data || loan.isFetching))) {
+  // The loan as first read fresh. A later read of it (a phone that reconnects) must not reset the form: the typed numbers and the key stay.
+  const [start, setStart] = useState(null);
+  if (loanId != null && !start && loan.data && !loan.isFetching && !loan.error) setStart(loan.data);
+  const ready = places.data && (loanId == null || start);
+  if (!ready) {
+    const failed = places.error ?? loan.error;
     return <Modal title="ออกใบรับคืนสินค้า" onClose={onClose} testId="return-form">{failed ? <FormError>{failed.message}</FormError> : <Skeleton height={200} />}</Modal>;
   }
-  return <Fields places={places.data} start={loan.data ?? null} onClose={onClose} onIssued={onIssued} />;
+  return <Fields places={places.data} start={start} onClose={onClose} onIssued={onIssued} />;
 }
 
 function Fields({ places, start, onClose, onIssued }) {
@@ -77,6 +81,7 @@ function Fields({ places, start, onClose, onIssued }) {
   const openLoan = useMutation({
     mutationFn: (row) => api.goodsLoans.get(row.id),
     onSuccess: ({ goodsLoan }) => { setPicking(null); set({ loan: goodsLoan, placeId: goodsLoan.stockPlaceId, lines: loanLines(goodsLoan) }); },
+    onError: (e) => { setPicking(null); setProblem(e.message); },
   });
   const issue = useMutation({
     mutationFn: () => api.goodsReturns.issue({

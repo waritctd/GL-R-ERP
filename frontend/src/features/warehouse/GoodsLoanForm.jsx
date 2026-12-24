@@ -84,11 +84,14 @@ function Fields({ places, onClose, onIssued }) {
   const place = places.find((p) => p.id === d.placeId) ?? null;
   const onHand = useOnHand(d.lines, place);
 
+  // The งาน's code, address and contact belong to its own customer: a name typed over it does not borrow them.
+  const jobCustomer = d.holderKind === 'CUSTOMER' && d.job && text(d.holderName) === text(d.job.customerName) ? d.job : null;
+
   const issue = useMutation({
     mutationFn: () => api.goodsLoans.issue({
       clientKey, ticketId: d.job?.ticketId ?? null, borrowerId: d.borrower.id, borrowerPhone: text(d.borrowerPhone), holderKind: d.holderKind,
-      customerCode: d.holderKind === 'CUSTOMER' ? d.job?.customerCode ?? null : null, holderName: text(d.holderName),
-      address: d.holderKind === 'CUSTOMER' ? d.job?.address ?? null : null, contactName: d.holderKind === 'CUSTOMER' ? d.job?.contactName ?? null : null,
+      customerCode: jobCustomer?.customerCode ?? null, holderName: text(d.holderName),
+      address: jobCustomer?.address ?? null, contactName: jobCustomer?.contactName ?? null,
       qtNumber: d.job?.qtNumber ?? null, reference: d.job ? [d.job.ticketCode, d.job.projectName].filter(Boolean).join(' ') : null,
       stockPlaceId: d.placeId, loanedOn: d.loanedOn, dueOn: d.dueOn, note: text(d.note),
       lines: d.lines.map((l) => ({ stockModelId: l.stockModelId, itemCode: null, description: l.stockModelId ? null : text(l.description), qtyRequested: Number(l.qtyRequested),
