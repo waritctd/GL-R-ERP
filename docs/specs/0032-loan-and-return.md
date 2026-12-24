@@ -15,7 +15,7 @@ The same warehouse form for returns is also used with no loan at all: goods from
 
 The sister paper ใบจ่ายสินค้า is live (spec 0027) and moves nothing. It gives us the patterns for the number, the cancel, the PDF, the Excel file and who may read. A loan is different in one way that matters: it has a life after it is issued.
 
-**This spec depends on spec 0031**, read on branch `claude/stock-ledger-spec-b71989` at 7586c460e, status Proposed. Its contract (`StockLedger.post`, `StockLedger.reverse`, the types `LOAN_OUT`, `LOAN_RETURN` and `RETURN`) is used as written there. If it changes before it is built, check the stock part of this spec again.
+**This spec depends on spec 0031**, the stock ledger, including its AC-16, which was added for this feature. Its contract (`StockLedger.post`, `StockLedger.reverse`, the types `LOAN_OUT`, `LOAN_RETURN` and `RETURN`) is used as written there. If it changes before it is built, check the stock part of this spec again.
 
 **Boards the owner approved on 2026-12-24** (canvas "GL&R Portal Prototype", page การขนส่ง ขาออก): [DD8 ใบยืม](https://claude.ai/artifact/McBHimQPTwvjvm7TtUndyA#artboard-DD8-Form-Loan), [DD9 ใบรับคืน](https://claude.ai/artifact/McBHimQPTwvjvm7TtUndyA#artboard-DD9-Form-Return), [DD12 print forms](https://claude.ai/artifact/McBHimQPTwvjvm7TtUndyA#artboard-DD12-Loan-Return-Print).
 
@@ -186,7 +186,7 @@ What people see is worked out, not stored:
 - `source_type` is `LOAN` or `RETURN`, `source_id` the paper's id. Lines of the same model are added up first, because the ledger takes one line per model and place in an event.
 - Typed items and damaged pieces are left out. With nothing left to post there is no event, and a cancel then reverses nothing.
 - Everything runs in one transaction. Lock the `goods_loan` row first (`SELECT ... FOR UPDATE`), then let the ledger lock the models. Return, extend, write off, its undo and both cancels all take the loan lock first, in that order.
-- A return and a cancel must work even when the model or place was archived while the goods were out. Spec 0031 refuses archived rows today, so it needs one change: `LOAN_RETURN` and `reverse` accept them (see Follow-up).
+- A return and a cancel must work even when the model or place was archived while the goods were out. Spec 0031 allows this for `LOAN_RETURN` and `reverse` (its AC-16). A `RETURN` with no loan into an archived model or place is still refused.
 - A place marked negative in the ledger's answer comes back as a warning, never an error.
 
 **API surface** (all under `/api`; "manager" is `WarehouseStaff.isPlanner`)
@@ -376,6 +376,5 @@ Features 57 and 58 go live together, so that no loan can be issued that cannot b
 - [ ] Feature 60 (delivery cuts stock) must not cut goods again that were closed as ลูกค้าซื้อไว้. Decide there how it finds them
 - [ ] Feature 61 (รายการปรับ): leave ยืม out, and decide whether คืน stays on SK20. It writes the same `RETURN` movement as a ใบรับคืน with no loan, so one return could be keyed twice
 - [ ] SB02 and PRD 1 give the ยืม adjustment to Sales Support. Rulings 1 and 12 replace that; correct SB02
-- [ ] Spec 0031 must let `LOAN_RETURN` and `reverse` accept an archived model or place. Told to the ledger session in the shared notes
 - [ ] The line on the งาน page that shows a ใบรับคืน has no board yet. Draw it before task 12
 - [ ] Not in this feature: a bell to the borrower before and after the due date. Ask the owner once the list is in use

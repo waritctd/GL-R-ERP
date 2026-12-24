@@ -56,6 +56,7 @@ The price catalogue cannot be the list of stock models. Each price import writes
 - **AC-13**: The seven roles of SB02 can read stock. `hr`, `qc` and `employee` get 403. No response holds a cost or price.
 - **AC-14**: A new price import does not break the tie between a stock model and the catalogue.
 - **AC-15**: The opening quantity comes from the place columns, before reservations. The preview proves it: for each row, places minus reserved equals the Excel's own Stock ปัจจุบัน, and every row that disagrees is listed.
+- **AC-16**: Goods that left can always come back. A loan return and a reversal are accepted when the model or place was archived in the meantime. An archived model with a quantity other than 0 at any place is shown again in the list, and an archived place is shown while its quantity is not 0.
 
 ## Options considered
 
@@ -114,7 +115,7 @@ The load is a tool, not a screen, by the owner's ruling. It is not a runner insi
 | `catalog_factory_id` | FK `price_catalog.factories`, nullable | with the next line, the catalogue key |
 | `catalog_code`, `catalog_grade`, `catalog_size_raw`, `catalog_surface` | text, nullable | copied from the matched catalogue row |
 | `counted_at`, `counted_by` | nullable | null means ยังไม่นับ; written by feature 63 |
-| `created_by`, `created_at`, `archived_at` | | `archived_at` hides a model with no stock |
+| `created_by`, `created_at`, `archived_at` | | `archived_at` hides a model only while every place is 0 (AC-16) |
 
 Two unique indexes, both on upper cased and trimmed text. With a code: (`brand`, `code`, `size_label`, `grade`, `surface`). With no code: (`brand`, `name`, `size_label`, `grade`, `surface`). The catalogue key is unique where it is set.
 
@@ -174,7 +175,8 @@ record PostedEvent(long stockEventId, List<Result> results) {}
 record Result(long stockModelId, long stockPlaceId, BigDecimal onHandAfter, boolean negative) {}
 ```
 
-- The caller checks the right to act. `StockLedger` checks the type's sign, the reason, that the model and place exist and are not archived, and two decimals at most.
+- The caller checks the right to act. `StockLedger` checks the type's sign, the reason, that the model and place exist, and two decimals at most. An archived model or place is refused, except by `LOAN_RETURN` and `reverse`: the last pieces of a model can be out on loan while it shows no stock and gets archived, and they must be able to come back (AC-16, needed by spec 0032).
+- Coming back does not clear `archived_at`. The reads decide what is hidden: archived and 0 at every place.
 - The caller names a steady `request_key`, for example `loan:12:issue` or `loan:12:cancel`. It keeps the returned `stock_event_id` on its own row.
 - `post` locks the `stock_model` rows in id order (`SELECT ... FOR UPDATE`), then writes, then reads the quantities. Feature 55 takes the same lock before it reserves.
 - A key already used: same type and lines return the first result, anything else is 409.
@@ -282,6 +284,7 @@ The history shows staff names to all readers. PRD 1 already shows every adjustme
 - Two threads post on one model at once; both rows are kept and the later result includes the earlier, verifies **AC-7**
 - The same key twice moves once; different lines give 409; a second reversal is refused, verifies **AC-3**, **AC-4**
 - A loan larger than the place holds is saved and flagged, verifies **AC-6**
+- Lend the last pieces, archive the model and the place, then return: accepted, and the model is back in the list. The same with a reversal. A new loan of an archived model is refused, verifies **AC-16**
 - Load, load again, load a corrected file, load after a loan, verifies **AC-10**, **AC-11**
 - A made up workbook with moved columns, two columns for one place, a shared code with two shades, a row with no code, reservations and a total row; the opening equals the place columns, verifies **AC-9**, **AC-15**
 - Import a new price version; the model still finds its price row, verifies **AC-14**
@@ -299,7 +302,7 @@ Tracer Bullet: a thin thread to the screen first, then the load, then the real n
 5. A thin read only `/stock` page from SK01 and SK02 (list, open a row, places, ยังไม่นับ, ยอดติดลบ), not in any menu until feature 54, satisfies **AC-6**, **AC-8**, **AC-12**
 
 **Milestone 2: safe for other features**
-6. `StockLedger.reverse`, satisfies **AC-3**
+6. `StockLedger.reverse`, and what an archived model or place still accepts and shows, satisfies **AC-3**, **AC-16**
 7. Catalogue key and the lookup from a งาน line to a stock model, satisfies **AC-14**
 8. Correct the comment on `StockReservationRequest` that rules a ledger out, satisfies **AC-1**
 
