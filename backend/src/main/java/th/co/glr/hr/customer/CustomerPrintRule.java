@@ -6,7 +6,7 @@ package th.co.glr.hr.customer;
  * without this rule an individual's blank address printed "สำนักงานใหญ่". Nothing stored is changed.
  */
 public final class CustomerPrintRule {
-    private static final String HEAD_OFFICE = "สำนักงานใหญ่";
+    public static final String HEAD_OFFICE = "สำนักงานใหญ่";
 
     private CustomerPrintRule() {}
 
@@ -14,6 +14,15 @@ public final class CustomerPrintRule {
      * person has no branch (Ploy, feedback #74). */
     public static String branch(String branch, String taxId) {
         return isBlank(taxId) || isBlank(branch) || isPersonId(taxId) ? null : branch.trim();
+    }
+
+    /**
+     * The branch a rep chose for one document (request #153), as it is stored in {@code printed_branch}: null stays null
+     * (never chosen, the document prints as it did before the choice existed), blank is "print no branch", anything else
+     * is the trimmed name. What prints is still {@link #branch}: only with a company's tax id.
+     */
+    public static String chosenBranch(String raw) {
+        return raw == null ? null : raw.trim();
     }
 
     static boolean isPersonId(String taxId) {

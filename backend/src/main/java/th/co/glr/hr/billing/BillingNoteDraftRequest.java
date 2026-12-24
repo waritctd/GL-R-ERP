@@ -13,5 +13,14 @@ public record BillingNoteDraftRequest(
     LocalDate billDate,
     @Size(max = 200) String paymentDueNote,
     @Size(max = 2000) String note,
-    @Valid List<BillingNoteLineSelection> lines
-) {}
+    @Valid List<BillingNoteLineSelection> lines,
+    // request #153: the branch printed in brackets after the company name. null keeps what is stored (a note that never
+    // had one prints the customer's own branch), blank prints none.
+    @Size(max = 100) String printedBranch
+) {
+    /** Keeps the stored printed branch. */
+    public BillingNoteDraftRequest(String type, LocalDate billDate, String paymentDueNote, String note,
+                                   List<BillingNoteLineSelection> lines) {
+        this(type, billDate, paymentDueNote, note, lines, null);
+    }
+}

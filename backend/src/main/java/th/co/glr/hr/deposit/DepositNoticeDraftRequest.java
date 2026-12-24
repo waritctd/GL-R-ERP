@@ -28,8 +28,21 @@ public record DepositNoticeDraftRequest(
     Boolean addresseeReset,
     // feedback #88: the VAT-inclusive deposit the rep typed (typed mode). null with depositPercent set = percent mode;
     // both null keeps what is stored.
-    BigDecimal depositTotal
+    BigDecimal depositTotal,
+    // request #153: the branch printed in brackets after the company name. null keeps what is stored (create: สำนักงานใหญ่),
+    // blank prints none.
+    @Size(max = 100) String printedBranch
 ) {
+    /** Keeps the stored printed branch. */
+    public DepositNoticeDraftRequest(String customerName, String customerTaxId, String customerAddress,
+                                     String projectName, String reference, BigDecimal depositPercent,
+                                     List<String> notes, List<DepositNoticeItemRequest> items,
+                                     OffsetDateTime expectedUpdatedAt, Long preparerId, Long addresseeCustomerId,
+                                     Boolean addresseeReset, BigDecimal depositTotal) {
+        this(customerName, customerTaxId, customerAddress, projectName, reference, depositPercent, notes, items,
+            expectedUpdatedAt, preparerId, addresseeCustomerId, addresseeReset, depositTotal, null);
+    }
+
     /** Without a typed total (percent mode / keep). */
     public DepositNoticeDraftRequest(String customerName, String customerTaxId, String customerAddress,
                                      String projectName, String reference, BigDecimal depositPercent,
@@ -37,7 +50,7 @@ public record DepositNoticeDraftRequest(
                                      OffsetDateTime expectedUpdatedAt, Long preparerId, Long addresseeCustomerId,
                                      Boolean addresseeReset) {
         this(customerName, customerTaxId, customerAddress, projectName, reference, depositPercent, notes, items,
-            expectedUpdatedAt, preparerId, addresseeCustomerId, addresseeReset, null);
+            expectedUpdatedAt, preparerId, addresseeCustomerId, addresseeReset, (BigDecimal) null);
     }
 
     /** Keeps the stored เรียน. */

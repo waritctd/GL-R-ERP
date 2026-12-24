@@ -267,6 +267,9 @@ public class RemainingInvoiceService {
                 "งานนี้มีร่างใบแจ้งหนี้ส่วนที่เหลืออยู่แล้ว กรุณาออกหรือลบร่างเดิมก่อน");
         }
         stored.setDeliveryRequest(id, roundId);
+        // request #153: every new invoice starts on สำนักงานใหญ่, whatever the customer record says
+        stored.setPrintedBranch(id, req != null && req.printedBranch() != null ? req.printedBranch()
+            : th.co.glr.hr.customer.CustomerPrintRule.HEAD_OFFICE);
         if (partial) stored.setPartial(id, true, null);
         stored.replaceItems(id, items);
         return requireStored(id);
@@ -323,6 +326,8 @@ public class RemainingInvoiceService {
             header.branch(), header.addressOnly(), header.projectName(),
             itemsTotal, depositAmount, money.netAmount(), money.vatAmount(), money.grandTotal(), existing.status()), id);
         stored.setTypedTotal(id, typedTotal);
+        // request #153: a save without the field keeps the stored choice (a never-chosen invoice stays as it printed)
+        if (req != null && req.printedBranch() != null) stored.setPrintedBranch(id, req.printedBranch());
         stored.replaceItems(id, items);
 
         String reference = req != null && req.reference() != null ? req.reference() : existing.reference();
@@ -341,6 +346,8 @@ public class RemainingInvoiceService {
                     + " · วันที่ " + existing.docDate() + " → " + updated.docDate()
                     + (Objects.equals(existing.customerName(), updated.customerName()) ? ""
                         : " · เรียน \"" + Objects.toString(existing.customerName(), "") + "\" → \"" + Objects.toString(updated.customerName(), "") + "\"")
+                    + (Objects.equals(existing.customerBranch(), updated.customerBranch()) ? ""
+                        : " · สาขา \"" + Objects.toString(existing.customerBranch(), "") + "\" → \"" + Objects.toString(updated.customerBranch(), "") + "\"")
                     + " · ยอดชำระ " + ThaiText.money(existing.grandTotal()) + " → " + ThaiText.money(updated.grandTotal()));
             if (existing.grandTotal().compareTo(updated.grandTotal()) != 0) {
                 // account collects against this total, same channel as issue()
@@ -559,6 +566,7 @@ public class RemainingInvoiceService {
                 issued.projectName(), issued.itemsTotal(), issued.depositDeduction(), issued.netAmount(),
                 issued.vatAmount(), issued.grandTotal(), issued.typedTotal(), issued.names(), actor.id(), actor.name());
             if (issued.preparerId() != null) stored.copyPreparer(draftId, issued.preparerId(), issued.preparerName());
+            stored.setPrintedBranch(draftId, issued.printedBranch()); // a revision prints the branch its original does
             stored.setDeliveryRequest(draftId, issued.deliveryRequestId());
             if (issued.partial()) stored.setPartial(draftId, true, issued.id());
         } catch (DataIntegrityViolationException e) {

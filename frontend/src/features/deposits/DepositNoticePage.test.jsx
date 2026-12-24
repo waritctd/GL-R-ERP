@@ -558,19 +558,30 @@ describe('DepositNoticePage', () => {
     };
 
     // Payload identity — captured against the pre-rebuild dialog and kept green through it.
+    // Request #153: this notice was saved before the branch could be chosen, so its branch is still joined to the end of
+    // the address. The form shows the address alone, offers the branch list in its fixed order, and the save sends both.
     it('confirm saves the form, then issues with the stamp that save returned — byte-for-byte as before', async () => {
-      api.depositNotices.listByTicket.mockResolvedValue({ depositNotices: [doc] });
+      api.depositNotices.listByTicket.mockResolvedValue({ depositNotices: [
+        { ...doc, customerAddress: 'กรุงเทพฯ สำนักงานใหญ่', customerBranch: 'สำนักงานใหญ่', printedBranch: null, customerId: null },
+      ] });
       api.depositNotices.update.mockResolvedValue({ depositNotice: { updatedAt: 'T2' } });
       renderDepositNoticePage();
 
       await screen.findByDisplayValue('บริษัท ลุมพินี จำกัด');
+      expect(screen.getByLabelText('ที่อยู่').value).toBe('กรุงเทพฯ');
+      const branch = screen.getByLabelText('สาขาที่พิมพ์ท้ายชื่อบริษัท');
+      expect(branch.value).toBe('สำนักงานใหญ่');
+      expect(within(branch).getAllByRole('option').map((o) => o.textContent))
+        .toEqual(['สำนักงานใหญ่', 'ไม่พิมพ์สาขา', '+ เพิ่มสาขาใหม่']);
+      expect(screen.getByTestId('doc-printed-customer-line').textContent)
+        .toBe('บนเอกสารจะพิมพ์ว่า บริษัท ลุมพินี จำกัด (สำนักงานใหญ่) / เลขประจำตัวผู้เสียภาษี : 0105551234567');
       fireEvent.click(screen.getByRole('button', { name: /ออกเอกสาร/ }));
       fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'ออกเอกสาร' }));
 
       await waitFor(() => expect(api.depositNotices.issue).toHaveBeenCalledTimes(1));
       expect(api.depositNotices.update.mock.calls).toEqual([[9002, {
         customerName: 'บริษัท ลุมพินี จำกัด', customerTaxId: '0105551234567', customerAddress: 'กรุงเทพฯ',
-        projectName: 'บ้านชะอำ', reference: 'QT-2026-0201', depositPercent: 0.4, depositTotal: null, notes: ['หมายเหตุมาตรฐาน'], preparerId: null, addresseeCustomerId: null, addresseeReset: null,
+        projectName: 'บ้านชะอำ', reference: 'QT-2026-0201', depositPercent: 0.4, depositTotal: null, notes: ['หมายเหตุมาตรฐาน'], preparerId: null, printedBranch: 'สำนักงานใหญ่', addresseeCustomerId: null, addresseeReset: null,
         expectedUpdatedAt: 'T1',
         items: [{ seq: 1, description: 'กระเบื้อง Raku', qty: 3, unit: 'ตร.ม.', unitPrice: 1500, discountLabel: '-', netUnitPrice: 1234.57, amount: null }],
       }]]);

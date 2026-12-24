@@ -214,6 +214,8 @@ class DepositNoticeServiceTest {
         ArgumentCaptor<DepositNoticeDraftRequest> captor = ArgumentCaptor.forClass(DepositNoticeDraftRequest.class);
         verify(docs).createDraft(eq(10L), captor.capture(), any(), any(), any());
         assertThat(captor.getValue().depositPercent()).isEqualByComparingTo("0.30");
+        // request #153: every new notice starts on สำนักงานใหญ่, whatever the customer record says
+        assertThat(captor.getValue().printedBranch()).isEqualTo("สำนักงานใหญ่");
     }
 
     private static void assertForbidden(org.assertj.core.api.ThrowableAssert.ThrowingCallable action) {
