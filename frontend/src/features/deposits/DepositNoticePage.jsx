@@ -687,7 +687,10 @@ export function DepositNoticePage({ user, ticketId, onBack, backTo, backLabel = 
   const downloadBusy = downloading != null || saving;
 
   function setField(key, value) {
-    setForm((f) => ({ ...f, [key]: value }));
+    // a retyped ชื่อบริษัท is no longer the customer picked from the list: its branches and the chosen one go with it
+    const otherCustomer = key === 'customerName';
+    setForm((f) => ({ ...f, [key]: value,
+      ...(otherCustomer && f.branchCustomerId != null && value !== f.customerName ? { branchCustomerId: null, printedBranch: HEAD_OFFICE } : {}) }));
     if (key === 'customerName') clearFieldError('customerName');
     // The deposit % field feeds directly into `deposit`/`total` below —
     // clear a stale "total must be > 0" error so it can be re-checked fresh
@@ -904,7 +907,8 @@ export function DepositNoticePage({ user, ticketId, onBack, backTo, backLabel = 
           onClose={() => setReferenceSheetOpen(false)}
           onConfirm={(number) => {
             // a re-point starts from the new quotation's เรียน (the server applies its default)
-            setForm((f) => ({ ...f, reference: number, names: KEEP_NAMES, addresseeName: 'ลูกค้าตามใบเสนอราคา' }));
+            setForm((f) => ({ ...f, reference: number, names: KEEP_NAMES, addresseeName: 'ลูกค้าตามใบเสนอราคา',
+              printedBranch: HEAD_OFFICE, branchCustomerId: null }));
             setReferenceSheetOpen(false);
           }}
         />

@@ -23,9 +23,10 @@ export function printedCustomerLine(name, branch, taxId) {
 }
 
 /** The branch a form starts on: the stored choice, else (a document saved before the choice existed) the branch it
- * prints today, else สำนักงานใหญ่. */
+ * prints today, which may be none. Only a document that does not exist yet starts on สำนักงานใหญ่. */
 export function startingPrintedBranch(doc) {
-  return doc?.printedBranch ?? doc?.customerBranch ?? HEAD_OFFICE;
+  if (!doc) return HEAD_OFFICE;
+  return doc.printedBranch ?? doc.customerBranch ?? '';
 }
 
 /**

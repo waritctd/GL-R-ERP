@@ -627,10 +627,12 @@ function DraftEditor({ draft, issuedOfSameQuotation, issuedMode = false, onCance
     setNotes(draft.notes ?? []);
   }, [draft]);
 
-  // What every save sends. printedBranch: null keeps the stored choice (a customer with no company tax id has none).
+  // What every save sends. printedBranch: null keeps the stored choice (a customer with no company tax id has none);
+  // a changed เรียน always sends the form's, which went back to สำนักงานใหญ่ with it.
   function draftBody() {
+    const otherAddressee = names.addresseeCustomerId != null || names.addresseeReset != null;
     return { reference, depositReference, docDate, notes, preparerId, typedTotal: typedTotal === '' ? null : Number(typedTotal),
-      printedBranch: companyTaxId(branchCustomer.taxId) ? printedBranch : null,
+      printedBranch: otherAddressee || companyTaxId(branchCustomer.taxId) ? printedBranch : null,
       ...(draft.partial ? { lines: picksToLines(picks, pickLines) } : {}), ...names };
   }
 
