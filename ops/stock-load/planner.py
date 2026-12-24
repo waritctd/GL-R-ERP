@@ -245,6 +245,9 @@ def build(sheets, mapping, decisions, export):
         if model.moved:
             plan.note("skipped, already moved", model, "it has events other than the opening, use an adjustment or a count")
             continue
+        if model.was and model.was != a:
+            plan.note("name, rate or tie changes", model, "; ".join(
+                f"{k}: {model.was[k]} to {a[k]}" for k in ATTRIBUTES if model.was[k] != a[k]))
         loaded = opening.get(model.id, {})
         for place in model.target.keys() | loaded.keys():
             change = model.target.get(place, ZERO) - loaded.get(place, ZERO)

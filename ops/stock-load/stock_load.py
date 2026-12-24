@@ -46,7 +46,7 @@ def number(value):
 def prepare(args):
     mapping, export = read_json(args.mapping), read_json(args.export)
     decisions = read_json(args.decisions)
-    excel_hash = sha256(args.excel)
+    excel_hash = sha256_of(args.excel)
     # Rows are named by number, so the answers are only good for the workbook they were given for.
     if any(decisions.get(k) for k in ("skip", "apart")) and decisions.get("excel_sha256") != excel_hash:
         sys.exit(f"The decisions file was written for another workbook. This one is excel_sha256 {excel_hash}")

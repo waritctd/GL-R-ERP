@@ -1,7 +1,7 @@
 # 0031. Stock ledger and opening stock from Excel
 
 **Date**: 2026-12-24
-**Status**: Proposed
+**Status**: In Progress
 
 ## Summary
 

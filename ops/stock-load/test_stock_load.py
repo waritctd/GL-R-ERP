@@ -76,10 +76,14 @@ class ReadingTest(Files):
 
     def test_what_cannot_be_read_blocks_until_it_is_answered(self):
         rows = self.content["AURORA (S)"]
-        rows[1][6], rows[2][6], rows[3][1] = "x", 1.234, None
-        self.assertEqual({2, 3, 4}, {b[1] for b in self.plan().blocks})
-        self.decisions = {"skip": [{"sheet": "AURORA (S)", "row": n} for n in (2, 3, 4)]}
+        rows[1][6], rows[2][6], rows[3][1], rows[4][0] = "x", 1.234, None, "#REF!"
+        self.assertEqual({2, 3, 4, 5}, {b[1] for b in self.plan().blocks})
+        self.decisions = {"skip": [{"sheet": "AURORA (S)", "row": n} for n in (2, 3, 4, 5)]}
         self.assertEqual([], self.plan().blocks)
+
+    def test_a_formula_with_no_saved_result_is_not_zero(self):
+        self.content["LUMEN"][1][5] = "=50+50"  # openpyxl saves no result
+        self.assertEqual([("LUMEN", 2)], [b[:2] for b in self.plan().blocks])
 
     def test_a_heading_or_sheet_outside_the_mapping_blocks(self):
         self.content["LUMEN"][0][5] = "โกดังใหม่"
@@ -187,10 +191,12 @@ class LoadTest(Files):
             sales.stock_place p WHERE e.request_key = 'test:{self.tag}' AND m.brand = 'Aurora{self.tag}'
             AND m.name = 'STONE GREY' AND p.name = '{A}'; COMMIT""")
         self.content["AURORA (S)"][1][6] = 1
-        self.content["LUMEN"][1][5], self.content["LUMEN"][1][6] = 90, None
+        self.content["LUMEN"][1][5], self.content["LUMEN"][1][6], self.content["LUMEN"][1][10] = 90, None, 26
         self.fresh = True
         self.assertEqual(0, self.run_step("preview")[0])
-        self.assertIn("Skipped, already moved: 1", (self.dir / "out/report.md").read_text(encoding="utf-8"))
+        report = (self.dir / "out/report.md").read_text(encoding="utf-8")
+        self.assertIn("Skipped, already moved: 1", report)
+        self.assertIn("pcs_per_sqm: 25 to 26.000000", report)
         self.confirm()
         self.assertEqual("10", self.rows())  # 7, the loan, and two corrections
         self.assertIn(f"PEARL|{B}|90,SHOP", self.on_hand())

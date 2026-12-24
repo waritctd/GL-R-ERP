@@ -25,7 +25,7 @@ Needs Python 3.11, `openpyxl` and `psql`.
    It stops and writes nothing if the catalogue, a model or a quantity has changed since the preview. Then go back to step 2.
 7. **Check.** Take a new export, then run `python stock_load.py check` with the same four files. It must end with `OK`.
 
-Loading the same files again writes nothing. A corrected Excel writes only the difference. A model that has moved for any
+Loading the same files again writes nothing (a run that had no quantity to write stops with an error instead of a notice). A corrected Excel writes only the difference. A model that has moved for any
 other reason is skipped and listed: correct it in the portal.
 
 ## Decisions file

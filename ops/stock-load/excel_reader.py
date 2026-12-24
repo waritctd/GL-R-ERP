@@ -6,11 +6,15 @@ from decimal import ROUND_HALF_UP, Decimal
 import openpyxl
 
 CENT = Decimal("0.01")
+ERRORS = {"#N/A", "#REF!", "#VALUE!", "#NAME?", "#DIV/0!", "#NUM!", "#NULL!"}
 RESERVED = "ยอดรวมจอง"
 ON_HAND = re.compile(r"^sto\w*\s*ปัจจุบัน", re.I)
 SIZE = re.compile(r"^(ขนาด|size)$", re.I)
 PCS_PER_SQM = re.compile(r"^(pcs|แผ่น)\s*/\s*(sqm|ตร\.?\s*ม\.?)$", re.I)
 PCS_PER_BOX = re.compile(r"^(pcs|แผ่น)\s*/\s*(box|กล่อง)$", re.I)
+
+
+UNSAVED = "a formula with no saved result, open the file in Excel and save it"
 
 
 class LayoutError(Exception):
@@ -151,6 +155,10 @@ def read_sheet(name, grid, entry):
         row = Row(sheet.name, number, code, label, size_key(cell(values, size_at)),
                   rate(cell(values, sqm_at), 6), rate(cell(values, box_at), 2))
         try:
+            if ERRORS & {code.upper(), label.upper(), row.size.upper()}:
+                raise ValueError("an Excel error in the code, name or size")
+            if UNSAVED in (code, label, text(cell(values, size_at)), cell(values, reserved_at), cell(values, on_hand_at)):
+                raise ValueError(UNSAVED)
             for i, place in place_at.items():
                 qty = quantity(cell(values, i))
                 if qty:
@@ -182,9 +190,21 @@ def read_sheet(name, grid, entry):
     return sheet
 
 
+def _grid(ws, formulas):
+    """The saved values of a sheet. A formula saved without its result reads as an empty cell, which would count as 0 stock:
+    a file saved by a program that does not calculate has that in every formula. Such a cell says so instead."""
+    for sheet in (ws, formulas):
+        sheet.reset_dimensions()  # the size a workbook states for its sheet can be stale, and rows below it would be lost
+    grid = []
+    for values, written in zip(ws.iter_rows(values_only=True), formulas.iter_rows(values_only=True)):
+        grid.append([UNSAVED if v is None and w is not None else v for v, w in zip(values, written)])
+    return grid
+
+
 def read_workbook(path, mapping):
     """Every sheet of the workbook. A sheet that cannot be read comes back with one problem on row 1."""
     book = openpyxl.load_workbook(path, data_only=True, read_only=True)
+    formulas = openpyxl.load_workbook(path, read_only=True)
     entries = {text(k): v for k, v in mapping["sheets"].items()}
     sheets = []
     try:
@@ -194,11 +214,12 @@ def read_workbook(path, mapping):
                 sheets.append(Sheet(name, problems=[(1, "the sheet is not in the mapping file")]))
                 continue
             try:
-                sheets.append(read_sheet(name, list(ws.iter_rows(values_only=True)), entries[name]))
+                sheets.append(read_sheet(name, _grid(ws, formulas[ws.title]), entries[name]))
             except LayoutError as e:
                 sheets.append(Sheet(name, problems=[(1, str(e))]))
     finally:
         book.close()
+        formulas.close()
     for name in entries.keys() - {s.name for s in sheets}:
         sheets.append(Sheet(name, problems=[(1, "in the mapping file but not in the workbook")]))
     return sheets
