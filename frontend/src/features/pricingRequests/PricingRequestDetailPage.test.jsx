@@ -1819,7 +1819,7 @@ describe('CEO pricing workspace redesign — new-form decision, CEO view', () =>
   });
 
   // Request #152: the note import types under a factory's prices is for the CEO, who prices in this workspace.
-  it('shows the CEO the price note import left on a factory quote, and shows nothing when there is none', async () => {
+  it('shows the CEO the price note import left on a priced factory quote, and nothing for no note, the negotiating filler or an unpriced quote', async () => {
     await renderCeoNewForm({
       factoryQuotes: [buildFactoryQuote({ status: 'READY_FOR_COSTING', negotiationNote: 'ราคานี้รวมค่าลังไม้แล้ว' })],
     });
@@ -1829,7 +1829,14 @@ describe('CEO pricing workspace redesign — new-form decision, CEO view', () =>
     expect(notes.textContent).toContain('ราคานี้รวมค่าลังไม้แล้ว');
     cleanup();
 
-    await renderCeoNewForm({ factoryQuotes: [buildFactoryQuote({ status: 'READY_FOR_COSTING' })] });
+    // Not a note for the CEO: no note, the filler บันทึกว่ากำลังเจรจา saves, and a factory that gave no price.
+    await renderCeoNewForm({
+      factoryQuotes: [
+        buildFactoryQuote({ status: 'READY_FOR_COSTING' }),
+        buildFactoryQuote({ id: 92, factoryName: 'โรงงานสอง', status: 'NEGOTIATING', negotiationNote: 'Negotiation in progress' }),
+        buildFactoryQuote({ id: 93, factoryName: 'โรงงานสาม', status: 'NOT_AVAILABLE', negotiationNote: 'โรงงานเลิกผลิตรุ่นนี้' }),
+      ],
+    });
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 40)); });
     expect(screen.queryByTestId('pcr-import-price-notes')).toBeNull();
   });
