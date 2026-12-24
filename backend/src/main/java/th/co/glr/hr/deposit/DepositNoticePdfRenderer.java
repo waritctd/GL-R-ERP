@@ -10,11 +10,12 @@ import org.apache.poi.ss.usermodel.Sheet;
 import org.apache.poi.ss.usermodel.Workbook;
 import org.springframework.stereotype.Component;
 import th.co.glr.hr.common.LibreOfficePdfConverter;
+import th.co.glr.hr.common.sheet.AddressLines;
 
 /**
  * ใบแจ้งยอดเงินรับมัดจำ: fills templates/deposit_notice_template.xls (sheet "Update") with the STORED
  * document (see {@link DocumentSheet}) and converts it with LibreOffice. 0-based (row, col) map:
- * B7 customer line, I7 date, B8 address, I8 doc no, I9 reference (H9 is its label), B11 "Project : X",
+ * B7 customer line, I7 date, B8 address (continues on B9), I8 doc no, I9 reference (H9 is its label), B11 "Project : X",
  * items from row 13, หมายเหตุ header B37 + the template's own note lines (never rewritten),
  * I44 subtotal, H45/I45 deposit %/amount, I46 VAT, I47 total, B48 "( preparer )", B49 signature date.
  */
@@ -28,7 +29,7 @@ public class DepositNoticePdfRenderer {
         Sheet sh = wb.getSheet("Update");
         DocumentSheet.str(sh, 6, 1, DocumentSheet.customerLine(m.customerName(), m.customerBranch(), m.customerTaxId()));
         DocumentSheet.str(sh, 6, 8, DocumentSheet.thaiDate(m.issueDate()));
-        DocumentSheet.str(sh, 7, 1, m.customerAddress());
+        AddressLines.write(sh, 7, 1, 5, 3, m.customerAddress()); // B8:F8, then B9 up to the reference label
         DocumentSheet.str(sh, 7, 8, m.docNumber());
         DocumentSheet.str(sh, 8, 8, m.reference());
         DocumentSheet.str(sh, 10, 1, "Project : " + (m.projectName() == null ? "" : m.projectName()));
