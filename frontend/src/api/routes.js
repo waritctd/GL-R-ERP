@@ -523,6 +523,12 @@ export const API_ROUTES = {
     deal: (id) => `/api/finance/deals/${id}`,
     action: (id, action) => `/api/finance/deals/${id}/${action}`,
   },
+  // Stock (V297, spec 0031). Mirrors StockController, read only.
+  stock: {
+    models: '/api/stock/models',
+    model: (id) => `/api/stock/models/${id}`,
+    movements: (id) => `/api/stock/models/${id}/movements`,
+  },
   // Warehouse delivery trips (V248, spec 0023). Mirrors DeliveryTripController: every warehouse person reads, delays a stop and
   // types เอกสารอื่น ๆ; the warehouse manager plans, edits, cancels and delivers.
   deliveryTrips: {

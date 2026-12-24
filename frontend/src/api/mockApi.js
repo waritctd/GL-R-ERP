@@ -4742,6 +4742,55 @@ function mockWarehouse() {
 
 // Mirrors auth/OutboundReader (DeliveryTripService#requireOutboundReader): ceo, sales, account (read only) and oversight readers read the
 // outbound leg, never import; every warehouse person too (spec 0023). Writes keep their own checks.
+// StockAccess#requireRead (spec 0031).
+function mockRequireStockReader() {
+  if (!['sales', 'sales_manager', 'import', 'warehouse', 'account', 'ceo'].includes(requireSession().role)) fail('ไม่มีสิทธิ์ดูสต็อก', 403);
+}
+
+// Made up stock, the same as V297.1__demo_stock.sql. A line is [event type, place, change, reason]; a quantity is always their sum.
+const MOCK_STOCK_PLACES = [['โกดังตัวอย่าง ก', 'WAREHOUSE'], ['โกดังตัวอย่าง ข', 'WAREHOUSE'], ['โชว์รูมตัวอย่าง', 'SHOWROOM'], ['ยังไม่ระบุที่เก็บ', 'WAREHOUSE']];
+const MOCK_STOCK = [
+  { id: 1, brand: 'Aurora', code: 'TL-6060-GY01', sizeLabel: '60x60', name: 'กระเบื้อง A เทาด้าน', collection: 'Stone', perSqm: 2.78, perBox: 4,
+    lines: [['OPENING', 0, 300, 'stock-demo.xlsx'], ['OPENING', 1, 20, 'stock-demo.xlsx'], ['OPENING', 3, 12, 'stock-demo.xlsx'],
+      ['LOAN_OUT', 0, -12, null], ['TRANSFER', 0, -40, 'ย้ายไปรวมกับล็อตเดิม'], ['TRANSFER', 1, 40, 'ย้ายไปรวมกับล็อตเดิม']] },
+  { id: 2, brand: 'Aurora', code: 'TL-6060-GY07', sizeLabel: '60x60', name: 'กระเบื้อง B เทาเข้ม', collection: 'Stone', perSqm: 2.78, perBox: 4,
+    lines: [['OPENING', 0, 12, 'stock-demo.xlsx'], ['OPENING', 1, 60, 'stock-demo.xlsx'], ['DELIVERY', 0, -20, null]] },
+  { id: 3, brand: 'Aurora', code: 'TL-3060-GY03', sizeLabel: '30x60', name: 'กระเบื้อง C เทาอ่อน', collection: 'Stone', perSqm: 5.56, perBox: null,
+    lines: [['OPENING', 0, 96, 'stock-demo.xlsx']] },
+  { id: 4, brand: 'Lumen', code: '', sizeLabel: '30x30', name: 'กระเบื้อง D โมเสกขาว', collection: null, perSqm: null, perBox: null,
+    lines: [['OPENING', 2, 45, 'stock-demo.xlsx']] },
+  { id: 5, brand: 'Lumen', code: 'TL-8080-GY09', sizeLabel: '80x80', name: 'กระเบื้อง E เทาควัน', collection: 'Concrete', perSqm: 1.5625, perBox: 3, lines: [] },
+];
+const MOCK_STOCK_AT = new Date().toISOString();
+
+function mockStockPlaces(m) {
+  return MOCK_STOCK_PLACES.map(([name, kind], i) => ({ name, kind, qty: m.lines.filter((l) => l[1] === i).reduce((sum, l) => sum + l[2], 0) }))
+    .filter((p) => p.qty !== 0);
+}
+
+function mockStockModelDto(m) {
+  const places = mockStockPlaces(m);
+  const onHand = places.reduce((sum, p) => sum + p.qty, 0);
+  return {
+    id: m.id, brand: m.brand, code: m.code, name: m.name, sizeLabel: m.sizeLabel, grade: '', surface: '', collection: m.collection, color: null, look: null,
+    onHand, onHandSqm: m.perSqm ? Math.round((onHand / m.perSqm) * 10) / 10 : null, onHandBoxes: m.perBox ? Math.round(onHand / m.perBox) : null,
+    counted: false, negative: places.some((p) => p.qty < 0), lastChangedAt: m.lines.length ? MOCK_STOCK_AT : null,
+  };
+}
+
+function mockStockModel(id) {
+  mockRequireStockReader();
+  const m = MOCK_STOCK.find((row) => row.id === Number(id));
+  if (!m) fail('ไม่พบรุ่นสินค้าในสต็อก', 404);
+  return m;
+}
+
+function mockStockPage(rows, params) {
+  const size = Math.min(Number(params.size) || 50, 50);
+  const page = Number(params.page) || 0;
+  return { items: rows.slice(page * size, (page + 1) * size), page, size, total: rows.length };
+}
+
 function mockRequireOutboundReader() {
   const reader = requireSession();
   if (!['ceo', 'sales', 'account'].includes(reader.role) && !isMockOversightReader(reader)) mockWarehouse();
@@ -20082,6 +20131,27 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
     async file(id, format = 'pdf') {
       const g = mockGoodsIssueFor(id, requireSession());
       return delay({ blob: new Blob([`${g.docNumber}\n${g.customerName ?? ''}\n${g.lines.map((l) => `${l.description}\t${l.qtyIssued}/${l.qtyOrdered}\t${l.amount}`).join('\n')}`], { type: format === 'xlsx' ? 'text/plain' : 'text/plain' }) });
+    },
+  },
+  // Mirrors StockController / StockService (hr/stock).
+  stock: {
+    async models(params = {}) {
+      mockRequireStockReader();
+      const q = String(params.q ?? '').trim().toLowerCase();
+      return delay(mockStockPage(MOCK_STOCK.filter((m) => [m.code, m.name, m.brand].some((v) => v.toLowerCase().includes(q))).map(mockStockModelDto), params));
+    },
+    async model(id) {
+      const m = mockStockModel(id);
+      return delay({ model: { model: mockStockModelDto(m), pcsPerSqm: m.perSqm, pcsPerBox: m.perBox, places: mockStockPlaces(m) } });
+    },
+    async movements(id, params = {}) {
+      const m = mockStockModel(id);
+      const rows = m.lines.map(([type, place, change, reason], i) => ({
+        id: m.id * 100 + i, type, place: MOCK_STOCK_PLACES[place][0], change,
+        after: m.lines.slice(0, i + 1).filter((l) => l[1] === place).reduce((sum, l) => sum + l[2], 0),
+        occurredOn: bangkokTodayIso(), recordedAt: MOCK_STOCK_AT, who: 'ผู้ใช้ตัวอย่าง', reason, sourceType: null, sourceId: null,
+      })).reverse();
+      return delay(mockStockPage(rows, params));
     },
   },
   deliveryTrips: {

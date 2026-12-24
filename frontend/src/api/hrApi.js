@@ -1130,6 +1130,12 @@ export const api = {
       return { blob: await res.blob() };
     },
   },
+  // Stock (spec 0031): what stands where, and why. Read only, the ledger is written by the features that move goods.
+  stock: {
+    models: (params) => apiRequest(withQuery(API_ROUTES.stock.models, params)),
+    model: (id) => apiRequest(API_ROUTES.stock.model(id)),
+    movements: (id, params) => apiRequest(withQuery(API_ROUTES.stock.movements(id), params)),
+  },
   deliveryTrips: {
     home: () => apiRequest(API_ROUTES.deliveryTrips.home),
     // ส่งของออก as one list (request #140): view TODO (default) | ON_TRIP | DELIVERED | ALL, q searches the buyer, invoice number, job code, project
