@@ -8,13 +8,13 @@ import { api } from './mockApi.js';
 const RULE4_MESSAGE =
   'ยกเลิกนโยบายมัดจำไม่ได้: มีการออกใบแจ้งรับมัดจำแล้ว — การแก้ไขต้องออกเป็นใบลดหนี้ ไม่ใช่การเปลี่ยนนโยบาย';
 
-// Seed deal 19 (demoSales.js) is owned by the `sales` quick-login rep and sits at DEPOSIT_NOTICE_ISSUED, so
-// the owner check passes and only Rule 4 can refuse.
+// Seed deal 19 (demoSales.js) sits at DEPOSIT_NOTICE_ISSUED. Only the CEO may set the policy by hand (spec 0034), so
+// as the CEO only Rule 4 can refuse.
 const NOTICE_ISSUED_TICKET_ID = 19;
 
 describe('mockApi.tickets.setDepositPolicy — Rule 4 (FR-A-05)', () => {
   it('refuses with 409 once a deposit notice has been issued, and changes nothing', async () => {
-    await api.auth.login({ role: 'sales' });
+    await api.auth.login({ role: 'ceo' });
     const { ticket: before } = await api.tickets.get(NOTICE_ISSUED_TICKET_ID);
     expect(before.summary.paymentStatus).toBe('DEPOSIT_NOTICE_ISSUED');
     const eventCountBefore = before.events.length;
@@ -29,7 +29,7 @@ describe('mockApi.tickets.setDepositPolicy — Rule 4 (FR-A-05)', () => {
     expect(after.events.length).toBe(eventCountBefore);
   });
 
-  it('still lets the owning rep set the policy before any deposit notice exists', async () => {
+  it('lets only the CEO set the policy before any deposit notice exists: the owning rep and the sales manager are refused', async () => {
     await api.auth.login({ role: 'sales' });
     const { customer } = await api.customers.create({
       name: 'บริษัท ทดสอบนโยบาย จำกัด', taxId: '0100000009991', address: '1 ถนนทดสอบ',
@@ -48,6 +48,11 @@ describe('mockApi.tickets.setDepositPolicy — Rule 4 (FR-A-05)', () => {
     const id = created.summary.id;
     expect(created.summary.paymentStatus ?? null).toBeNull();
 
+    await expect(api.tickets.setDepositPolicy(id, { policy: 'WAIVED', reason: 'เจ้าของงานขอเอง' })).rejects.toMatchObject({ status: 403 });
+    await api.auth.login({ role: 'sales_manager' });
+    await expect(api.tickets.setDepositPolicy(id, { policy: 'WAIVED', reason: 'ผู้จัดการขอเอง' })).rejects.toMatchObject({ status: 403 });
+
+    await api.auth.login({ role: 'ceo' });
     const { ticket } = await api.tickets.setDepositPolicy(id, { policy: 'WAIVED', reason: 'ลูกค้าเครดิตดี' });
     expect(ticket.summary.depositPolicy).toBe('WAIVED');
   });

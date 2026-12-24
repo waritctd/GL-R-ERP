@@ -8,7 +8,7 @@ import { Modal } from '../../components/common/Modal.jsx';
 import { FieldLabel } from './dealDialogParts.jsx';
 
 const DIALOGS = {
-  ask: { title: 'ขอไม่เก็บมัดจำ', submit: 'ส่งขออนุมัติ', field: 'เหตุผล', hint: 'ผู้จัดการฝ่ายขายหรือ CEO เป็นผู้อนุมัติ ไม่ต้องแก้ใบเสนอราคา', required: true },
+  ask: { title: 'ขอไม่เก็บมัดจำ', submit: 'ส่งขออนุมัติ', field: 'เหตุผล', hint: 'CEO เป็นผู้อนุมัติ ไม่ต้องแก้ใบเสนอราคา', required: true },
   approve: { title: 'อนุมัติไม่เก็บมัดจำ', submit: 'อนุมัติ', field: 'หมายเหตุ', hint: 'งานจะข้ามมัดจำไปรอส่งสินค้า', required: false },
   reject: { title: 'ไม่อนุมัติ', submit: 'ยืนยันไม่อนุมัติ', field: 'เหตุผล', required: true },
   goods: { title: 'สินค้าถึงแล้ว ไม่ต้องสั่งซื้อ', submit: 'ยืนยัน ไปรอส่ง', field: 'เหตุผล', hint: 'ใช้เมื่อสินค้ามาจากรายการสั่งซื้ออื่น งานจะไปขั้นรอส่งสินค้า', required: true },

@@ -486,6 +486,11 @@ export const api = {
     getDepositWaiver: (id) => apiRequest(API_ROUTES.tickets.action(id, 'deposit-waiver')),
     requestDepositWaiver: (id, payload) => apiRequest(API_ROUTES.tickets.action(id, 'deposit-waiver'), { method: 'POST', body: payload }),
     decideDepositWaiver: (id, payload) => apiRequest(API_ROUTES.tickets.action(id, 'deposit-waiver/decision'), { method: 'POST', body: payload }),
+    // Order before the deposit, by CEO approval (docs/specs/0034).
+    getIrBeforeDeposit: (id) => apiRequest(API_ROUTES.tickets.action(id, 'ir-before-deposit')),
+    requestIrBeforeDeposit: (id, payload) => apiRequest(API_ROUTES.tickets.action(id, 'ir-before-deposit'), { method: 'POST', body: payload }),
+    decideIrBeforeDeposit: (id, payload) => apiRequest(API_ROUTES.tickets.action(id, 'ir-before-deposit/decision'), { method: 'POST', body: payload }),
+    cancelIrBeforeDeposit: (id, payload) => apiRequest(API_ROUTES.tickets.action(id, 'ir-before-deposit/cancel'), { method: 'POST', body: payload }),
     receiveGoodsWithoutOrder: (id, payload) => apiRequest(API_ROUTES.tickets.action(id, 'goods-without-order'), { method: 'POST', body: payload }),
     setDepositPolicy: (id, payload) => apiRequest(API_ROUTES.tickets.action(id, 'deposit-policy'), { method: 'POST', body: payload }),
     downloadQuotationXlsx: async (id, quotationId) => {

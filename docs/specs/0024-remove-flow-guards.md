@@ -40,7 +40,7 @@ The repository is public. This spec holds no deal numbers, customer names or amo
 - As a sales rep, I want my commission to become claimable when the deal is fully paid, without waiting for the stage.
 
 **Acceptance criteria**:
-- **AC-1**: An import request can be drafted and issued on an active deal with no deposit notice, no deposit and no waiver. No 409 that names the deposit.
+- **AC-1**: An import request can be drafted and issued on an active deal with no deposit notice, no deposit and no waiver. No 409 that names the deposit. *Narrowed by [0034](0034-import-request-waits-for-deposit.md) (request 143): on a deal whose policy is `REQUIRED` the import request waits for the confirmed deposit or the CEO's approval. AC-1 still holds for every other deal.*
 - **AC-2**: A delivery from stock can be recorded on an active deal with no deposit. The quantity limits still refuse too much (ordered quantity, declared stock).
 - **AC-3**: Account can confirm a deposit with no deposit notice issued, by typing the amount received. The payment status becomes `DEPOSIT_PAID` and the receipt is stored. A second deposit confirmation on the same deal is refused (later money is recorded as a payment).
 - **AC-4**: A deposit notice can be drafted and issued on any confirmed order: on a deal whose deposit policy is `NOT_REQUIRED`, `WAIVED` or `CREDIT_CUSTOMER`, on a quotation that says 0 percent, and after money has already come in. A notice of 0 baht is still refused. The deposit policy is not changed by issuing.
