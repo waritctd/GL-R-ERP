@@ -700,17 +700,11 @@ export async function setEntryChannel(sessions, ticketId, value, { note = null }
 }
 
 /**
- * POST /api/tickets/{id}/deposit-policy — TicketController.depositPolicy (ticket/
- * TicketController.java:271-277); TicketService.waiveDeposit requires the OWNING sales rep, or
- * sales_manager as a backup (see TicketService#canSetDepositPolicy) and a
- * non-blank reason, and refuses (409) once a real deposit notice has actually been issued —
+ * POST /api/tickets/{id}/deposit-policy — TicketController.depositPolicy. Since spec 0034 only
+ * the CEO may set the deposit policy by hand (TicketService#canSetDepositPolicy), with a
+ * non-blank reason. It refuses (409) once a real deposit notice has actually been issued —
  * paymentStatus must still be null or CUSTOMER_CONFIRMED (DepositPolicy.NON_REQUIRED =
- * {NOT_REQUIRED, WAIVED, CREDIT_CUSTOMER}).
- *
- * ⚠️ This is called as `sessions.sales`, not `sessions.account`, and that is not a workaround: every deal this file drives
- * is created via createDeal(sessions.sales, ...) so sessions.sales is always the
- * deal's createdById, and sessions.sales is also always
- * the OWNING rep TicketService#canSetDepositPolicy requires.
+ * {NOT_REQUIRED, WAIVED, CREDIT_CUSTOMER}). So this is called as `sessions.ceo`.
  *
  * ⚠️ Needed BEFORE, not merely "at some point before", any deposit-gated step these journeys reach
  * without ever running the real DepositNoticeService document flow:
@@ -722,11 +716,11 @@ export async function setEntryChannel(sessions, ticketId, value, { note = null }
  * @param opts.policy default 'NOT_REQUIRED' — the literal every case here uses.
  */
 export async function waiveDeposit(sessions, ticketId, { policy = 'NOT_REQUIRED', reason }) {
-  const response = await apiWrite(sessions.sales, 'post', `/api/tickets/${ticketId}/deposit-policy`, {
+  const response = await apiWrite(sessions.ceo, 'post', `/api/tickets/${ticketId}/deposit-policy`, {
     policy,
     reason,
   });
-  expect(response.status(), `sales POST /api/tickets/${ticketId}/deposit-policy -> ${policy}`).toBe(200);
+  expect(response.status(), `ceo POST /api/tickets/${ticketId}/deposit-policy -> ${policy}`).toBe(200);
   const { ticket } = await response.json();
   return ticket;
 }
