@@ -80,8 +80,6 @@ const PricingRequestQueuePage = lazy(() => import('./features/pricingRequests/Pr
 const ImportDealPage = lazy(() => import('./features/importDeal/ImportDealPage.jsx').then(toDefault('ImportDealPage')));
 const ShipmentRoundPage = lazy(() => import('./features/fulfilment/ShipmentRoundPage.jsx').then(toDefault('ShipmentRoundPage')));
 const ShippingRoundPage = lazy(() => import('./features/fulfilment/ShippingRoundPage.jsx').then(toDefault('ShippingRoundPage')));
-const GoodsLoanPage = lazy(() => import('./features/fulfilment/GoodsLoanPage.jsx').then(toDefault('GoodsLoanPage')));
-const GoodsReturnPage = lazy(() => import('./features/fulfilment/GoodsReturnPage.jsx').then(toDefault('GoodsReturnPage')));
 const ImportTreasuryPage = lazy(() => import('./features/importTreasury/ImportTreasuryPage.jsx').then(toDefault('ImportTreasuryPage')));
 const ShippingPage = lazy(() => import('./features/fulfilment/ShippingPage.jsx').then(toDefault('ShippingPage')));
 const NewPricingRequestPage = lazy(() => import('./features/pricingRequests/NewPricingRequestPage.jsx').then(toDefault('NewPricingRequestPage')));
@@ -590,9 +588,6 @@ export function App() {
                 />
                 {/* One delivery round to the customer (spec 0015 S4, RV6): request, history, files. Import's inbound round above is untouched. */}
                 <Route path="/shipping/rounds/:rid" element={<ShippingRoundPage user={user} showToast={showToast} />} />
-                {/* One ใบยืมสินค้า or ใบรับคืนสินค้า (spec 0032), opened from ส่งของออก, the งาน or a loan's history. */}
-                <Route path="/shipping/loans/:id" element={<GoodsLoanPage user={user} />} />
-                <Route path="/shipping/returns/:id" element={<GoodsReturnPage user={user} />} />
                 {/* Import's OWN per-deal page (GET /api/import/deals/{id}). Import is refused the whole-deal /tickets/:id, so
                  * this is where its deal links land. Guarded by canViewImportDeal (import/ceo) in PATH_GUARDS. */}
                 <Route

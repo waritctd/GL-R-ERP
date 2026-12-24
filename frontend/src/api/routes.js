@@ -554,27 +554,6 @@ export const API_ROUTES = {
     cancel: (id) => `/api/goods-issues/${id}/cancel`,
     nextNumber: '/api/goods-issues/next-number',
   },
-  // ใบยืม and ใบรับคืน (spec 0032): the warehouse manager's papers that move stock.
-  goodsLoans: {
-    list: '/api/goods-loans',
-    byId: (id) => `/api/goods-loans/${id}`,
-    extend: (id) => `/api/goods-loans/${id}/extend`,
-    writeOff: (id) => `/api/goods-loans/${id}/write-off`,
-    undoWriteOff: (id) => `/api/goods-loans/${id}/undo-write-off`,
-    cancel: (id) => `/api/goods-loans/${id}/cancel`,
-    file: (id) => `/api/goods-loans/${id}/file`,
-    jobs: '/api/goods-loans/pickers/jobs',
-    borrowers: '/api/goods-loans/pickers/borrowers',
-    places: '/api/goods-loans/pickers/places',
-    models: '/api/goods-loans/pickers/models',
-    nextNumber: '/api/goods-loans/next-number',
-  },
-  goodsReturns: {
-    list: '/api/goods-returns',
-    byId: (id) => `/api/goods-returns/${id}`,
-    cancel: (id) => `/api/goods-returns/${id}/cancel`,
-    file: (id) => `/api/goods-returns/${id}/file`,
-  },
   deliveryRequests: {
     awaitingInvoice: '/api/delivery-requests/awaiting-invoice',
     report: '/api/delivery-requests/report',

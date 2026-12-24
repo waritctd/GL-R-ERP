@@ -1,7 +1,7 @@
 # 0032. ใบยืมสินค้า and ใบรับคืนสินค้า (loans that are tracked until the goods are back)
 
 **Date**: 2026-12-24
-**Status**: In Progress
+**Status**: Proposed
 
 ## Summary
 
@@ -332,25 +332,25 @@ What people see is worked out, not stored:
 Tracer Bullet: one loan out and back first, then the parts around it. It needs `StockLedger.post` and `reverse` from spec 0031 (its milestones 1 and 2) on `develop`. The real opening numbers (its milestone 4) are needed before this goes live, not before it is built.
 
 **Milestone 1: lend goods and see that they are out (feature 57)**
-1. [x] Migration for the whole model above, satisfies **AC-1**, **AC-5**, **AC-9**
-2. [x] `GoodsLoanService.issue` with number, `clientKey`, validation and `LOAN_OUT`, satisfies **AC-1**, **AC-2**, **AC-13**, **AC-14**, **AC-17**
-3. [x] List with counts, the loan's page, the read rules and the pickers, satisfies **AC-3**, **AC-4**, **AC-15**
-4. [x] `hrApi.js`, `mockApi.js`, digests, demo data, satisfies **AC-1**, **AC-15**
-5. [x] The chips, the issue form and the loan page on ส่งของออก, phone and desktop, satisfies **AC-1**, **AC-3**, **AC-4**, **AC-13**
+1. Migration for the whole model above, satisfies **AC-1**, **AC-5**, **AC-9**
+2. `GoodsLoanService.issue` with number, `clientKey`, validation and `LOAN_OUT`, satisfies **AC-1**, **AC-2**, **AC-13**, **AC-14**, **AC-17**
+3. List with counts, the loan's page, the read rules and the pickers, satisfies **AC-3**, **AC-4**, **AC-15**
+4. `hrApi.js`, `mockApi.js`, digests, demo data, satisfies **AC-1**, **AC-15**
+5. The chips, the issue form and the loan page on ส่งของออก, phone and desktop, satisfies **AC-1**, **AC-3**, **AC-4**, **AC-13**
 
 **Milestone 2: the ใบยืม is complete (feature 57)**
-6. [x] PDF and Excel for F-WH-012(1), satisfies **AC-16**
-7. [x] Extend, write off with its undo, and cancel, with history, satisfies **AC-9**, **AC-10**, **AC-11**
+6. PDF and Excel for F-WH-012(1), satisfies **AC-16**
+7. Extend, write off with its undo, and cancel, with history, satisfies **AC-9**, **AC-10**, **AC-11**
 
 **Milestone 3: goods come back on a loan (feature 58)**
-8. [x] `GoodsReturnService.issue` for `LOAN`, with the lock and `LOAN_RETURN`, satisfies **AC-5**, **AC-6**, **AC-14**
-9. [x] The return form from a loan, and the list of ใบรับคืน, satisfies **AC-5**, **AC-6**
-10. [x] Cancel a return, with reopening, satisfies **AC-12**, **AC-13**
+8. `GoodsReturnService.issue` for `LOAN`, with the lock and `LOAN_RETURN`, satisfies **AC-5**, **AC-6**, **AC-14**
+9. The return form from a loan, and the list of ใบรับคืน, satisfies **AC-5**, **AC-6**
+10. Cancel a return, with reopening, satisfies **AC-12**, **AC-13**
 
 **Milestone 4: returns with no loan, and the paper (feature 58)**
-11. [x] `PILE` and `CUSTOMER` returns with `RETURN`, satisfies **AC-7**, **AC-17**
-12. [x] The return's number on the งาน page and on the finance page of the งาน, satisfies **AC-8**
-13. [x] PDF and Excel for F-WH-001(2), satisfies **AC-16**
+11. `PILE` and `CUSTOMER` returns with `RETURN`, satisfies **AC-7**, **AC-17**
+12. The return's number on the งาน page and on the finance page of the งาน, satisfies **AC-8**
+13. PDF and Excel for F-WH-001(2), satisfies **AC-16**
 
 Features 57 and 58 go live together, so that no loan can be issued that cannot be returned.
 

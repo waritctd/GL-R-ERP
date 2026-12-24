@@ -51,7 +51,6 @@ import { DealHistoryPanel } from './DealHistoryPanel.jsx';
 import { DealLegacyQuotations } from './DealLegacyQuotations.jsx';
 import { DealPaymentSection } from './DealPaymentSection.jsx';
 import { CreditNotes } from '../creditNotes/CreditNotes.jsx';
-import { JobReturns } from '../warehouse/JobReturns.jsx';
 import { SlipWhoTable } from '../paymentSlips/PaymentSlips.jsx';
 import { ExpectedPaymentsPanel } from '../salesBoard/ExpectedPaymentsPanel.jsx';
 import { ADD_EXPECTED_PARAM } from '../salesBoard/cashFormat.js';
@@ -2275,7 +2274,6 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
           payment={sections.payment ? (
             <>
             <CreditNotes key={ticketId} ticketId={ticketId} user={user} />
-            <JobReturns ticketId={ticketId} user={user} />
             <DealPaymentSection
               ticketId={ticketId}
               user={user}

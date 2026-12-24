@@ -138,13 +138,6 @@ export const queryKeys = {
   goodsIssueJobs: (q) => ['goods-issues', 'jobs', q],
   goodsIssue: (id) => ['goods-issues', 'one', id],
   goodsIssuePrefill: (rid) => ['goods-issues', 'prefill', rid],
-  // ใบยืม and ใบรับคืน (spec 0032) move each other: every write refreshes ['goods-loans'], ['goods-returns'] and ['stock'].
-  goodsLoans: (params) => ['goods-loans', 'list', params],
-  goodsLoan: (id) => ['goods-loans', 'one', Number(id)],
-  goodsLoanPick: (what, params) => ['goods-loans', 'pick', what, params],
-  goodsLoanNext: (prefix) => ['goods-loans', 'next', prefix],
-  goodsReturns: (params) => ['goods-returns', 'list', params],
-  goodsReturn: (id) => ['goods-returns', 'one', Number(id)],
   // Under the home key, so every write that refreshes the home list refreshes the trips tab too.
   deliveryTripsList: (range, q) => ['delivery-trips', 'home', 'list', range, q],
   // Under the home key too: one invalidate of deliveryTripsHome() refreshes ส่งของออก for every view and filter.

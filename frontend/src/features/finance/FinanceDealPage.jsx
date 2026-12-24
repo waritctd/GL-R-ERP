@@ -31,7 +31,6 @@ import { PhoneDealHero, PhoneMoneyBand, PhonePayments, PhoneSteps } from './Fina
 import { paymentPrefill } from './paymentPrefill.js';
 import { paymentDueBasisText } from './paymentDueText.js';
 import { CreditNotes } from '../creditNotes/CreditNotes.jsx';
-import { JobReturns } from '../warehouse/JobReturns.jsx';
 import { SlipPicker, TicketSlips, useSlips } from '../paymentSlips/PaymentSlips.jsx';
 import { canRecordMoney } from '../../app/permissions.js';
 import { invalidateDealDocuments } from '../documentChain/documentChain.js';
@@ -756,7 +755,7 @@ export function FinanceDealPage({ user, showToast }) {
   );
   const documentNames = deal.documentNames ?? [];
   const slipBlock = <TicketSlips ticketId={deal.id} ticketCode={deal.code} user={user} amountDue={deal.money.amountOutstanding} receipts={deal.money.payments} />;
-  const creditBlock = <><CreditNotes key={deal.id} ticketId={deal.id} user={user} /><JobReturns ticketId={deal.id} user={user} finance /></>;
+  const creditBlock = <CreditNotes key={deal.id} ticketId={deal.id} user={user} />;
   const express = <ExpressDocuments deal={deal} onError={setDownloadError} />;
   const extras = <>{switcher}{invoiceBlock}{slipBlock}{creditBlock}{express}{rounds}</>;
 
