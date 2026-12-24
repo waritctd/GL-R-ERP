@@ -47,6 +47,7 @@ class StockLedgerIntegrationTest extends AbstractPostgresIntegrationTest {
         tile = model("TL-1", "กระเบื้อง A", "2.78", "4");
     }
 
+    /** AC-1, AC-2, AC-5, AC-6, AC-8, AC-12, AC-13. */
     @Test
     void everyPlaceIsTheSumOfItsLines_andGoodsMayLeaveAPlaceThatShowsLess() {
         post(StockEventType.OPENING, "file.xlsx", "open", line(tile, placeA, "300"), line(tile, placeB, "20"));
@@ -94,6 +95,7 @@ class StockLedgerIntegrationTest extends AbstractPostgresIntegrationTest {
         assertThat(service.models(null, null, null, user("sales_manager")).total()).isEqualTo(2);
     }
 
+    /** AC-3, AC-4. */
     @Test
     void aRetryMovesStockOnce_aMistakeIsReversedOnce_andRowsCannotBeChanged() {
         PostedEvent first = post(StockEventType.OPENING, "file.xlsx", "k1", line(tile, placeB, "5"), line(tile, placeA, "10"));
@@ -132,6 +134,7 @@ class StockLedgerIntegrationTest extends AbstractPostgresIntegrationTest {
         assertThat(post(StockEventType.CONSIGN_SALE, null, "shop", line(tile, shop, "-1")).results().get(0).negative()).isTrue();
     }
 
+    /** AC-16. */
     @Test
     void goodsComeBackToAnArchivedModelAndPlace_andTheModelIsShownAgain() {
         post(StockEventType.OPENING, "file.xlsx", "open", line(tile, placeA, "12"));
@@ -150,6 +153,7 @@ class StockLedgerIntegrationTest extends AbstractPostgresIntegrationTest {
         assertThat(service.models("tl-1", null, null, user("sales")).items().get(0).onHand()).isEqualByComparingTo("12");
     }
 
+    /** AC-7. */
     @Test
     void twoChangesAtOnceAreBothKept_andTheLaterSeesTheEarlier() throws Exception {
         long other = model("TL-2", "กระเบื้อง B", null, null);
@@ -173,6 +177,7 @@ class StockLedgerIntegrationTest extends AbstractPostgresIntegrationTest {
         }
     }
 
+    /** AC-14. */
     @Test
     void aNewPriceImportKeepsTheTie() {
         long oldPrice = insertCatalogProduct("โรงงานตัวอย่าง", "TH", "TL-1", new BigDecimal("10"), "THB", "per_piece");

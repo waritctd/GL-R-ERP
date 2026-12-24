@@ -25,12 +25,12 @@ The ground every other feature here stands on. Each model has a quantity per pla
 **Done when:** the admin can load the Stock Excel after the owner has seen what will change and said yes, every model then has a current quantity per place that equals the sum of its ledger rows, a second load never doubles anything, and the stock is marked ยังไม่นับ.
 - [x] Design it (spec): `/architect stock ledger and opening stock from Excel`
 - [ ] Build it: `/develop stock ledger and opening stock from Excel`
-  - [ ] One model from ledger to screen: tables, writing a movement, reading it on a thin สต็อก page (AC-1 to AC-8, AC-12, AC-13)
-  - [ ] Safe for other features: undo, the tie to the catalogue, and goods that come back to an archived model (AC-1, AC-3, AC-14, AC-16)
+  - [x] One model from ledger to screen: tables, writing a movement, reading it on a thin สต็อก page (AC-1 to AC-8, AC-12, AC-13)
+  - [x] Safe for other features: undo, the tie to the catalogue, and goods that come back to an archived model (AC-1, AC-3, AC-14, AC-16)
   - [x] The load on a test database: preview, confirm, load again. The layout is in the spec (AC-9 to AC-12, AC-15)
   - [ ] The real numbers, from a fresh Excel, after the owner approves the preview (AC-9, AC-10, AC-15)
-- [ ] Verify it: `/check verify stock ledger and opening stock from Excel`
-- [ ] Test it: `/test stock ledger and opening stock from Excel`
+- [x] Verify it: `/check verify stock ledger and opening stock from Excel`
+- [x] Test it: `/test stock ledger and opening stock from Excel`
 
 ### 54. หน้าสต็อก for every role · needs a decision
 One row per model, in place of the Stock Excel: current stock, reserved, free to sell, coming, and free after arrival. Open a row to see where the goods are. Search, filters, sorting, and the loading, empty and error states. สต็อก joins the menu of each role as on SK27, and the warehouse sees it read only. Boards SK01 to SK03 and SK25 to SK27.
