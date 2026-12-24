@@ -801,6 +801,7 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
     queryClient.invalidateQueries({ queryKey: queryKeys.ticketDetail(ticketId) });
     queryClient.invalidateQueries({ queryKey: queryKeys.ticketAttachments(ticketId) });
     queryClient.invalidateQueries({ queryKey: queryKeys.procurementSource(ticketId) });
+    queryClient.invalidateQueries({ queryKey: ['tickets', 'ir-before-deposit', Number(ticketId)] });
   }
 
   // Condense the sticky chrome with hysteresis — see the ticketChromeCondensed declaration

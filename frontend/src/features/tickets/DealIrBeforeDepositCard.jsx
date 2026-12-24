@@ -22,7 +22,8 @@ export function DealIrBeforeDepositCard({ ticketId, availableActions, paymentSta
   const [targetId, setTargetId] = useState(null); // the request the open dialog is about
   // The payment status and policy are in the key: accounting confirming the deposit opens the IR without a reload.
   const queryKey = ['tickets', 'ir-before-deposit', Number(ticketId), paymentStatus ?? null, depositPolicy ?? null];
-  const { data } = useQuery({ queryKey, queryFn: () => api.tickets.getIrBeforeDeposit(ticketId) });
+  // Always fresh on open: the CEO must see a request that came in since the page was last read.
+  const { data } = useQuery({ queryKey, queryFn: () => api.tickets.getIrBeforeDeposit(ticketId), staleTime: 0 });
   const request = data?.request;
   const refresh = () => queryClient.invalidateQueries({ queryKey: ['tickets', 'ir-before-deposit', Number(ticketId)] });
 
