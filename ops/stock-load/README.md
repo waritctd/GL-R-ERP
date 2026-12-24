@@ -41,7 +41,8 @@ other reason is skipped and listed: correct it in the portal.
 }
 ```
 
-`skip` leaves a row out. `apart` keeps a row as its own model, by a `grade` or a `surface`. A model with no code is named by `name`.
+`skip` leaves a row out. `apart` keeps a row as its own model, by a `grade` or a `surface`. A model with no code is named by `name`,
+with or without its shade mark.
 `"catalog": null` leaves a model without a tie. Rows are named by number, so `skip` and `apart` only hold for the workbook they were
 written for.
 

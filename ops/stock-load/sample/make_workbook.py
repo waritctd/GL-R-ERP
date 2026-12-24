@@ -25,6 +25,8 @@ def sheets():
              None, "ตร.ม", "Pcs/box", "box/pallet", "จ่าย"],
             [None, "0000LM1", "PEARL", "20*20", 0, 100, 7, 107, None, 107, 25, 4.3, None, None, None],
             [None, "LM2", "PEARL MATT", "20*20", 0, None, None, 0, None, 0, 25, 0, 50, None, None],
+            [None, None, "PEARL TRIM #C1", "5*20", 0, 3, None, 3, None, 3, 100, 0, None, None, None],
+            [None, None, "PEARL TRIM #C2", "5*20", 0, 4, None, 4, None, 4, 100, 0, None, None, None],
         ],
         "ร้านตัวอย่าง": [
             [None, "ร้านตัวอย่าง", "ขนาด", None, "ยอดรวมจอง", "โกดัง ก", "Stock ปัจจุบัน", *TAIL],

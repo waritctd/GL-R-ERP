@@ -44,6 +44,13 @@ def identity(brand, code, name, size, grade="", surface=""):
     return tuple(text(p).upper() for p in parts)
 
 
+def model_name(code, name):
+    """With no code the name tells models apart, so a shade mark (#...) that ends it is left out, even on a single row.
+    A mark with more words after it stays: it may be part of another product's name."""
+    name = text(name)
+    return name if text(code) else re.sub(r"\s*#\S+$", "", name) or name
+
+
 def shared_name(names):
     """The name the rows share, without the shade mark (#...) or the words that differ."""
     plain = [re.sub(r"\s*#.*$", "", n).strip() or n for n in names]
@@ -124,12 +131,18 @@ def build(sheets, mapping, decisions, export):
             if (sheet.name, row.number) in skip:
                 continue
             keep = apart.get((sheet.name, row.number), {})
-            key = identity(brand, row.code, row.name, row.size, keep.get("grade", ""), keep.get("surface", ""))
+            key = identity(brand, row.code, model_name(row.code, row.name), row.size, keep.get("grade", ""),
+                           keep.get("surface", ""))
             groups.setdefault(key, (brand, keep, []))[2].append(row)
 
-    answers = {kind: {identity(d["brand"], d.get("code", ""), d.get("name", ""), size_key(d.get("size")),
-                               d.get("grade", ""), d.get("surface", "")): d for d in decisions.get(kind, [])}
-               for kind in ("rates", "ties")}
+    answers = {"rates": {}, "ties": {}}
+    for kind, given in answers.items():
+        for d in decisions.get(kind, []):
+            key = identity(d["brand"], d.get("code", ""), model_name(d.get("code", ""), d.get("name", "")),
+                           size_key(d.get("size")), d.get("grade", ""), d.get("surface", ""))
+            if key in given:
+                plan.blocks.append(("", "", f"the decisions file has {kind} twice for one model: {' '.join(key)}"))
+            given[key] = d
     for kind, given in answers.items():
         for key in given.keys() - groups.keys():
             plan.blocks.append(("", "", f"the decisions file has {kind} for a model that is not in the Excel: {' '.join(key)}"))
@@ -152,7 +165,8 @@ def build(sheets, mapping, decisions, export):
         a = dict.fromkeys(ATTRIBUTES)
         a.update(brand=brand, code=named[0].code, size_label=rows[0].size, grade=keep.get("grade", ""),
                  surface=keep.get("surface", ""),
-                 name=(shared_name([r.name for r in rows if r.name] or [""]) if rows[0].code else rows[0].name))
+                 name=(shared_name([r.name for r in rows if r.name] or [""]) if rows[0].code
+                       else model_name("", rows[0].name)))
         a["pcs_per_sqm"], sqm_differs = shared_rate([r.pcs_per_sqm for r in rows])
         a["pcs_per_box"], box_differs = shared_rate([r.pcs_per_box for r in rows])
         target = Counter()
