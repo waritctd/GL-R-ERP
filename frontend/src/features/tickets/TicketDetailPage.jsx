@@ -79,6 +79,7 @@ import { DealPartiesPanel } from './DealPartiesPanel.jsx';
 import { AddOnOrderSheet } from './AddOnOrderSheet.jsx';
 import { BidOutcomeModal } from './BidOutcomeModal.jsx';
 import { DealWaiverCard } from './DealWaiverCard.jsx';
+import { DealIrBeforeDepositCard } from './DealIrBeforeDepositCard.jsx';
 import { DealStageCorrectionCard } from './DealStageCorrectionCard.jsx';
 import { canOpenAddOn } from './orderChain.js';
 import { OrderSwitcher, useProjectOrders } from './OrderSwitcher.jsx';
@@ -2021,6 +2022,7 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
       {/* Both cards stay mounted for the ⋯ menu's dialogs, and draw a request's state on ภาพรวม only. */}
       <DealSampleDialog deal={quickActionDeal} open={sampleOpen} onClose={() => setSampleOpen(false)} canSetFollowUp={canAddActivity && isActiveLifecycle} showToast={showToast} />
       <DealWaiverCard ref={depositWaiverRef} inline={activeTab === 'overview'} ticketId={ticketId} availableActions={availableActions} onUpdated={applyTicketUpdate} showToast={showToast} />
+      {activeTab === 'overview' || activeTab === 'ship' ? <DealIrBeforeDepositCard ticketId={ticketId} availableActions={availableActions} paymentStatus={summary.paymentStatus} depositPolicy={summary.depositPolicy} onUpdated={applyTicketUpdate} showToast={showToast} /> : null}
       <DealStageCorrectionCard ref={stageCorrectionRef} inline={activeTab === 'overview'} ticketId={ticketId} salesStage={summary.salesStage} ownerId={summary.createdById} catalog={stageCatalog} availableActions={availableActions} onUpdated={applyTicketUpdate} showToast={showToast} />
       {activeTab !== 'overview' && summary.salesStage === 'CLOSED_PAID' && !summary.invoiceOnFile ? <AwaitingInvoiceNotice /> : null}
       {/* Off ภาพรวม it draws nothing, only its dialogs: `contents`, so it takes no gap. */}

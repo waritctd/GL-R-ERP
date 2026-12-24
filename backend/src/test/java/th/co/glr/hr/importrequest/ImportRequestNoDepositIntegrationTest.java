@@ -1,6 +1,7 @@
 package th.co.glr.hr.importrequest;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.math.BigDecimal;
@@ -8,10 +9,12 @@ import java.time.LocalDate;
 import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import th.co.glr.hr.attachment.FileStorageService;
 import th.co.glr.hr.auth.EmployeeAuthRepository;
 import th.co.glr.hr.auth.UserPrincipal;
+import th.co.glr.hr.common.ApiException;
 import th.co.glr.hr.customer.ContactRepository;
 import th.co.glr.hr.customer.CustomerRepository;
 import th.co.glr.hr.factory.FactoryConfigRepository;
@@ -25,7 +28,7 @@ import th.co.glr.hr.ticket.QuotationRenderer;
 import th.co.glr.hr.ticket.TicketRepository;
 import th.co.glr.hr.ticket.TicketService;
 
-/** The import request is not gated on the deposit (spec 0024 R1). */
+/** The import request waits for the deposit on a deal that asks for one, unless the CEO approves (spec 0034). */
 class ImportRequestNoDepositIntegrationTest extends AbstractPostgresIntegrationTest {
 
     private ImportRequestService service;
@@ -60,12 +63,10 @@ class ImportRequestNoDepositIntegrationTest extends AbstractPostgresIntegrationT
         owner = principal(ownerId, "sales");
     }
 
-    /** Spec 0024 R1 / AC-1: no deposit notice, no deposit and no waiver is no reason to hold an import request back. */
+    /** Spec 0024 AC-1 still holds where no deposit is asked for (spec 0034 AC-4). */
     @Test
-    void createDraftsAndIssue_areAllowed_onADealWithNoDepositAtAll() {
-        insertFactory("No Deposit Factory");
-        long ticketId = insertTicket("NODEP-CREATE", null);
-        insertItem(ticketId, "No Deposit Factory", "Line", "60x60", "10", "pcs", 0);
+    void createDrafts_isAllowed_onADealThatAsksForNoDeposit() {
+        long ticketId = dealWithOneLine("NODEP-CREATE", "NOT_REQUIRED", "CUSTOMER_CONFIRMED");
 
         service.createDrafts(ticketId, null, owner);
 
@@ -73,13 +74,77 @@ class ImportRequestNoDepositIntegrationTest extends AbstractPostgresIntegrationT
             .allSatisfy(ir -> assertThat(ir.status()).isEqualTo(ImportRequestStatus.ISSUED));
     }
 
+    /** Request 143: an issued deposit notice is not money. Nothing is written until accounting confirms. */
+    @Test
+    void createDrafts_isRefusedUntilAccountingConfirmsTheDeposit() {
+        long ticketId = dealWithOneLine("DEP-WAIT", "REQUIRED", "DEPOSIT_NOTICE_ISSUED");
+
+        assertRefused(HttpStatus.CONFLICT, () -> service.createDrafts(ticketId, null, owner));
+        assertThat(service.list(ticketId, owner)).isEmpty();
+        assertThat(ticketService.getIrBeforeDeposit(ticketId, owner).blocked()).isTrue();
+
+        jdbc.update("UPDATE sales.ticket SET payment_status = 'DEPOSIT_PAID' WHERE ticket_id = :t", Map.of("t", ticketId));
+        service.createDrafts(ticketId, null, owner);
+
+        assertThat(service.list(ticketId, owner)).isNotEmpty();
+    }
+
+    /** The CEO alone opens the way, for that deal only, and the deposit stays owed. */
+    @Test
+    void ceoApproval_opensTheImportRequest_andChangesNoMoneyData() {
+        long ticketId = dealWithOneLine("DEP-ASK", "REQUIRED", "DEPOSIT_NOTICE_ISSUED");
+        long otherDeal = dealWithOneLine("DEP-OTHER", "REQUIRED", "DEPOSIT_NOTICE_ISSUED");
+        UserPrincipal manager = principal(insertEmployee("PAYGATE-MGR"), "sales_manager");
+        UserPrincipal ceo = principal(insertEmployee("PAYGATE-CEO"), "ceo");
+
+        assertRefused(HttpStatus.CONFLICT, () -> service.createDrafts(ticketId, null, ceo)); // the CEO is held too
+        ticketService.requestIrBeforeDeposit(ticketId, "ลูกค้าโอนสัปดาห์หน้า", owner);
+        assertRefused(HttpStatus.CONFLICT, () -> ticketService.requestIrBeforeDeposit(ticketId, "ขอซ้ำ", owner));
+        long requestId = ticketService.getIrBeforeDeposit(ticketId, owner).request().id();
+        assertRefused(HttpStatus.FORBIDDEN, () -> ticketService.decideIrBeforeDeposit(ticketId, requestId, true, null, manager));
+        assertRefused(HttpStatus.FORBIDDEN, () -> ticketService.decideIrBeforeDeposit(ticketId, requestId, true, null, owner));
+
+        ticketService.decideIrBeforeDeposit(ticketId, requestId, true, null, ceo);
+        service.createDrafts(ticketId, null, owner);
+
+        assertThat(service.list(ticketId, owner)).isNotEmpty();
+        assertThat(jdbc.queryForObject("SELECT deposit_policy || '/' || payment_status FROM sales.ticket WHERE ticket_id = :t",
+            Map.of("t", ticketId), String.class)).isEqualTo("REQUIRED/DEPOSIT_NOTICE_ISSUED");
+        assertRefused(HttpStatus.CONFLICT, () -> service.createDrafts(otherDeal, null, owner));
+
+        // Nobody asked: the CEO approves with a reason, and only then can create.
+        assertRefused(HttpStatus.BAD_REQUEST, () -> ticketService.decideIrBeforeDeposit(otherDeal, null, true, " ", ceo));
+        ticketService.decideIrBeforeDeposit(otherDeal, null, true, "ลูกค้าประจำ", ceo);
+        service.createDrafts(otherDeal, null, ceo);
+        assertThat(service.list(otherDeal, ceo)).isNotEmpty();
+    }
+
+    /** Refused, then taken back: neither leaves the deal open, and a new request can follow. */
+    @Test
+    void rejectedOrCancelledRequest_keepsTheDealBlocked() {
+        long ticketId = dealWithOneLine("DEP-NO", "REQUIRED", "CUSTOMER_CONFIRMED");
+        UserPrincipal ceo = principal(insertEmployee("PAYGATE-CEO2"), "ceo");
+
+        ticketService.requestIrBeforeDeposit(ticketId, "ขอสั่งก่อน", owner);
+        long first = ticketService.getIrBeforeDeposit(ticketId, owner).request().id();
+        assertRefused(HttpStatus.BAD_REQUEST, () -> ticketService.decideIrBeforeDeposit(ticketId, first, false, null, ceo));
+        ticketService.decideIrBeforeDeposit(ticketId, first, false, "รอรับมัดจำก่อน", ceo);
+        assertRefused(HttpStatus.CONFLICT, () -> service.createDrafts(ticketId, null, owner));
+
+        ticketService.requestIrBeforeDeposit(ticketId, "ขออีกครั้ง", owner);
+        long second = ticketService.getIrBeforeDeposit(ticketId, owner).request().id();
+        assertRefused(HttpStatus.FORBIDDEN, () -> ticketService.cancelIrBeforeDeposit(ticketId, second, ceo));
+        ticketService.cancelIrBeforeDeposit(ticketId, second, owner);
+
+        assertThat(ticketService.getIrBeforeDeposit(ticketId, owner).request().status()).isEqualTo("CANCELLED");
+        assertRefused(HttpStatus.CONFLICT, () -> service.createDrafts(ticketId, null, owner));
+    }
+
     @Test
     void createDrafts_asksPrePortalToConfirmTheOrderBeforeAnythingElse() {
         var prePortal = org.mockito.Mockito.mock(th.co.glr.hr.deliveryrequest.PrePortal.class);
         service.wirePrePortal(prePortal);
-        insertFactory("Pay Gate PrePortal Factory");
-        long ticketId = insertTicket("GATE-PREPORTAL", "DEPOSIT_PAID");
-        insertItem(ticketId, "Pay Gate PrePortal Factory", "Line", "60x60", "10", "pcs", 0);
+        long ticketId = dealWithOneLine("GATE-PREPORTAL", "REQUIRED", "DEPOSIT_PAID");
 
         service.createDrafts(ticketId, null, owner);
 
@@ -106,15 +171,28 @@ class ImportRequestNoDepositIntegrationTest extends AbstractPostgresIntegrationT
             """, Map.of("name", name), Long.class);
     }
 
-    /** {@code paymentStatus} nullable — a null deal has no deposit recorded at all. */
-    private long insertTicket(String code, String paymentStatus) {
+    private static void assertRefused(HttpStatus status, org.assertj.core.api.ThrowableAssert.ThrowingCallable call) {
+        assertThatThrownBy(call).isInstanceOfSatisfying(ApiException.class,
+            e -> assertThat(e.getStatus()).isEqualTo(status));
+    }
+
+    /** One deal, one factory of its own, one line to order. */
+    private long dealWithOneLine(String code, String depositPolicy, String paymentStatus) {
+        insertFactory(code + " Factory");
+        long ticketId = insertTicket(code, depositPolicy, paymentStatus);
+        insertItem(ticketId, code + " Factory", "Line", "60x60", "10", "pcs", 0);
+        return ticketId;
+    }
+
+    private long insertTicket(String code, String depositPolicy, String paymentStatus) {
         return jdbc.queryForObject("""
             INSERT INTO sales.ticket (code, title, created_by, customer_name, status, payment_status,
-                                       sales_stage)
+                                       deposit_policy, sales_stage)
             VALUES (:code, 'ทดสอบเกตชำระเงิน', :by, 'บริษัท ทดสอบ จำกัด', 'quotation_issued',
-                    :paymentStatus, :stage)
+                    :paymentStatus, :depositPolicy, :stage)
             RETURNING ticket_id
             """, new MapSqlParameterSource().addValue("code", code).addValue("by", ownerId)
+                .addValue("depositPolicy", depositPolicy)
                 .addValue("paymentStatus", paymentStatus)
                 .addValue("stage", DealStage.ORDER_RECEIVED), Long.class);
     }

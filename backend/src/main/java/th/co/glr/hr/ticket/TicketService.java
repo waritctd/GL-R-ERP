@@ -4138,12 +4138,11 @@ public class TicketService {
         if (reason == null || reason.isBlank()) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "ต้องระบุเหตุผลนโยบายมัดจำ");
         }
-        // Deposit policy is set by the OWNING sales rep, or sales_manager as a backup
-        // (see canSetDepositPolicy's own Javadoc); account, ceo and every non-owning sales rep
-        // are refused.
+        // CEO only since spec 0034: setting the policy by hand takes the deal out of the import request rule, so it
+        // cannot stay with the rep. A rep asks through the waiver request instead.
+        requireRole(actor, CEO_ONLY);
         TicketSummaryDto s = requireTicket(ticketId).summary();
         requireActive(s);
-        requireDepositPolicyWriteAccess(s, actor);
         // Rule 4: once a deposit invoice has actually been issued, waiving the deposit policy after the fact is no
         // longer a policy change a rep/account can make retroactively — the customer already has a real document in
         // hand quoting a deposit; undoing that is a credit note, not a policy flip.
@@ -4162,9 +4161,147 @@ public class TicketService {
         return requireTicket(ticketId);
     }
 
+    // ── Import request waits for the deposit, unless the CEO approves (#143): docs/specs/0034 ──
+
+    private static final Set<String> CEO_ONLY = Set.of("ceo");
+    private static final Set<String> DEPOSIT_IN =
+        Set.of(PaymentTrack.DEPOSIT_PAID, PaymentTrack.AWAITING_FINAL_PAYMENT, PaymentTrack.FULLY_PAID);
+    private static final String IR_NEEDS_DEPOSIT =
+        "ออกใบขอซื้อ (IR) ได้เมื่อบัญชียืนยันรับมัดจำแล้ว หรือ CEO อนุมัติให้สั่งก่อนรับมัดจำ";
+
+    /** The deal asks for a deposit and accounting has confirmed none. An issued deposit notice is not money. */
+    private static boolean awaitsDepositForImport(TicketSummaryDto s) {
+        return DepositPolicy.REQUIRED.equals(s.depositPolicy()) && !DEPOSIT_IN.contains(s.paymentStatus());
+    }
+
+    /** The one rule both import request write paths and the deal page read. No role skips it, the CEO included. */
+    public boolean importRequestBlocked(TicketSummaryDto s) {
+        return awaitsDepositForImport(s) && !tickets.hasApprovedIrBeforeDeposit(s.id());
+    }
+
+    public void requireDepositInForImportRequest(TicketSummaryDto s) {
+        if (importRequestBlocked(s)) {
+            throw new ApiException(HttpStatus.CONFLICT, IR_NEEDS_DEPOSIT);
+        }
+    }
+
+    /** Whether the import request is blocked right now, and the latest request to order before the deposit. */
+    public record IrBeforeDepositView(boolean blocked, IrBeforeDepositDto request) {}
+
+    public IrBeforeDepositView getIrBeforeDeposit(long ticketId, UserPrincipal actor) {
+        TicketSummaryDto s = requireViewAccess(ticketId, actor).summary();
+        return new IrBeforeDepositView(importRequestBlocked(s), tickets.latestIrBeforeDeposit(ticketId).orElse(null));
+    }
+
+    /** Whoever may create the import request (owner rep, grant holder, CEO), or a sales manager. */
+    private boolean canAskIrBeforeDeposit(TicketSummaryDto s, UserPrincipal actor) {
+        return canSetDepositPolicy(s, actor) || "ceo".equals(actor.role());
+    }
+
+    private Optional<IrBeforeDepositDto> pendingIrBeforeDeposit(long ticketId) {
+        return tickets.latestIrBeforeDeposit(ticketId).filter(r -> "PENDING".equals(r.status()));
+    }
+
+    @Transactional
+    public TicketDto requestIrBeforeDeposit(long ticketId, String reason, UserPrincipal actor) {
+        requireViewAccess(ticketId, actor);
+        TicketSummaryDto s = requireTicketLocked(ticketId).summary();
+        if (!canAskIrBeforeDeposit(s, actor)) {
+            throw new ApiException(HttpStatus.FORBIDDEN, "ไม่มีสิทธิ์เข้าถึงรายการนี้");
+        }
+        requireActive(s);
+        String why = requireReason(reason);
+        if (!importRequestBlocked(s)) {
+            throw new ApiException(HttpStatus.CONFLICT, "งานนี้สร้างใบขอซื้อ (IR) ได้อยู่แล้ว ไม่ต้องขออนุมัติ");
+        }
+        if (pendingIrBeforeDeposit(ticketId).isPresent()) {
+            throw new ApiException(HttpStatus.CONFLICT, "มีคำขอที่รออนุมัติอยู่แล้ว");
+        }
+        tickets.insertIrBeforeDeposit(ticketId, why, actor.id());
+        tickets.addEvent(ticketId, actor.id(), actor.name(), TicketEventKind.POLICY_CHANGED,
+            s.salesStage(), s.salesStage(), "ขอสั่งของก่อนรับมัดจำ (รอ CEO อนุมัติ) — " + why);
+        notifications.notifyByRoleAtLink("ceo", "IR_BEFORE_DEPOSIT_REQUESTED",
+            actor.name() + " ขอสั่งของก่อนรับมัดจำ รออนุมัติ\n"
+                + DealNoticeText.dealLabel(s.code(), s.customerName()) + "\nเหตุผล: " + why,
+            "/tickets/" + ticketId, actor.id());
+        return requireTicket(ticketId);
+    }
+
+    /**
+     * CEO only. {@code requestId} names the request the CEO read; null is the CEO approving a blocked deal that nobody
+     * asked about, with {@code note} as the reason. The deposit policy, notice and payment status are not touched.
+     */
+    @Transactional
+    public TicketDto decideIrBeforeDeposit(long ticketId, Long requestId, boolean approve, String note, UserPrincipal actor) {
+        requireRole(actor, CEO_ONLY);
+        TicketSummaryDto s = requireTicketLocked(ticketId).summary();
+        requireActive(s);
+        Optional<IrBeforeDepositDto> pending = pendingIrBeforeDeposit(ticketId);
+        if (approve && !importRequestBlocked(s)) {
+            throw new ApiException(HttpStatus.CONFLICT, "อนุมัติไม่ได้: งานนี้สร้างใบขอซื้อ (IR) ได้อยู่แล้ว");
+        }
+        if (requestId == null) {
+            if (!approve) {
+                throw new ApiException(HttpStatus.BAD_REQUEST, "ต้องระบุคำขอที่จะไม่อนุมัติ");
+            }
+            if (pending.isPresent()) {
+                throw new ApiException(HttpStatus.CONFLICT, "มีคำขอที่รออนุมัติอยู่ กรุณาตัดสินคำขอนั้น");
+            }
+            String why = requireReason(note);
+            tickets.insertApprovedIrBeforeDeposit(ticketId, why, actor.id());
+            tickets.addEvent(ticketId, actor.id(), actor.name(), TicketEventKind.POLICY_CHANGED,
+                s.salesStage(), s.salesStage(), "อนุมัติให้สั่งก่อนรับมัดจำ — " + why);
+            return requireTicket(ticketId);
+        }
+        IrBeforeDepositDto request = pending
+            .orElseThrow(() -> new ApiException(HttpStatus.CONFLICT, "ไม่มีคำขอที่รออนุมัติ"));
+        // The CEO decides the request they read, not one asked since.
+        if (request.id() != requestId) {
+            throw new ApiException(HttpStatus.CONFLICT, "คำขอเปลี่ยนไปแล้ว กรุณาตรวจสอบคำขอล่าสุดก่อนตัดสิน");
+        }
+        if (!approve) {
+            requireReason(note);
+        }
+        if (tickets.decideIrBeforeDeposit(request.id(), approve ? "APPROVED" : "REJECTED", actor.id(), blankToNull(note)) != 1) {
+            throw new ApiException(HttpStatus.CONFLICT, "คำขอเปลี่ยนไปแล้ว กรุณาตรวจสอบคำขอล่าสุดก่อนตัดสิน");
+        }
+        String outcome = approve ? "อนุมัติให้สั่งก่อนรับมัดจำ" : "ไม่อนุมัติให้สั่งก่อนรับมัดจำ";
+        tickets.addEvent(ticketId, actor.id(), actor.name(), TicketEventKind.POLICY_CHANGED,
+            s.salesStage(), s.salesStage(), outcome + noteSuffix(note));
+        String message = outcome + "\n" + DealNoticeText.dealLabel(s.code(), s.customerName()) + noteSuffix(note);
+        String type = approve ? "IR_BEFORE_DEPOSIT_APPROVED" : "IR_BEFORE_DEPOSIT_REJECTED";
+        notifications.notifyEmployeeAtLink(request.requestedBy(), type, message, "/tickets/" + ticketId);
+        if (s.createdById() != request.requestedBy() && s.createdById() != actor.id()) {
+            notifications.notifyEmployeeAtLink(s.createdById(), type, message, "/tickets/" + ticketId);
+        }
+        return requireTicket(ticketId);
+    }
+
+    /** The requester takes back a request that is still waiting. */
+    @Transactional
+    public TicketDto cancelIrBeforeDeposit(long ticketId, long requestId, UserPrincipal actor) {
+        requireViewAccess(ticketId, actor);
+        TicketSummaryDto s = requireTicketLocked(ticketId).summary();
+        IrBeforeDepositDto request = pendingIrBeforeDeposit(ticketId).filter(r -> r.id() == requestId)
+            .orElseThrow(() -> new ApiException(HttpStatus.CONFLICT, "ไม่มีคำขอที่รออนุมัติ"));
+        if (request.requestedBy() != actor.id()) {
+            throw new ApiException(HttpStatus.FORBIDDEN, "ยกเลิกได้เฉพาะผู้ที่ส่งคำขอ");
+        }
+        if (tickets.decideIrBeforeDeposit(request.id(), "CANCELLED", actor.id(), null) != 1) {
+            throw new ApiException(HttpStatus.CONFLICT, "ไม่มีคำขอที่รออนุมัติ");
+        }
+        tickets.addEvent(ticketId, actor.id(), actor.name(), TicketEventKind.POLICY_CHANGED,
+            s.salesStage(), s.salesStage(), "ยกเลิกคำขอสั่งของก่อนรับมัดจำ");
+        return requireTicket(ticketId);
+    }
+
     // ── No deposit by approval (#105) and goods that need no order (#107): docs/specs/0008 ──
 
+    /** Stage corrections (spec 0009). */
     private static final Set<String> WAIVER_APPROVERS = Set.of("sales_manager", "ceo");
+    /** CEO only since spec 0034: a waived deal is not held by the import request rule, so a waiver must not be a way
+     * around the CEO. */
+    private static final Set<String> DEPOSIT_WAIVER_APPROVERS = CEO_ONLY;
 
     public DepositWaiverDto getDepositWaiver(long ticketId, UserPrincipal actor) {
         requireViewAccess(ticketId, actor);
@@ -4191,19 +4328,17 @@ public class TicketService {
             s.salesStage(), s.salesStage(), "ขอไม่เก็บมัดจำ (รออนุมัติ) — " + why);
         String message = actor.name() + " ขอไม่เก็บมัดจำ รออนุมัติ\n"
             + DealNoticeText.dealLabel(s.code(), s.customerName()) + "\nเหตุผล: " + why;
-        for (String role : List.of("sales_manager", "ceo")) {
-            notifications.notifyByRoleAtLink(role, "DEPOSIT_WAIVER_REQUESTED", message, "/tickets/" + ticketId, actor.id());
-        }
+        notifications.notifyByRoleAtLink("ceo", "DEPOSIT_WAIVER_REQUESTED", message, "/tickets/" + ticketId, actor.id());
         return requireTicket(ticketId);
     }
 
     /**
-     * Sales manager or CEO. Approval sets WAIVED; a confirmed order moves to รอส่ง (ขั้น DELIVERY_SCHEDULING, CEO ruling),
+     * CEO only (spec 0034). Approval sets WAIVED; a confirmed order moves to รอส่ง (ขั้น DELIVERY_SCHEDULING, CEO ruling),
      * an unconfirmed one moves there when it is confirmed ({@link #applyCustomerConfirmation}).
      */
     @Transactional
     public TicketDto decideDepositWaiver(long ticketId, long requestId, boolean approve, String note, UserPrincipal actor) {
-        requireRole(actor, WAIVER_APPROVERS);
+        requireRole(actor, DEPOSIT_WAIVER_APPROVERS);
         TicketSummaryDto s = requireTicketLocked(ticketId).summary();
         requireActive(s);
         DepositWaiverDto request = pendingDepositWaiver(ticketId)
@@ -4968,18 +5103,31 @@ public class TicketService {
         // past that point would offer a button that dies on click.
         boolean depositWaivableNow = s.paymentStatus() == null
             || PaymentTrack.CUSTOMER_CONFIRMED.equals(s.paymentStatus());
-        if (canSetDepositPolicy(s, actor) && depositWaivableNow) {
+        if ("ceo".equals(actor.role()) && depositWaivableNow) {
             actions.add(new TicketActionDto("WAIVE_DEPOSIT", "policy", "นโยบายมัดจำ", List.of("policy", "reason")));
         }
         boolean waiverAskable = canSetDepositPolicy(s, actor) && depositWaiverRequestable(s);
         boolean approver = WAIVER_APPROVERS.contains(actor.role());
-        if (waiverAskable || approver) {
+        boolean waiverApprover = DEPOSIT_WAIVER_APPROVERS.contains(actor.role());
+        if (waiverAskable || waiverApprover) {
             boolean pending = pendingDepositWaiver(s.id()).isPresent();
             if (waiverAskable && !pending) {
                 actions.add(new TicketActionDto("REQUEST_DEPOSIT_WAIVER", "policy", "ขอไม่เก็บมัดจำ", List.of("reason")));
             }
-            if (approver && pending) {
+            if (waiverApprover && pending) {
                 actions.add(new TicketActionDto("DECIDE_DEPOSIT_WAIVER", "policy", "อนุมัติไม่เก็บมัดจำ", List.of("approve")));
+            }
+        }
+        // Spec 0034: the read is skipped for every deal that does not wait for a deposit.
+        if (awaitsDepositForImport(s) && !tickets.hasApprovedIrBeforeDeposit(s.id())) {
+            Optional<IrBeforeDepositDto> waiting = pendingIrBeforeDeposit(s.id());
+            if ("ceo".equals(actor.role())) {
+                actions.add(new TicketActionDto("DECIDE_IR_BEFORE_DEPOSIT", "policy", "อนุมัติให้สั่งก่อนรับมัดจำ", List.of("approve")));
+            } else if (waiting.isEmpty() && canAskIrBeforeDeposit(s, actor)) {
+                actions.add(new TicketActionDto("REQUEST_IR_BEFORE_DEPOSIT", "policy", "ขอ CEO อนุมัติสั่งก่อนรับมัดจำ", List.of("reason")));
+            }
+            if (waiting.filter(r -> r.requestedBy() == actor.id()).isPresent()) {
+                actions.add(new TicketActionDto("CANCEL_IR_BEFORE_DEPOSIT", "policy", "ยกเลิกคำขอ", List.of()));
             }
         }
         boolean correctionAskable = canSetDepositPolicy(s, actor);

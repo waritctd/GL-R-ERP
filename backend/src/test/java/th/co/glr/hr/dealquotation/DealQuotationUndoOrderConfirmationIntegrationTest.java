@@ -274,7 +274,7 @@ class DealQuotationUndoOrderConfirmationIntegrationTest extends DirectQuotationD
         long deal = pipelineTicket(salesActor);
         DealQuotationDto approved = approvedDirectQuotation(deal, salesActor);
         ticketService.requestDepositWaiver(deal, "ลูกค้าต่อรอง", salesActor);
-        ticketService.decideDepositWaiver(deal, ticketService.getDepositWaiver(deal, salesActor).id(), true, null, salesManagerActor);
+        ticketService.decideDepositWaiver(deal, ticketService.getDepositWaiver(deal, salesActor).id(), true, null, ceoActor);
 
         confirmer.confirmOrderFromDirectQuotation(approved.id(), salesActor);
         assertThat(summary(deal).salesStage()).isEqualTo(DealStage.DELIVERY_SCHEDULING);
@@ -290,7 +290,7 @@ class DealQuotationUndoOrderConfirmationIntegrationTest extends DirectQuotationD
         jdbc.update("UPDATE sales.ticket_item SET qty_from_stock = qty WHERE ticket_id = :id", Map.of("id", c.deal()));
         ticketService.requestDepositWaiver(c.deal(), "ลูกค้าต่อรอง", salesActor);
         ticketService.decideDepositWaiver(c.deal(), ticketService.getDepositWaiver(c.deal(), salesActor).id(), true,
-            null, salesManagerActor);
+            null, ceoActor);
         assertThat(summary(c.deal()).fulfillmentStatus()).isEqualTo(th.co.glr.hr.ticket.FulfilmentStatus.FROM_STOCK);
 
         confirmer.undoOrderConfirmation(c.quotation().id(), "กดผิด", null, salesActor);

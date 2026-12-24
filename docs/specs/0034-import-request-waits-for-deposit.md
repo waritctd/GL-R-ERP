@@ -1,7 +1,7 @@
 # 0034. Import request waits for the deposit, unless the CEO approves
 
 **Date**: 2026-12-24
-**Status**: Proposed
+**Status**: In Progress
 
 ## Summary
 
@@ -102,11 +102,11 @@ The rule is kept tight on purpose. It is one predicate in one place, read by bot
 
 ### Which งาน are covered
 
-A งาน is covered when its deposit policy is `REQUIRED` and the order is confirmed (payment status is not null).
+A งาน is covered when its deposit policy is `REQUIRED`. An order that is not confirmed (payment status null) counts as "deposit not in": a new งาน starts as `REQUIRED`, so leaving it out would let an IR go out before the terms are even known. The create step confirms the order first where it can (see the last point below).
 
 - The policy is set from the quotation when the order is confirmed: a quotation with a deposit above 0 percent gives `REQUIRED`, also at 100 percent. So "the terms ask for a deposit" and "policy is `REQUIRED`" are the same fact, and the rule reads the policy only.
 - Not covered: `NOT_REQUIRED`, `WAIVED`, `CREDIT_CUSTOMER`. That includes every งาน from before the portal (they carry `NOT_REQUIRED`), 0 percent quotations and credit customers.
-- **Recommendation, needs a ruling (Q1)**: the "reserve" deposit kind (`deposit_kind = RESERVE`, the wording "to confirm the reservation") is covered too. Such a งาน normally has no IR at all, so the rule costs nothing there, and leaving it out would open a path around the rule by picking the other wording. Production has one such quotation.
+- **Ruled (Q1)**: the "reserve" deposit kind (`deposit_kind = RESERVE`, the wording "to confirm the reservation") is covered too. Such a งาน normally has no IR at all, so the rule costs nothing there, and leaving it out would open a path around the rule by picking the other wording. Production has one such quotation.
 - An order that is not confirmed yet: the IR create step confirms it first (spec 0024, AC-5), which sets the policy, and then the rule is checked. If the rule refuses, the whole call rolls back, so the order is not left confirmed by a refused IR.
 
 ### What confirmed means
@@ -115,7 +115,7 @@ The deposit counts as confirmed when the payment status is `DEPOSIT_PAID`, `AWAI
 
 - Only accounting or the CEO can move a งาน to these states, and since spec 0006 only from a slip.
 - `CUSTOMER_CONFIRMED` and `DEPOSIT_NOTICE_ISSUED` do not count. A notice is not money. This is the difference from the old guard.
-- **Recommendation, needs a ruling (Q2)**: a part payment counts. When accounting confirms a deposit for less than the notice total, the status still becomes `DEPOSIT_PAID` and the IR opens. Accounting is the one who decides that the deposit is in. The portal does not second guess the amount.
+- **Ruled (Q2)**: a part payment counts. When accounting confirms a deposit for less than the notice total, the status still becomes `DEPOSIT_PAID` and the IR opens. Accounting is the one who decides that the deposit is in. The portal does not second guess the amount.
 
 ### What is blocked
 
@@ -162,12 +162,12 @@ No change to `sales.ticket`, `sales.import_request` or the deposit policy.
 
 | Endpoint | Method | Key inputs | Key outputs | Auth | Key errors |
 |---|---|---|---|---|---|
-| `/api/tickets/{id}/ir-before-deposit` | GET | | latest request or null | anyone who can view the งาน | 403, 404 |
+| `/api/tickets/{id}/ir-before-deposit` | GET | | `{ blocked, request }`: whether the IR is blocked now, and the latest request or null | anyone who can view the งาน | 403, 404 |
 | `/api/tickets/{id}/ir-before-deposit` | POST | `reason` (req) | ticket detail | may create the IR on this งาน (owner rep, grant holder, CEO) or `sales_manager` with view access | 400 no reason, 409 not blocked, 409 one already waiting |
 | `/api/tickets/{id}/ir-before-deposit/decision` | POST | `requestId` (null when the CEO approves with no request), `approve`, `note` | ticket detail | `ceo` only | 403, 400 refusal with no note or direct approval with no note, 409 request changed, 409 not blocked |
 | `/api/tickets/{id}/ir-before-deposit/cancel` | POST | `requestId` | ticket detail | the requester | 403, 409 not waiting |
 
-The ticket detail gains one field, `importRequestGate`: `{ blocked, reason }` where reason is `DEPOSIT_NOT_CONFIRMED` or null. `availableActions` gains `REQUEST_IR_BEFORE_DEPOSIT`, `DECIDE_IR_BEFORE_DEPOSIT` and `CANCEL_IR_BEFORE_DEPOSIT`. When the CEO posts a request by the ask endpoint it is stored as a request like any other; the CEO's one step path is the decision endpoint with no `requestId`.
+As built, `blocked` is served by the GET endpoint above and not by a new field on the ticket detail: the card needs the request anyway, and the ticket detail shape stays untouched. `availableActions` gains `REQUEST_IR_BEFORE_DEPOSIT`, `DECIDE_IR_BEFORE_DEPOSIT` and `CANCEL_IR_BEFORE_DEPOSIT`. When the CEO posts a request by the ask endpoint it is stored as a request like any other; the CEO's one step path is the decision endpoint with no `requestId`.
 
 ### Value sourcing
 
@@ -189,7 +189,7 @@ The ticket detail gains one field, `importRequestGate`: `{ blocked, reason }` wh
 - No IR row moves to `ISSUED` for the first time on a covered งาน unless the deposit is confirmed or an `APPROVED` row exists. Checked on the server on every path, under the งาน row lock.
 - At most one `PENDING` and one `APPROVED` row per งาน (database indexes).
 - The approval never changes money data.
-- The screen reads `importRequestGate` and `availableActions`. It holds no copy of the rule.
+- The screen reads `blocked` from the GET endpoint and `availableActions`. It holds no copy of the rule.
 
 ### Security model
 
@@ -215,7 +215,7 @@ These revise `ImportRequestNoDepositIntegrationTest` (its "allowed with no depos
 
 Tracer bullet: the first slice is the rule end to end, the second is the way around it.
 
-1. **Slice 1, the block.** `requireDepositInForImportRequest` in `TicketService`, called from `createDrafts` and `issue`. `importRequestGate` on the ticket detail. The same rule in `mockApi.js`. The create IR button shows the blocked card. Revise the integration test. Show: a rep is refused before the deposit and passes after accounting confirms. Satisfies **AC-1**, **AC-2**, **AC-3**, **AC-4**, **AC-11**, **AC-13**, **AC-14**
+1. **Slice 1, the block.** `requireDepositInForImportRequest` in `TicketService`, called from `createDrafts` and `issue`. `blocked` on the GET endpoint. The same rule in `mockApi.js`. The create IR button shows the blocked card. Revise the integration test. Show: a rep is refused before the deposit and passes after accounting confirms. Satisfies **AC-1**, **AC-2**, **AC-3**, **AC-4**, **AC-11**, **AC-13**, **AC-14**
 2. **Slice 2, the approval.** Migration V301, repository methods, the four endpoints, the three actions, bells, history lines, the cancel on undo of the order confirmation. The ask dialog and the CEO card on the งาน page, in `hrApi.js` and `mockApi.js`. Regenerate the digests in `docs/api/`. Show: rep asks, CEO approves on a phone, rep creates the IR. Satisfies **AC-5**, **AC-6**, **AC-7**, **AC-8**, **AC-9**, **AC-10**, **AC-12**
 3. **Close out.** `docs/sales-workflow.md` (action table row for the IR, the flow chart, branching cases), a note on R1 and AC-1 in spec 0024 that points here, the stale Javadoc on `createDrafts`. Satisfies **AC-15**
 
@@ -233,18 +233,18 @@ Both slices ship in one release. Slice 1 alone would leave reps stuck.
 - Minor release, with a migration and backend changes.
 
 **Neutral**:
-- The waiver request (spec 0008) stays as it is. A waived งาน is not covered, so a waiver is still a second, different way forward: "this customer pays no deposit", decided by a sales manager or the CEO. See Q5.
+- The waiver request (spec 0008) stays as it is. A waived งาน is not covered, so a waiver is still a second, different way forward: "this customer pays no deposit", decided by the CEO only since this spec (Q5).
 
 ## Follow-up
 
-Open rulings for the owner. Each has a recommendation, and the build can start on the recommendations.
+The owner accepted every recommendation below on 2026-12-24 ("go with your recommendations"). They are built as recommended.
 
-- [ ] **Q1** Is the "reserve" deposit kind covered? Recommended: yes.
-- [ ] **Q2** Does a part payment of the deposit open the IR once accounting confirms it? Recommended: yes.
-- [ ] **Q3** Can the CEO take back an approval? Recommended: no. Once approved the IR may already be with the factory. A wrong IR is cancelled the normal way.
-- [ ] **Q4** Does the CEO get a mail, or only the bell? Recommended: bell only, as the waiver request does today.
-- [ ] **Q5** Two existing paths lead to a งาน that is not covered, without the CEO. Both must be settled or the rule has a hole.
+- [x] **Q1** Is the "reserve" deposit kind covered? Recommended: yes.
+- [x] **Q2** Does a part payment of the deposit open the IR once accounting confirms it? Recommended: yes.
+- [x] **Q3** Can the CEO take back an approval? Recommended: no. Once approved the IR may already be with the factory. A wrong IR is cancelled the normal way.
+- [x] **Q4** Does the CEO get a mail, or only the bell? Recommended: bell only, as the waiver request does today.
+- [x] **Q5** Two existing paths lead to a งาน that is not covered, without the CEO. Both must be settled or the rule has a hole.
   - `POST /api/tickets/{id}/deposit-policy` (`TicketService`, `canSetDepositPolicy`): the owner rep or a sales manager can set the policy to `WAIVED` or `NOT_REQUIRED` with a reason and no approval, until a deposit notice is issued. No screen calls it, but the API answers. Recommended, and counted as part of slice 1 unless the owner says otherwise: CEO only.
   - The deposit waiver request (spec 0008): a sales manager can approve it. It also gives up the deposit, so it is a different decision, but it does open the IR. Recommended: CEO only as well (one line, `WAIVER_APPROVERS`), and the hint text in `DealWaiverCard.jsx` follows.
-- [ ] **Q6** The 19 งาน that will be held on release day: leave them to the rule (recommended), or approve them all at once before release.
+- [x] **Q6** The 19 งาน that will be held on release day: leave them to the rule (recommended), or approve them all at once before release.
 - [ ] The 2 IRs already issued before the money: left alone, both are paid.
