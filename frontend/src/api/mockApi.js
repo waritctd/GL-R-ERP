@@ -4763,7 +4763,7 @@ function mockRequireStockReader() {
   if (!['sales', 'sales_manager', 'import', 'warehouse', 'account', 'ceo'].includes(requireSession().role)) fail('ไม่มีสิทธิ์ดูสต็อก', 403);
 }
 
-// Made up stock, the same as V297.1__demo_stock.sql. A line is [event type, place, change, reason]; a quantity is always their sum.
+// Made up stock, the same as V303.1__demo_stock.sql. A line is [event type, place, change, reason]; a quantity is always their sum.
 const MOCK_STOCK_PLACES = [['โกดังตัวอย่าง ก', 'WAREHOUSE'], ['โกดังตัวอย่าง ข', 'WAREHOUSE'], ['โชว์รูมตัวอย่าง', 'SHOWROOM'], ['ยังไม่ระบุที่เก็บ', 'WAREHOUSE']];
 const MOCK_STOCK = [
   { id: 1, brand: 'Aurora', code: 'TL-6060-GY01', sizeLabel: '60x60', name: 'กระเบื้อง A เทาด้าน', collection: 'Stone', perSqm: 2.78, perBox: 4,

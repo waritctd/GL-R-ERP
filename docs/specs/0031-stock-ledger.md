@@ -298,7 +298,7 @@ Tracer Bullet: a thin thread to the screen first, then the load, then the real n
 1. Migration: the four tables, view, indexes, checks and the trigger, satisfies **AC-1**, **AC-2**, **AC-3**, **AC-12**
 2. `StockLedger.post` with locking, keys, sign rules and flags, satisfies **AC-2**, **AC-4**, **AC-5**, **AC-6**, **AC-7**
 3. `StockAccess` and the three read endpoints, with unit conversion, satisfies **AC-1**, **AC-8**, **AC-13**
-4. Made up demo models and places in `migration-demo`; `hrApi.js`, `mockApi.js`, digests, satisfies **AC-13**
+4. Made up demo models and places in `migration-demo-only` (production loads `migration-demo`, never this folder); `hrApi.js`, `mockApi.js`, digests, satisfies **AC-13**
 5. A thin read only `/stock` page from SK01 and SK02 (list, open a row, places, ยังไม่นับ, ยอดติดลบ), not in any menu until feature 54, satisfies **AC-6**, **AC-8**, **AC-12**
 
 **Milestone 2: safe for other features**

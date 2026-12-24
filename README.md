@@ -44,7 +44,7 @@ default (`hris`, user `postgres`, password `postgres`, port 5432):
 docker compose up -d db
 ```
 
-**2. Start the backend with the `demo` profile.** The profile adds `db/migration-demo`, which
+**2. Start the backend with the `demo` profile.** The profile adds `db/migration-demo` and `db/migration-demo-only`, which
 seeds one login per role plus sample employees, customers and deals. Flyway creates the whole
 schema on first boot.
 

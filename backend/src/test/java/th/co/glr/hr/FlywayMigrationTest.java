@@ -2,11 +2,15 @@ package th.co.glr.hr;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.util.List;
 import org.flywaydb.core.Flyway;
 import org.flywaydb.core.api.output.MigrateResult;
 import org.junit.jupiter.api.Test;
@@ -64,7 +68,7 @@ class FlywayMigrationTest {
                 PostgresTestSupport.jdbcUrl(),
                 PostgresTestSupport.username(),
                 PostgresTestSupport.password())
-            .locations("classpath:db/migration", "classpath:db/migration-demo")
+            .locations("classpath:db/migration", "classpath:db/migration-demo", "classpath:db/migration-demo-only")
             .schemas("hr", "hr_restricted", "sales", "customers", "price_catalog", "analytics")
             .defaultSchema("hr")
             .cleanDisabled(false)
@@ -84,10 +88,21 @@ class FlywayMigrationTest {
         assertThat(countRows("SELECT count(*) FROM customers.contact")).isEqualTo(5);
         assertThat(countRows("SELECT count(*) FROM customers.project")).isEqualTo(5);
         assertThat(countRows("SELECT count(*) FROM sales.catalog")).isEqualTo(14);
+        assertThat(countRows("SELECT count(*) FROM sales.stock_model")).isEqualTo(5);
         // V163's own header states this ordering explicitly: db/migration-demo/V91.1 runs before V163 in the combined
         // location set used here, so its 4 rows are inserted and then the table itself is dropped -- the demo
         // email/unit fixtures are discarded BY DESIGN, not migrated forward.
         assertThat(tableExists("sales", "factory_config")).isFalse();
+    }
+
+    /** Production lists db/migration-demo because its history includes it, so newer demo data lives in
+     * db/migration-demo-only. Naming that folder in a real deployment would write made up stock into it. */
+    @Test
+    void realDeploymentsNeverLoadTheDemoOnlyFolder() throws IOException {
+        for (String file : List.of("../ops/onprem/docker-compose.yml", "../render.yaml",
+                "src/main/resources/application.yml", "src/main/resources/application-prod.yml")) {
+            assertThat(Files.readString(Path.of(file))).as(file).doesNotContain("migration-demo-only");
+        }
     }
 
     private static int countRows(String sql) {

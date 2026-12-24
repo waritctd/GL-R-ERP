@@ -524,7 +524,7 @@ export const API_ROUTES = {
     deal: (id) => `/api/finance/deals/${id}`,
     action: (id, action) => `/api/finance/deals/${id}/${action}`,
   },
-  // Stock (V297, spec 0031). Mirrors StockController, read only.
+  // Stock (V303, spec 0031). Mirrors StockController, read only.
   stock: {
     models: '/api/stock/models',
     model: (id) => `/api/stock/models/${id}`,

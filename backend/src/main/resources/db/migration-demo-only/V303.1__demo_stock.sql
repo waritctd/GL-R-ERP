@@ -1,4 +1,4 @@
--- Demo only: made up stock, so สต็อก has something to show: several places, a move, a loan, a negative place, a model with
+-- Demo only (this folder is never in production's Flyway locations): made up stock, so สต็อก has something to show: several places, a move, a loan, a negative place, a model with
 -- no code and no rates, and a model with no stock.
 INSERT INTO sales.stock_place (kind, name, sort_order) VALUES
     ('WAREHOUSE', 'โกดังตัวอย่าง ก', 1), ('WAREHOUSE', 'โกดังตัวอย่าง ข', 2), ('SHOWROOM', 'โชว์รูมตัวอย่าง', 3),

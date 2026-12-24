@@ -14,7 +14,8 @@ The Spring Boot API behind `/api/*`. It owns every business rule, every permissi
 | `src/main/java/th/co/glr/hr/config/` | `SecurityConfig`, `JacksonConfig`, `ProductionReadinessConfig` |
 | `src/main/java/th/co/glr/hr/common/` | `ApiException`, `ApiExceptionHandler`, paging, PDF helpers |
 | `src/main/resources/db/migration/` | Flyway migrations, `V<n>__<snake_name>.sql` |
-| `src/main/resources/db/migration-demo/` | Demo seed, loaded only by the `demo` profile |
+| `src/main/resources/db/migration-demo/` | Older demo seed. Production loads this folder too, so add nothing here |
+| `src/main/resources/db/migration-demo-only/` | New demo data, loaded only by the `demo` profile |
 | `src/main/resources/templates/` | The real company `.xls` forms the renderers fill in |
 | `src/test/java/th/co/glr/hr/support/AbstractPostgresIntegrationTest.java` | Base class for tests that need a database |
 | `../docs/api/*.json` | API digests that the contract tests compare against |

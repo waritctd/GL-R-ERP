@@ -60,6 +60,7 @@ const ROUTES = [
   '/price-import',
   '/ceo-settings',
   '/catalog',
+  '/stock', // สต็อก — read only stock on hand (GET /api/stock/models)
   '/notifications', // แจ้งเตือน — the phone tab bar's notifications page, every role (reads the bell's own list)
   '/menu', // เมนู — the phone tab bar's full menu page, every role (built from the user's own nav items)
   '/whats-new', // มีอะไรใหม่ — release notice, every role (static content; no API call to render)
