@@ -301,19 +301,21 @@ export function GoodsIssueHistory({ q = '', from = '', to = '', page = 0, onPage
 }
 
 /** The manager may move the month's next number up (for a paper already used by hand); never down. */
-function NextNumber() {
+export function NextNumber({ prefix = 'GI' }) {
   const queryClient = useQueryClient();
-  const one = useQuery({ queryKey: ['goods-issues', 'next'], queryFn: () => api.goodsIssues.nextNumber() });
+  const issue = prefix === 'GI'; // ใบยืม (GB) and ใบรับคืน (GT) keep theirs with the loans
+  const key = issue ? ['goods-issues', 'next'] : queryKeys.goodsLoanNext(prefix);
+  const one = useQuery({ queryKey: key, queryFn: () => (issue ? api.goodsIssues.nextNumber() : api.goodsLoans.nextNumber(prefix)) });
   const [value, setValue] = useState(null);
   const save = useMutation({
-    mutationFn: () => api.goodsIssues.setNextNumber(Number(value)),
-    onSuccess: () => { setValue(null); queryClient.invalidateQueries({ queryKey: ['goods-issues', 'next'] }); },
+    mutationFn: () => (issue ? api.goodsIssues.setNextNumber(Number(value)) : api.goodsLoans.setNextNumber(prefix, Number(value))),
+    onSuccess: () => { setValue(null); queryClient.invalidateQueries({ queryKey: key }); },
   });
   if (!one.data) return null;
   const { yearMonth, next } = one.data;
   return (
     <div className="flex flex-wrap items-center gap-2 border-0 border-b border-solid border-border-subtle px-4 py-2 text-sm" data-testid="gi-next">
-      <span>เลขใบถัดไป <b className="font-mono">GI-{yearMonth}-{String(next).padStart(4, '0')}</b></span>
+      <span>เลขใบถัดไป <b className="font-mono">{prefix}-{yearMonth}-{String(next).padStart(4, '0')}</b></span>
       {value == null ? <Button type="button" variant="text" className={BTN} data-testid="gi-next-edit" onClick={() => setValue(String(next))}>ตั้งเลขถัดไป</Button> : (
         <>
           <input className={cn(FIELD, 'w-28')} type="number" min={next} inputMode="numeric" aria-label="เลขถัดไป" value={value} data-testid="gi-next-input" onChange={(e) => setValue(e.target.value)} />

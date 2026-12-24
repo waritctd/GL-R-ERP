@@ -219,7 +219,8 @@ const PATH_GUARDS = [
   // การเงินนำเข้า (spec 0016): import edits, ceo and account read. Mirrors ImportTreasuryPolicy#canRead.
   { test: (p) => p === '/import-treasury', can: (u) => hasPermission(u.role, 'canViewImportTreasury') },
   // One delivery round (spec 0015 S4): who reads the report tab. The backend's detail rule (same as the report's) decides the rest.
-  { test: (p) => p.startsWith('/shipping/rounds/'), can: (u) => canReadOutbound(u) },
+  // The same readers open a ใบยืม and a ใบรับคืน (spec 0032); GoodsLoanService#get and GoodsReturnService#get decide which ones.
+  { test: (p) => /^\/shipping\/(rounds|loans|returns)\//.test(p), can: (u) => canReadOutbound(u) },
   // Matches the launcher's nav condition exactly (AppShell.jsx: `role === 'ceo'`).
   { test: (p) => p === '/ceo-settings', can: (u) => u.role === 'ceo' },
   // Attendance calendar admin (hr.holiday / hr.work_schedule / hr.work_schedule_assignment CRUD).
@@ -256,7 +257,7 @@ const SELF_SERVICE_EXEMPT_ROLES = ['hr', 'ceo', 'sales', 'sales_manager'];
 // drill-down (dealRedirectFor), not a wider surface.
 const RELEASED_PATHS_BY_ROLE = {
   import: ['/fulfilment', '/pricing-requests', '/import/deals', '/import-treasury'],
-  account: ['/finance', '/import-treasury', '/shipping/rounds'], // /shipping/rounds: the round page a ส่งของออก row opens (account reads it)
+  account: ['/finance', '/import-treasury', '/shipping/rounds', '/shipping/loans', '/shipping/returns'], // /shipping/*: the pages a ส่งของออก row opens (account reads them)
 };
 
 // Exact pages only (no sub paths): account reads เอกสารขาย for its การเงิน level (spec 0015 S8), not the editors under it.
@@ -420,8 +421,8 @@ const LOCK_EXEMPTIONS = [
   { test: (p) => p.split(/[?#]/)[0] === '/my-orders', can: isMyOrdersGrantUser },
   // The warehouse's one work page, การขนส่ง (spec 0023: every warehouse person; the planner alone also reads the inbound rounds).
   { test: (p) => p === '/fulfilment' || p.startsWith('/fulfilment/'), can: (u) => Boolean(u.canPlanDeliveries) || isWarehouseStaff(u) },
-  // The round page opens from the lists and the report, which the warehouse reads.
-  { test: (p) => p.startsWith('/shipping/rounds/'), can: (u) => Boolean(u.canPlanDeliveries) || isWarehouseStaff(u) },
+  // The round, ใบยืม and ใบรับคืน pages open from the lists and the report, which the warehouse reads.
+  { test: (p) => /^\/shipping\/(rounds|loans|returns)\//.test(p), can: (u) => Boolean(u.canPlanDeliveries) || isWarehouseStaff(u) },
   // The old งานคลัง address, which only redirects to it.
   { test: (p) => p === '/warehouse', can: (u) => Boolean(u.canPlanDeliveries) || isWarehouseStaff(u) },
 ];

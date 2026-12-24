@@ -19,6 +19,7 @@ import { PhoneChips } from '../../components/common/phone.jsx';
 import { StatePanel } from '../../components/common/StatePanel.jsx';
 import { OverflowMenu } from '../../components/common/OverflowMenu.jsx';
 import { bangkokTodayIso, formatThaiDate } from '../../utils/format.js';
+import { useIsMobile } from '../../hooks/useIsMobile.js';
 import { downloadBlob } from '../../utils/download.js';
 import { cn } from '../../utils/cn.js';
 import { RecordDeliverySheet } from '../tickets/delivery/RecordDeliverySheet.jsx';
@@ -29,12 +30,20 @@ import { PickupSheet } from './PickupSheet.jsx';
 import { ShipStatusManager } from './ShipStatusManager.jsx';
 import { useNameModeOwner } from './tripText.jsx';
 import { GoodsIssueForm, GoodsIssueHistory, GoodsIssueView } from './GoodsIssue.jsx';
+import { LoanList, PaperForms, ReturnList } from './GoodsLoans.jsx';
 
 const SIZE = 50;
 const BACK = { back: '/fulfilment?leg=out', backLabel: 'ส่งของออก' };
 const BTN = 'min-h-8 mobile:min-h-11';
 const FIELD = 'min-h-9 min-w-0 mobile:min-h-12';
 const VIEWS = ['ALL', 'QUEUE', 'DELIVERED'];
+// เอกสาร filter: a paper type turns the table into that paper's own list (ใบจ่าย spec 0031, ใบยืม and ใบรับคืน spec 0032).
+const DOC_TYPES = [{ id: 'ALL', label: 'ทุกประเภท' }, { id: 'GI', label: 'ใบจ่ายสินค้า' }, { id: 'GB', label: 'ใบยืมสินค้า' }, { id: 'GT', label: 'ใบรับคืนสินค้า' }];
+const LOAN_VIEWS = { OUT: 'out', OVERDUE: 'overdue' };
+const SEARCH = {
+  GB: ['ค้นหาเลขที่ใบยืม / ผู้ยืม / ลูกค้า / งาน / รหัสสินค้า', 'ค้นหาใบยืม ผู้ยืม ลูกค้า'],
+  GT: ['ค้นหาเลขที่ใบรับคืน / ใบยืม / ลูกค้า / รหัสสินค้า', 'ค้นหาใบรับคืน ใบยืม ลูกค้า'],
+};
 const SORTS = ['date', 'customer', 'doc', 'status'];
 // The statuses that need a reason or a remark open the status sheet; the others are set at once.
 const NEEDS_SHEET = new Set(['DAMAGED', 'DOC_CORRECTED', 'CANCELLED', 'OTHER']);
@@ -130,7 +139,10 @@ export function WarehouseHome({ readOnly = false, canIssue = false, userId = nul
   const dir = params.get('dir') === 'asc' ? 'asc' : 'desc';
   const page = Math.max(0, Number(params.get('page')) || 0);
   const q = params.get('q') ?? '';
-  const docType = params.get('type') === 'GI' ? 'GI' : 'ALL'; // เอกสาร filter: ใบจ่ายสินค้า turns the table into the history of every ใบจ่าย
+  const docType = DOC_TYPES.some((t) => t.id === params.get('type')) ? params.get('type') : 'ALL';
+  const loanPapers = docType === 'GB' || docType === 'GT';
+  const loanView = LOAN_VIEWS[params.get('view')] ? params.get('view') : 'ALL';
+  const phone = useIsMobile();
   const from = params.get('from') ?? '';
   const to = params.get('to') ?? '';
   const [search, setSearch] = useState(q);
@@ -144,6 +156,7 @@ export function WarehouseHome({ readOnly = false, canIssue = false, userId = nul
   const [undo, setUndo] = useState(null); // the item whose newest delivery record the manager is taking back
   const [whole, setWhole] = useState(null); // { item, status }: a request with no item lines, recorded as delivered in full
   const [notice, setNotice] = useState(null);
+  const [paperForm, setPaperForm] = useState(null); // { kind: 'loan' | 'return' } the ออกใบยืม or ออกใบรับคืน form is open
   const [giForm, setGiForm] = useState(null); // { requestId } the ใบจ่ายสินค้า form is open (requestId null = no งาน)
   const [giView, setGiView] = useState(null); // the id of the ใบจ่ายสินค้า being read
   const setFilters = useCallback((patch) => setParams((cur) => {
@@ -167,6 +180,9 @@ export function WarehouseHome({ readOnly = false, canIssue = false, userId = nul
     queryFn: () => api.deliveryTrips.outbound(filters),
     placeholderData: (prev) => prev, // no skeleton flash on each keystroke
   });
+  // ยืมอยู่ and เกินกำหนดคืน carry their counts on every list of this page. A failed read only leaves the numbers out.
+  const loanParams = { view: 'out', size: 1 };
+  const loanCounts = useQuery({ queryKey: queryKeys.goodsLoans(loanParams), queryFn: () => api.goodsLoans.list(loanParams) }).data;
   // The outbound list sits under the home key, so this one invalidate refreshes every view and filter; the job's own pages refetch too.
   const refresh = (ticketId = null) => Promise.all([
     queryClient.invalidateQueries({ queryKey: queryKeys.deliveryTripsHome() }),
@@ -327,35 +343,49 @@ export function WarehouseHome({ readOnly = false, canIssue = false, userId = nul
   };
 
   const chipItems = [['ALL', 'ทั้งหมด', counts.all], ['QUEUE', 'รอออกใบกำกับภาษี / อยู่ในคิวรอส่ง', counts.queue], ['DELIVERED', 'ส่งสินค้าแล้ว', counts.delivered]].map(([id, label, n]) => ({ id, label: `${label} ${n}` }));
+  const loanItems = [['OUT', 'ยืมอยู่', loanCounts?.outCount], ['OVERDUE', 'เกินกำหนดคืน', loanCounts?.overdueCount]].map(([id, label, n]) => ({ id, label: n == null ? label : `${label} ${n}` }));
+  const pickType = (type) => setFilters({ type, view: '', page: '', ...(['GB', 'GT'].includes(type) ? { from: '', to: '' } : {}) });
   const setDay = (key, value) => setFilters({ [key]: value, page: '' });
 
   return (
     <div className="grid min-w-0 gap-3" data-testid="warehouse-home">
-      {docType === 'GI' ? null : <CountCards counts={counts} view={view} onPick={(v) => setFilters({ view: v, page: '' })} />}
+      {docType !== 'ALL' ? null : <CountCards counts={counts} view={view} onPick={(v) => setFilters({ view: v, page: '' })} />}
       <div className="grid min-w-0 gap-2.5 rounded-md border border-border bg-surface p-3" data-testid="out-filters">
         <div className="flex flex-wrap items-center gap-2 mobile:grid">
-          <input type="search" aria-label="ค้นหาส่งของออก" placeholder="ค้นหาลูกค้า / เลขที่ใบกำกับ / เลขที่เอกสาร / หมายเหตุ" maxLength={100}
+          <input type="search" aria-label="ค้นหาส่งของออก" placeholder={SEARCH[docType]?.[phone ? 1 : 0] ?? 'ค้นหาลูกค้า / เลขที่ใบกำกับ / เลขที่เอกสาร / หมายเหตุ'} maxLength={100}
             className={cn(FIELD, 'min-w-48 flex-1 rounded-md border border-border-input bg-surface px-3 text-sm')} value={search} data-testid="out-search"
             onChange={(e) => setSearch(e.target.value)} />
           <div className="flex min-w-0 max-w-full flex-wrap items-center gap-1.5 mobile:w-full">
             <span className="text-sm font-semibold text-text-muted">ประเภทเอกสาร:</span>
-            <PhoneChips label="ประเภทเอกสาร" value={docType} onChange={(v) => setFilters({ type: v, page: '' })} items={[{ id: 'ALL', label: 'ทุกประเภท' }, { id: 'GI', label: 'ใบจ่ายสินค้า' }]} scroll className="min-w-0 max-w-full" />
+            <PhoneChips label="ประเภทเอกสาร" value={docType} onChange={pickType} items={phone ? [...DOC_TYPES].sort((a, b) => (b.id === docType) - (a.id === docType)) : DOC_TYPES} scroll className="min-w-0 max-w-full" />
           </div>
-          {docType === 'GI' ? null : <PhoneChips label="มุมมองส่งของออก" value={view} onChange={(v) => setFilters({ view: v, type: '', page: '' })} items={chipItems} scroll className="min-w-0 max-w-full" />}
-          <div className="flex flex-wrap items-center gap-1.5 mobile:grid mobile:grid-cols-[1fr_1fr_auto]">
+          {docType === 'ALL' || (docType === 'GB' && !phone) ? <PhoneChips label="มุมมองส่งของออก" value={docType === 'ALL' ? view : null} onChange={(v) => setFilters({ view: v, type: '', page: '' })} items={chipItems} scroll className="min-w-0 max-w-full" /> : null}
+          {docType === 'ALL' || docType === 'GB' ? (
+            <div className="flex min-w-0 max-w-full items-center gap-1.5">
+              <span className="flex-none text-sm font-semibold text-text-muted">ใบยืม:</span>
+              <PhoneChips label="มุมมองใบยืม" value={docType === 'GB' ? loanView : null} onChange={(v) => setFilters({ type: 'GB', view: v, page: '', from: '', to: '' })}
+                items={docType === 'GB' ? [...loanItems, { id: 'ALL', label: 'ทั้งหมด' }] : loanItems} scroll className="min-w-0" />
+            </div>
+          ) : null}
+          {loanPapers ? null : <div className="flex flex-wrap items-center gap-1.5 mobile:grid mobile:grid-cols-[1fr_1fr_auto]">
             <span className="text-sm font-semibold mobile:col-span-3">{docType === 'GI' ? 'วันที่ออกใบ' : 'วันที่ส่ง'}</span>
             <ThaiDateInput aria-label={docType === 'GI' ? 'วันที่ออกใบ ตั้งแต่' : 'วันที่ส่ง ตั้งแต่'} className={FIELD} wrapperClassName="w-40 mobile:w-full" value={from} max={to || undefined} onChange={(e) => setDay('from', e.target.value)} />
             <span aria-hidden="true" className="text-text-muted mobile:hidden">ถึง</span>
             <ThaiDateInput aria-label={docType === 'GI' ? 'วันที่ออกใบ ถึง' : 'วันที่ส่ง ถึง'} className={FIELD} wrapperClassName="w-40 mobile:w-full" value={to} min={from || undefined} onChange={(e) => setDay('to', e.target.value)} />
             <Button type="button" variant="text" className={BTN} data-testid="out-clear-dates" onClick={() => setFilters({ from: '', to: '', page: '' })}>ล้าง</Button>
-          </div>
-          <div className="ml-auto flex flex-wrap items-center gap-2 mobile:ml-0 mobile:grid mobile:grid-cols-2">
+          </div>}
+          {loanPapers ? (readOnly ? null : (
+            <div className="ml-auto flex items-center gap-2 mobile:ml-0 mobile:grid mobile:auto-cols-fr mobile:grid-flow-col">
+              {docType === 'GT' && phone ? null : <Button type="button" variant="secondary" className={BTN} data-testid={docType === 'GB' ? 'out-issue-return' : 'out-issue-loan'} onClick={() => setPaperForm({ kind: docType === 'GB' ? 'return' : 'loan' })}><Icon name="plus" size={16} />{docType === 'GB' ? 'ออกใบรับคืน' : 'ออกใบยืม'}</Button>}
+              <Button type="button" className={BTN} data-testid={docType === 'GB' ? 'out-issue-loan' : 'out-issue-return'} onClick={() => setPaperForm({ kind: docType === 'GB' ? 'loan' : 'return' })}><Icon name="plus" size={16} />{docType === 'GB' ? 'ออกใบยืม' : 'ออกใบรับคืน'}</Button>
+            </div>
+          )) : <div className="ml-auto flex flex-wrap items-center gap-2 mobile:ml-0 mobile:grid mobile:grid-cols-2">
             {docType === 'GI' ? null : <Button type="button" variant="secondary" className={BTN} disabled={exportFile.isPending} data-testid="out-export" onClick={() => exportFile.mutate()}>
               <Icon name="download" size={16} />{exportFile.isPending ? 'กำลังสร้างไฟล์…' : 'ส่งออก Excel'}
             </Button>}
             {readOnly ? null : <Button type="button" variant="secondary" className={BTN} data-testid="out-issue-gi" onClick={() => { setNotice(null); setGiForm({ requestId: null }); }}>+ ออกใบจ่าย</Button>}
             {readOnly ? null : <Button type="button" variant="primary" className={cn(BTN, 'mobile:col-span-2')} data-testid="out-record" onClick={() => setPicker(true)}>บันทึกการส่งสินค้า</Button>}
-          </div>
+          </div>}
         </div>
       </div>
       {notice || setStatus.error || opening.error || finishWhole.error || exportFile.error ? (
@@ -364,7 +394,9 @@ export function WarehouseHome({ readOnly = false, canIssue = false, userId = nul
           {(setStatus.error ?? opening.error ?? finishWhole.error ?? exportFile.error)?.message ?? notice}
         </p>
       ) : null}
-      {docType === 'GI' ? <GoodsIssueHistory q={q} from={from} to={to} page={page} onPage={(n) => setFilters({ page: String(n) })} onOpen={setGiView} canSetNumber={!readOnly} /> : (
+      {docType === 'GB' ? <LoanList view={LOAN_VIEWS[loanView] ?? 'all'} q={q} page={page} onPage={(n) => setFilters({ page: String(n) })} canWrite={!readOnly} />
+        : docType === 'GT' ? <ReturnList q={q} page={page} onPage={(n) => setFilters({ page: String(n) })} canWrite={!readOnly} />
+        : docType === 'GI' ? <GoodsIssueHistory q={q} from={from} to={to} page={page} onPage={(n) => setFilters({ page: String(n) })} onOpen={setGiView} canSetNumber={!readOnly} /> : (
       <section className="min-w-0 rounded-md border border-border bg-surface" data-testid="out-desk" aria-label="ส่งของออก">
         <div className={cn('grid items-center gap-x-3 border-0 border-b border-solid border-border-subtle px-4 py-2 text-xs font-bold text-text-secondary mobile:hidden', GRID)} role="row">
           {COLUMNS.map(([key, label]) => key ? (
@@ -393,6 +425,7 @@ export function WarehouseHome({ readOnly = false, canIssue = false, userId = nul
       </section>
       )}
 
+      <PaperForms form={paperForm} onClose={() => setPaperForm(null)} />
       {giForm ? <GoodsIssueForm requestId={giForm.requestId} onClose={() => setGiForm(null)}
         onIssued={(g) => { setGiForm(null); setNotice(`ออกใบจ่ายสินค้า ${g.docNumber} แล้ว`); setFilters({ type: 'GI', page: '' }); setGiView(g.id); }} /> : null}
       {giView ? <GoodsIssueView id={giView} canCancel={!readOnly} onClose={() => setGiView(null)} /> : null}

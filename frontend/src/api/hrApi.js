@@ -34,6 +34,13 @@ async function withBundleSkipped(res) {
   return blob;
 }
 
+/** A warehouse paper (ใบจ่าย, ใบยืม, ใบรับคืน) as a file. */
+async function paperFile(url) {
+  const res = await apiFetch(url, { credentials: 'include' });
+  if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(err.message || 'ดาวน์โหลดไม่สำเร็จ'); }
+  return { blob: await res.blob() };
+}
+
 export const api = {
   auth: {
     login: (payload) => apiRequest(API_ROUTES.auth.login, { method: 'POST', body: payload }),
@@ -1124,11 +1131,33 @@ export const api = {
     cancel: (id, reason) => apiRequest(API_ROUTES.goodsIssues.cancel(id), { method: 'POST', body: { reason } }),
     nextNumber: () => apiRequest(API_ROUTES.goodsIssues.nextNumber),
     setNextNumber: (next) => apiRequest(API_ROUTES.goodsIssues.nextNumber, { method: 'PUT', body: { next } }),
-    file: async (id, format = 'pdf') => {
-      const res = await apiFetch(withQuery(API_ROUTES.goodsIssues.file(id), { format }), { credentials: 'include' });
-      if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(err.message || 'ดาวน์โหลดไม่สำเร็จ'); }
-      return { blob: await res.blob() };
-    },
+    file: (id, format = 'pdf') => paperFile(withQuery(API_ROUTES.goodsIssues.file(id), { format })),
+  },
+  // ใบยืมสินค้า (spec 0032, GoodsLoanController). list -> { items, total, outCount, overdueCount }; issue -> { goodsLoan, warnings }; the rest
+  // -> { goodsLoan }. The pickers fill the manager's forms. The next number is one counter a paper type: GB ใบยืม, GT ใบรับคืน.
+  goodsLoans: {
+    list: (params = {}) => apiRequest(withQuery(API_ROUTES.goodsLoans.list, params)),
+    get: (id) => apiRequest(API_ROUTES.goodsLoans.byId(id)),
+    issue: (body) => apiRequest(API_ROUTES.goodsLoans.list, { method: 'POST', body }),
+    extend: (id, body) => apiRequest(API_ROUTES.goodsLoans.extend(id), { method: 'POST', body }),
+    writeOff: (id, body) => apiRequest(API_ROUTES.goodsLoans.writeOff(id), { method: 'POST', body }),
+    undoWriteOff: (id, reason) => apiRequest(API_ROUTES.goodsLoans.undoWriteOff(id), { method: 'POST', body: { reason } }),
+    cancel: (id, reason) => apiRequest(API_ROUTES.goodsLoans.cancel(id), { method: 'POST', body: { reason } }),
+    file: (id, format = 'pdf') => paperFile(withQuery(API_ROUTES.goodsLoans.file(id), { format })),
+    jobs: (params = {}) => apiRequest(withQuery(API_ROUTES.goodsLoans.jobs, params)),
+    borrowers: (q = '') => apiRequest(withQuery(API_ROUTES.goodsLoans.borrowers, { q })),
+    places: () => apiRequest(API_ROUTES.goodsLoans.places),
+    models: (params) => apiRequest(withQuery(API_ROUTES.goodsLoans.models, params)),
+    nextNumber: (prefix) => apiRequest(withQuery(API_ROUTES.goodsLoans.nextNumber, { prefix })),
+    setNextNumber: (prefix, next) => apiRequest(API_ROUTES.goodsLoans.nextNumber, { method: 'PUT', body: { prefix, next } }),
+  },
+  // ใบรับคืนสินค้า (spec 0032, GoodsReturnController). A save -> { goodsReturn, goodsLoan, warnings }: the loan as it stands after it.
+  goodsReturns: {
+    list: (params = {}) => apiRequest(withQuery(API_ROUTES.goodsReturns.list, params)),
+    get: (id) => apiRequest(API_ROUTES.goodsReturns.byId(id)),
+    issue: (body) => apiRequest(API_ROUTES.goodsReturns.list, { method: 'POST', body }),
+    cancel: (id, reason) => apiRequest(API_ROUTES.goodsReturns.cancel(id), { method: 'POST', body: { reason } }),
+    file: (id, format = 'pdf') => paperFile(withQuery(API_ROUTES.goodsReturns.file(id), { format })),
   },
   // Stock (spec 0031): what stands where, and why. Read only, the ledger is written by the features that move goods.
   stock: {
