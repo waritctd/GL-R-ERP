@@ -48,6 +48,6 @@ written for.
 ## Try it with made up data
 
 `python sample/make_workbook.py <folder outside the repository>/sample.xlsx`, then the steps above with `sample/mapping.json` and
-`sample/decisions.json`, on a local database that has the demo seed.
+`sample/decisions.json`, on a local database that has the demo seed. Its two made up factories are not in the demo catalogue: set both to `null` first.
 
 Tests: `STOCK_LOAD_TEST_DB=<throwaway database> python -m unittest` in this folder. Without the variable, only the reading tests run.
