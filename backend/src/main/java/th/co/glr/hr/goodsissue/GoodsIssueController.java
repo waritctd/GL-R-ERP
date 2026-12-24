@@ -1,11 +1,7 @@
 package th.co.glr.hr.goodsissue;
 
 import jakarta.servlet.http.HttpSession;
-import java.nio.charset.StandardCharsets;
 import java.util.Map;
-import org.springframework.http.ContentDisposition;
-import org.springframework.http.HttpHeaders;
-import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -16,6 +12,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import th.co.glr.hr.auth.SessionContext;
+import th.co.glr.hr.common.WarehousePaper;
 
 @RestController
 @RequestMapping("/api")
@@ -78,13 +75,7 @@ public class GoodsIssueController {
     @GetMapping("/goods-issues/{id}/file")
     ResponseEntity<byte[]> file(@PathVariable long id, @RequestParam(defaultValue = "pdf") String format, HttpSession session) {
         GoodsIssueDtos.GoodsIssueDto g = service.get(id, sessions.requireUser(session));
-        boolean xlsx = "xlsx".equalsIgnoreCase(format);
-        byte[] body = xlsx ? GoodsIssueDocument.xlsx(g) : GoodsIssueDocument.pdf(g);
-        MediaType type = xlsx ? MediaType.parseMediaType("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
-            : MediaType.APPLICATION_PDF;
-        return ResponseEntity.ok().contentType(type)
-            .header(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.inline()
-                .filename(g.docNumber() + (xlsx ? ".xlsx" : ".pdf"), StandardCharsets.UTF_8).build().toString())
-            .body(body);
+        boolean xlsx = WarehousePaper.isXlsx(format);
+        return WarehousePaper.file(g.docNumber(), xlsx, xlsx ? GoodsIssueDocument.xlsx(g) : GoodsIssueDocument.pdf(g));
     }
 }
