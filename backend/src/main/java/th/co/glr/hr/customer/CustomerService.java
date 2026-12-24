@@ -99,6 +99,40 @@ public class CustomerService {
         return projects.findByCustomer(customerId);
     }
 
+    /** The branches a document of this customer may print after the company name (request #153), without สำนักงานใหญ่. */
+    public List<String> listBranches(long customerId, UserPrincipal actor) {
+        if (!mayWriteCustomerDocuments(actor)) requireReadAccess(actor);
+        return customers.branchNames(customerId);
+    }
+
+    /**
+     * Saves a new branch on the customer, so later documents of that customer offer it. Open to whoever may create a
+     * deposit notice, a remaining invoice or a billing note ({@link #mayWriteCustomerDocuments}); nothing here deletes one.
+     */
+    @Transactional
+    public List<String> addBranch(long customerId, String raw, UserPrincipal actor) {
+        if (!mayWriteCustomerDocuments(actor)) {
+            throw new ApiException(HttpStatus.FORBIDDEN, "ไม่มีสิทธิ์เพิ่มสาขาของลูกค้า");
+        }
+        if (customers.findById(customerId).isEmpty()) throw new ApiException(HttpStatus.NOT_FOUND, "ไม่พบลูกค้ารายนี้");
+        String name = raw == null ? "" : raw.trim();
+        if (name.isEmpty()) throw new ApiException(HttpStatus.BAD_REQUEST, "กรุณาระบุชื่อสาขา");
+        if (!CustomerPrintRule.HEAD_OFFICE.equals(name) && !customers.branchNames(customerId).contains(name)) {
+            customers.addBranch(customerId, name, actor.id(), actor.name());
+        }
+        return customers.branchNames(customerId);
+    }
+
+    /**
+     * The role half of the three documents' own write gates: DepositNoticeService and RemainingInvoiceService let a
+     * {@code sales} rep or a MANAGE_ALL_SALES_DOCUMENTS holder write (the deal's owner is checked there, per deal), and
+     * BillingNoteService lets the CEO or an ISSUE_BILLING_NOTE holder.
+     */
+    private boolean mayWriteCustomerDocuments(UserPrincipal actor) {
+        return "sales".equals(actor.role()) || "ceo".equals(actor.role())
+            || employeeAuth.canManageAllSalesDocuments(actor) || employeeAuth.canIssueBillingNote(actor.id());
+    }
+
     private void requireReadAccess(UserPrincipal actor) {
         if (VIEWER_ROLES.contains(actor.role()) || DealEntryAccess.canEnterDeal(actor, employeeAuth)
             || th.co.glr.hr.auth.OversightReader.holder(actor, employeeAuth::canReadAllSales)) {

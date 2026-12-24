@@ -1013,6 +1013,11 @@ export const api = {
     updateContact: (customerId, contactId, payload) => apiRequest(API_ROUTES.customers.updateContact(customerId, contactId), { method: 'PUT', body: payload }),
     projects: (customerId) => apiRequest(API_ROUTES.customers.projects(customerId)),
     createProject: (customerId, payload) => apiRequest(API_ROUTES.customers.createProject(customerId), { method: 'POST', body: payload }),
+    // Request #153: the branches a document of this customer may print after the company name, as { branches: [name] }
+    // (สำนักงานใหญ่ is always offered and is not in the list). addBranch saves one on the customer and returns the list;
+    // the gate is CustomerService#addBranch (whoever may create a deposit notice, remaining invoice or billing note).
+    branches: (customerId) => apiRequest(API_ROUTES.customers.branches(customerId)),
+    addBranch: (customerId, name) => apiRequest(API_ROUTES.customers.branches(customerId), { method: 'POST', body: { name } }),
   },
   fxRates: {
     list: () => apiRequest(API_ROUTES.fxRates.list),

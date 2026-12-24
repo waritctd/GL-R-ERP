@@ -1,6 +1,7 @@
 package th.co.glr.hr.customer;
 
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -8,6 +9,7 @@ import java.time.LocalDate;
 import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.http.MediaType;
 import org.springframework.http.converter.json.JacksonJsonHttpMessageConverter;
 import org.springframework.mock.web.MockHttpSession;
 import org.springframework.test.web.servlet.MockMvc;
@@ -92,6 +94,23 @@ class CustomerReadAuthzIntegrationTest extends AbstractPostgresIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.customers[0].taxId").value(SEEDED_TAX_ID));
         }
+    }
+
+    /** request #153: whoever may write the customer documents adds a branch once, and it is offered from then on. */
+    @Test
+    void salesAddsAPrintedBranchOnce_andANonViewerRoleCannot() throws Exception {
+        String url = "/api/customers/" + customerId + "/branches";
+        String body = "{\"name\":\" สาขา 00001 \"}";
+        mvc.perform(post(url).session(sessionFor("employee")).contentType(MediaType.APPLICATION_JSON).content(body))
+            .andExpect(status().isForbidden());
+        for (int i = 0; i < 2; i++) {
+            mvc.perform(post(url).session(sessionFor("sales")).contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isOk());
+        }
+        mvc.perform(get(url).session(sessionFor("sales")))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.branches.length()").value(1))
+            .andExpect(jsonPath("$.branches[0]").value("สาขา 00001"));
     }
 
     // ── helpers ───────────────────────────────────────────────────────────────────────────────

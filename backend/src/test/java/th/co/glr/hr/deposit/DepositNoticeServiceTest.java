@@ -214,6 +214,23 @@ class DepositNoticeServiceTest {
         ArgumentCaptor<DepositNoticeDraftRequest> captor = ArgumentCaptor.forClass(DepositNoticeDraftRequest.class);
         verify(docs).createDraft(eq(10L), captor.capture(), any(), any(), any());
         assertThat(captor.getValue().depositPercent()).isEqualByComparingTo("0.30");
+        // request #153: every new notice starts on สำนักงานใหญ่, whatever the customer record says
+        assertThat(captor.getValue().printedBranch()).isEqualTo("สำนักงานใหญ่");
+    }
+
+    /** request #153: a customer with a branch but no address has no address; the branch is not stored as one. */
+    @Test
+    void customerHeader_ofACustomerWithNoAddress_hasNoAddressOnly() {
+        stubTicket(10L, TicketStatus.QUOTATION_ISSUED, "CUSTOMER_CONFIRMED");
+        TicketSummaryDto summary = ticketRepo.findById(10L).orElseThrow().summary();
+        when(customerRepo.findById(7L)).thenReturn(Optional.of(new th.co.glr.hr.customer.CustomerDto(
+            7L, "บริษัท ตัวอย่าง จำกัด", "0105500000074", null, "สาขา 00001", null)));
+
+        DepositNoticeService.CustomerHeaderInfo header = service.resolveCustomerHeader(summary, null, null, null, 10L, null, 7L);
+
+        assertThat(header.addressOnly()).isNull();
+        assertThat(header.address()).isEqualTo("สาขา 00001");
+        assertThat(header.branch()).isEqualTo("สาขา 00001");
     }
 
     private static void assertForbidden(org.assertj.core.api.ThrowableAssert.ThrowingCallable action) {

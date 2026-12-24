@@ -51,8 +51,33 @@ public record DepositNoticeDto(
     String            aiNumber,
     LocalDate         aiDate,
     Long              aiAttachmentId,
-    boolean           aiAwaitingMoney
+    boolean           aiAwaitingMoney,
+    // V299 (request #153). printedBranch is the rep's stored choice: null = never chosen (the notice prints as before:
+    // the branch joined to the end of customerAddress), "" = print none, else the name. customerBranch is what prints in
+    // brackets after the name; on a never-chosen notice it is instead the branch joined to the end of customerAddress,
+    // so the form can show the address without it. customerId is the customer-list row the header came from, if any.
+    String            customerBranch,
+    String            printedBranch,
+    Long              customerId
 ) {
+    /** The pre-V299 shape (no printed branch) -- kept so every existing construction site compiles unchanged. */
+    public DepositNoticeDto(long id, long ticketId, String docType, int version, String docNumber, LocalDate issueDate,
+                            String status, String customerName, String customerTaxId, String customerAddress,
+                            String projectName, String reference, String currency, BigDecimal depositPercent,
+                            BigDecimal subtotal, BigDecimal depositAmount, BigDecimal vatPercent, BigDecimal vatAmount,
+                            BigDecimal totalPayable, List<String> notes, boolean hasPdf, boolean hasXlsx,
+                            String issuedByName, String preparerName, Long preparerId, OffsetDateTime createdAt,
+                            OffsetDateTime updatedAt, List<DepositNoticeItemDto> items, boolean customerFromQuotation,
+                            Long addresseeCustomerId, String cancelReason, OffsetDateTime cancelledAt,
+                            String cancelledByName, BigDecimal typedTotal, String aiNumber, LocalDate aiDate,
+                            Long aiAttachmentId, boolean aiAwaitingMoney) {
+        this(id, ticketId, docType, version, docNumber, issueDate, status, customerName, customerTaxId,
+            customerAddress, projectName, reference, currency, depositPercent, subtotal, depositAmount, vatPercent,
+            vatAmount, totalPayable, notes, hasPdf, hasXlsx, issuedByName, preparerName, preparerId, createdAt,
+            updatedAt, items, customerFromQuotation, addresseeCustomerId, cancelReason, cancelledAt, cancelledByName,
+            typedTotal, aiNumber, aiDate, aiAttachmentId, aiAwaitingMoney, null, null, null);
+    }
+
     /** The pre-V272 shape (no AI number) -- kept so every existing construction site compiles unchanged. */
     public DepositNoticeDto(long id, long ticketId, String docType, int version, String docNumber, LocalDate issueDate,
                             String status, String customerName, String customerTaxId, String customerAddress,

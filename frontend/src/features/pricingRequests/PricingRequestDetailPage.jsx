@@ -105,6 +105,11 @@ const DESK_PANEL = 'desktop:overflow-visible desktop:[&>div:first-child]:min-h-0
 const DESK_TAG_TONE = { success: 'ok', warning: 'warn', info: 'now', primary: 'now', danger: 'bad' };
 const DESK_BUTTON = 'min-h-[38px] w-full justify-center text-sm';
 
+// What startFactoryNegotiation stores when import typed no note: filler, not a note for the CEO.
+const NEGOTIATION_PLACEHOLDER_NOTE = 'Negotiation in progress';
+// FactoryQuoteStatus values where the factory has answered with a price.
+const PRICED_QUOTE_STATUSES = ['RESPONSE_RECEIVED', 'NEGOTIATING', 'READY_FOR_COSTING'];
+
 function isImport(user) {
   return user?.role === 'import';
 }
@@ -1270,7 +1275,7 @@ export function PricingRequestDetailPage({ user, showToast }) {
       setPreviewBusyFactory(null);
     }
   }
-  const negotiateQuote = useActionMutation((quote) => api.pricingRequests.startFactoryNegotiation(quote.id, { note: quote.negotiationNote || 'Negotiation in progress' }), 'เริ่มเจรจาแล้ว');
+  const negotiateQuote = useActionMutation((quote) => api.pricingRequests.startFactoryNegotiation(quote.id, { note: quote.negotiationNote || NEGOTIATION_PLACEHOLDER_NOTE }), 'เริ่มเจรจาแล้ว');
   /**
    * ยืนยันราคาเสนอ: ONE primary action per factory group, doing what the two buttons it replaces
    * (บันทึกคำตอบ/รอบแก้ไข + ส่งให้ CEO อนุมัติราคา) did, never more: record whatever
@@ -1843,6 +1848,9 @@ export function PricingRequestDetailPage({ user, showToast }) {
   // CEO fix: current quotes whose saved name is not a master factory (costing looks the factory up by exact
   // name). Only judged once the roster has loaded, so a slow fetch never flags a good quote.
   const liveQuotes = factoryQuotes.filter((q) => q.current && !['CANCELLED', 'SUPERSEDED'].includes(q.status));
+  // Only a quote the factory has answered with a price, and never the filler text บันทึกว่ากำลังเจรจา saves.
+  const importPriceNotes = liveQuotes.filter((q) => PRICED_QUOTE_STATUSES.includes(q.status)
+    && q.negotiationNote?.trim() && q.negotiationNote.trim() !== NEGOTIATION_PLACEHOLDER_NOTE);
   const currentQuoteNames = liveQuotes.map((q) => q.factoryName);
   const masterFactoryNames = new Set((factoriesQuery.data ?? []).map((f) => f.name));
   // pricingRequestItemId -> that item's line on the CURRENT factory quote, once Import has priced it.
@@ -3466,6 +3474,15 @@ export function PricingRequestDetailPage({ user, showToast }) {
         </div>
       ) : null}
       {importModel ? <ImportPricingWorkspace model={importModel} /> : null}
+      {/* Request #152: import types this note under a factory's prices for the CEO, who never opens import's workspace. */}
+      {!importModel && importPriceNotes.length > 0 ? (
+        <div data-testid="pcr-import-price-notes" className="grid gap-1 rounded-md border border-info-border bg-info-bg-alt p-3 text-sm">
+          <b>หมายเหตุราคาจากฝ่ายนำเข้า</b>
+          {importPriceNotes.map((q) => (
+            <p key={q.id} className="m-0 whitespace-pre-wrap break-words"><strong>{q.factoryName}:</strong> {q.negotiationNote}</p>
+          ))}
+        </div>
+      ) : null}
       {importModel ? null : ceoNewForm ? <CeoPricingWorkspace model={ceoModel} /> : (
       <Panel
         flush

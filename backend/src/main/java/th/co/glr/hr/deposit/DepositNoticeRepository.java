@@ -93,7 +93,7 @@ public class DepositNoticeRepository {
      * the customer list ({@code addressee_customer_id}, feedback #74) wins over the quotation's customer. */
     static final String QUOTATION_CUSTOMER_JOIN = """
         LEFT JOIN LATERAL (
-            SELECT c.name, c.tax_id, c.address, c.branch
+            SELECT c.customer_id, c.name, c.tax_id, c.address, c.branch
               FROM customers.customer c
              WHERE c.customer_id = COALESCE(d.addressee_customer_id, (
                    SELECT dp.customer_id
@@ -127,6 +127,8 @@ public class DepositNoticeRepository {
                    CASE WHEN qc.name IS NOT NULL THEN qc.tax_id ELSE d.customer_tax_id END AS customer_tax_id,
                    CASE WHEN qc.name IS NOT NULL THEN qc.address ELSE d.customer_address END AS customer_address,
                    qc.branch AS quotation_customer_branch, own.address AS own_customer_address, own.branch AS own_customer_branch,
+                   d.printed_branch, qc.customer_id AS quotation_customer_id, own.customer_id AS own_customer_id,
+                   own.name AS own_customer_name,
                    d.project_name, d.reference, d.currency,
                    d.deposit_percent, d.subtotal, d.deposit_amount,
                    d.vat_percent, d.vat_amount, d.total_payable,
@@ -158,6 +160,8 @@ public class DepositNoticeRepository {
                    CASE WHEN qc.name IS NOT NULL THEN qc.tax_id ELSE d.customer_tax_id END AS customer_tax_id,
                    CASE WHEN qc.name IS NOT NULL THEN qc.address ELSE d.customer_address END AS customer_address,
                    qc.branch AS quotation_customer_branch, own.address AS own_customer_address, own.branch AS own_customer_branch,
+                   d.printed_branch, qc.customer_id AS quotation_customer_id, own.customer_id AS own_customer_id,
+                   own.name AS own_customer_name,
                    d.project_name, d.reference, d.currency,
                    d.deposit_percent, d.subtotal, d.deposit_amount,
                    d.vat_percent, d.vat_amount, d.total_payable,
@@ -331,7 +335,8 @@ public class DepositNoticeRepository {
             // NOT NULL column; blank prints no name (DocumentSheet.preparer)
             // the fallback only: the INSERT below stamps the deal's owner when the ticket has one
             .addValue("preparerName",    preparerName == null ? "" : preparerName)
-            .addValue("preparerId",      req.preparerId());
+            .addValue("preparerId",      req.preparerId())
+            .addValue("printedBranch",   th.co.glr.hr.customer.CustomerPrintRule.chosenBranch(req.printedBranch()));
         addNames(params, names);
 
         var keys = new GeneratedKeyHolder();
@@ -340,7 +345,7 @@ public class DepositNoticeRepository {
                 (ticket_id, version, customer_name, customer_tax_id, customer_address,
                  project_name, reference, deposit_percent, subtotal, deposit_amount,
                  vat_percent, vat_amount, total_payable, notes, preparer_name, preparer_id,
-                 addressee_customer_id)
+                 addressee_customer_id, printed_branch)
             VALUES
                 (:ticketId, :version, :customerName, :customerTaxId, :customerAddress,
                  :projectName, :reference, :depositPercent, :subtotal, :depositAmount,
@@ -356,7 +361,7 @@ public class DepositNoticeRepository {
                             WHERE p.ticket_id = :ticketId
                               AND p.version = (SELECT MAX(version) FROM sales.deposit_notice WHERE ticket_id = :ticketId)),
                           (SELECT t.created_by FROM sales.ticket t WHERE t.ticket_id = :ticketId), :preparerId),
-                 :addresseeCustomerId)
+                 :addresseeCustomerId, :printedBranch)
             """.replace("{NAME}", PREPARER_NAME_SQL), params, keys, new String[]{"deposit_notice_id"});
 
         long docId = keys.getKey().longValue();
@@ -413,6 +418,8 @@ public class DepositNoticeRepository {
                 customer_tax_id  = :customerTaxId,
                 customer_address = :customerAddress,
                 addressee_customer_id = :addresseeCustomerId,
+                -- request #153: a null keeps the stored choice (and a never-chosen notice stays never chosen)
+                printed_branch   = COALESCE(CAST(:printedBranch AS varchar), printed_branch),
                 project_name     = :projectName,
                 reference        = :reference,
                 deposit_percent  = :depositPercent,
@@ -447,6 +454,7 @@ public class DepositNoticeRepository {
                 .addValue("totalPayable",    total)
                 .addValue("notes",           notesArr)
                 .addValue("preparerId",      req.preparerId())
+                .addValue("printedBranch",   th.co.glr.hr.customer.CustomerPrintRule.chosenBranch(req.printedBranch()))
                 .addValue("expectedStatus",  expectedStatus)
         );
         if (rows == 0) {
@@ -829,11 +837,44 @@ public class DepositNoticeRepository {
                 rs.getString("own_customer_address"), rs.getString("own_customer_branch"));
     }
 
+    /**
+     * The address box and the bracketed branch of one notice (request #153). Once the rep has chosen a branch
+     * ({@code printed_branch} is set) the address is the address alone and the chosen branch prints after the name. A
+     * notice with no choice prints as before, the branch joined to the end of the address; {@code branch} then names
+     * that joined branch (the form shows the address without it) and is not printed after the name.
+     */
+    private record PrintedCustomer(String address, String branch) {}
+
+    private static PrintedCustomer printedCustomer(ResultSet rs) throws SQLException {
+        String taxId = rs.getString("customer_tax_id");
+        String chosen = rs.getString("printed_branch");
+        if (chosen != null) {
+            String address = rs.getString("customer_address");
+            return new PrintedCustomer(address == null || address.isBlank() ? null : address.trim(),
+                th.co.glr.hr.customer.CustomerPrintRule.branch(chosen, taxId));
+        }
+        String address = printedAddress(rs);
+        boolean fromQuotation = rs.getBoolean("customer_from_quotation");
+        return new PrintedCustomer(address, th.co.glr.hr.customer.CustomerPrintRule.joinedBranch(address,
+            rs.getString(fromQuotation ? "customer_address" : "own_customer_address"),
+            rs.getString(fromQuotation ? "quotation_customer_branch" : "own_customer_branch"), taxId));
+    }
+
+    /** The customer-list row the header came from: the quotation's (or the picked เรียน), else the deal's own customer
+     * while the notice still carries its name. Null for a typed customer. */
+    private static Long headerCustomerId(ResultSet rs) throws SQLException {
+        if (rs.getBoolean("customer_from_quotation")) return (Long) rs.getObject("quotation_customer_id");
+        String name = rs.getString("customer_name");
+        String own = rs.getString("own_customer_name");
+        return name != null && own != null && name.trim().equals(own.trim()) ? (Long) rs.getObject("own_customer_id") : null;
+    }
+
     private DepositNoticeDto mapDoc(ResultSet rs) throws SQLException {
         Array notesArr = rs.getArray("notes");
         List<String> notes = notesArr != null
             ? Arrays.asList((String[]) notesArr.getArray())
             : Collections.emptyList();
+        PrintedCustomer printed = printedCustomer(rs);
 
         return new DepositNoticeDto(
             rs.getLong("deposit_notice_id"),
@@ -845,7 +886,7 @@ public class DepositNoticeRepository {
             rs.getString("status"),
             rs.getString("customer_name"),
             rs.getString("customer_tax_id"),
-            printedAddress(rs),
+            printed.address(),
             rs.getString("project_name"),
             rs.getString("reference"),
             rs.getString("currency"),
@@ -873,7 +914,10 @@ public class DepositNoticeRepository {
             rs.getString("ai_number"),
             rs.getObject("ai_date", LocalDate.class),
             (Long) rs.getObject("ai_attachment_id"),
-            rs.getBoolean("ai_awaiting_money")
+            rs.getBoolean("ai_awaiting_money"),
+            printed.branch(),
+            rs.getString("printed_branch"),
+            headerCustomerId(rs)
         );
     }
 
@@ -888,7 +932,8 @@ public class DepositNoticeRepository {
             doc.issuedByName(), doc.preparerName(), doc.preparerId(),
             doc.createdAt(), doc.updatedAt(), items, doc.customerFromQuotation(), doc.addresseeCustomerId(),
             doc.cancelReason(), doc.cancelledAt(), doc.cancelledByName(), doc.typedTotal(),
-            doc.aiNumber(), doc.aiDate(), doc.aiAttachmentId(), doc.aiAwaitingMoney()
+            doc.aiNumber(), doc.aiDate(), doc.aiAttachmentId(), doc.aiAwaitingMoney(),
+            doc.customerBranch(), doc.printedBranch(), doc.customerId()
         );
     }
 }

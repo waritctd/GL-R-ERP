@@ -140,6 +140,32 @@ public class CustomerRepository {
             """, new MapSqlParameterSource("id", id).addValue("code", code)) > 0;
     }
 
+    /**
+     * The branches a document of this customer offers besides สำนักงานใหญ่ (request #153): the customer's own branch, then
+     * the ones reps added, oldest first.
+     */
+    public List<String> branchNames(long customerId) {
+        return jdbc.queryForList("""
+            SELECT name FROM (
+                SELECT btrim(c.branch) AS name, 0 AS rank, 0 AS id FROM customers.customer c WHERE c.customer_id = :id
+                UNION ALL
+                SELECT b.name, 1, b.customer_branch_id FROM customers.customer_branch b WHERE b.customer_id = :id
+            ) x
+             WHERE name IS NOT NULL AND name <> '' AND name <> :headOffice
+             GROUP BY name ORDER BY MIN(rank), MIN(id)
+            """, new MapSqlParameterSource("id", customerId).addValue("headOffice", CustomerPrintRule.HEAD_OFFICE), String.class);
+    }
+
+    /** Saves a branch on the customer. A name it already has is left alone. */
+    public void addBranch(long customerId, String name, long actorId, String actorName) {
+        jdbc.update("""
+            INSERT INTO customers.customer_branch (customer_id, name, created_by_id, created_by_name)
+            VALUES (:id, :name, :actorId, :actorName)
+            ON CONFLICT (customer_id, name) DO NOTHING
+            """, new MapSqlParameterSource("id", customerId).addValue("name", name)
+                .addValue("actorId", actorId).addValue("actorName", actorName));
+    }
+
     @Transactional
     public CustomerDto createStructured(String name, String taxId, String branch, String phone,
         String line, String province, String district, String subdistrict, String postal) {

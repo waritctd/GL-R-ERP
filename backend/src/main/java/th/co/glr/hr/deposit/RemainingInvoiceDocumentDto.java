@@ -70,8 +70,33 @@ public record RemainingInvoiceDocumentDto(
     BigDecimal        outstanding,
 
     // V289: the ISSUED partial notice this draft revises; null = a first issue (its own new chain)
-    Long              revisesId
+    Long              revisesId,
+
+    // V299 (request #153). printedBranch is the rep's stored choice: null = never chosen (customerBranch is then the
+    // customer's own branch, as before), "" = print none, else the name. customerBranch is what prints either way.
+    // customerId is the customer-list row the header came from, if any.
+    String            printedBranch,
+    Long              customerId
 ) {
+    /** The pre-V299 shape (no printed branch). */
+    public RemainingInvoiceDocumentDto(long id, long ticketId, Long customerQuotationId, Long depositNoticeId,
+            String baseNumber, int version, String docNumber, String status, Long supersededById, String reference,
+            String depositReference, LocalDate docDate, List<String> notes, String customerName, String customerTaxId,
+            String customerBranch, String customerAddress, String projectName, BigDecimal itemsTotal,
+            BigDecimal depositDeduction, BigDecimal netAmount, BigDecimal vatAmount, BigDecimal grandTotal,
+            Long createdById, String createdByName, Long preparerId, String preparerName, OffsetDateTime createdAt,
+            OffsetDateTime updatedAt, Long issuedById, String issuedByName, OffsetDateTime issuedAt,
+            Long addresseeCustomerId, BigDecimal typedTotal, Long deliveryRequestId,
+            List<RemainingInvoiceDocumentItemDto> items, String aiNumber, LocalDate aiDate, Long aiAttachmentId,
+            boolean aiAwaitingMoney, boolean partial, BigDecimal paidAmount, BigDecimal outstanding, Long revisesId) {
+        this(id, ticketId, customerQuotationId, depositNoticeId, baseNumber, version, docNumber, status, supersededById,
+            reference, depositReference, docDate, notes, customerName, customerTaxId, customerBranch, customerAddress,
+            projectName, itemsTotal, depositDeduction, netAmount, vatAmount, grandTotal, createdById, createdByName,
+            preparerId, preparerName, createdAt, updatedAt, issuedById, issuedByName, issuedAt, addresseeCustomerId,
+            typedTotal, deliveryRequestId, items, aiNumber, aiDate, aiAttachmentId, aiAwaitingMoney, partial,
+            paidAmount, outstanding, revisesId, null, null);
+    }
+
     /** The pre-revisesId shape. */
     public RemainingInvoiceDocumentDto(long id, long ticketId, Long customerQuotationId, Long depositNoticeId,
             String baseNumber, int version, String docNumber, String status, Long supersededById, String reference,
@@ -88,7 +113,7 @@ public record RemainingInvoiceDocumentDto(
             projectName, itemsTotal, depositDeduction, netAmount, vatAmount, grandTotal, createdById, createdByName,
             preparerId, preparerName, createdAt, updatedAt, issuedById, issuedByName, issuedAt, addresseeCustomerId,
             typedTotal, deliveryRequestId, items, aiNumber, aiDate, aiAttachmentId, aiAwaitingMoney, partial,
-            paidAmount, outstanding, null);
+            paidAmount, outstanding, (Long) null);
     }
 
     /** The pre-slice-2 shape (no paid / outstanding). */
@@ -115,7 +140,7 @@ public record RemainingInvoiceDocumentDto(
             customerBranch, customerAddress, projectName, itemsTotal, depositDeduction, netAmount, vatAmount, grandTotal,
             createdById, createdByName, preparerId, preparerName, createdAt, updatedAt, issuedById, issuedByName,
             issuedAt, addresseeCustomerId, typedTotal, deliveryRequestId, items, aiNumber, aiDate, aiAttachmentId,
-            aiAwaitingMoney, partial, paid, outstanding, revisesId);
+            aiAwaitingMoney, partial, paid, outstanding, revisesId, printedBranch, customerId);
     }
 
     /** The pre-V289 shape (no partial flag). */
