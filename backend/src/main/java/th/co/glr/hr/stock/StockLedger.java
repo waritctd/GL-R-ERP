@@ -52,20 +52,22 @@ public class StockLedger {
             }
             return new PostedEvent(existing.get().id(), repo.results(existing.get().id()));
         }
+        // The last pieces of a model can be out on loan while it is archived: they must be able to come back (AC-16).
+        boolean archivedAllowed = c.type() == StockEventType.LOAN_RETURN;
         for (long modelId : modelIds) {
             Boolean archived = archivedByModel.get(modelId);
             if (archived == null) {
                 throw new ApiException(HttpStatus.NOT_FOUND, "ไม่พบรุ่นสินค้าในสต็อก");
             }
-            if (archived) {
+            if (archived && !archivedAllowed) {
                 throw new ApiException(HttpStatus.CONFLICT, "รุ่นสินค้านี้ปิดใช้งานแล้ว");
             }
         }
-        checkPlaces(c.type(), lines);
+        checkPlaces(c.type(), lines, archivedAllowed);
         return write(c, null, lines);
     }
 
-    /** Writes the exact opposite of an event, once. A reversal cannot be reversed: write a new event. */
+    /** Writes the exact opposite of an event, once, also on an archived model or place. A reversal cannot be reversed: write a new event. */
     @Transactional(propagation = Propagation.MANDATORY)
     public PostedEvent reverse(long stockEventId, String reason, String requestKey, long actorId) {
         if (blank(reason)) {
@@ -157,7 +159,7 @@ public class StockLedger {
         }
     }
 
-    private void checkPlaces(StockEventType type, List<Line> lines) {
+    private void checkPlaces(StockEventType type, List<Line> lines, boolean archivedAllowed) {
         Map<Long, StockLedgerRepository.PlaceRow> places =
             repo.places(new TreeSet<>(lines.stream().map(Line::stockPlaceId).toList()));
         for (Line l : lines) {
@@ -165,7 +167,7 @@ public class StockLedger {
             if (place == null) {
                 throw new ApiException(HttpStatus.NOT_FOUND, "ไม่พบที่เก็บสินค้า");
             }
-            if (place.archived()) {
+            if (place.archived() && !archivedAllowed) {
                 throw new ApiException(HttpStatus.CONFLICT, "ที่เก็บสินค้านี้ปิดใช้งานแล้ว");
             }
             if (type == StockEventType.CONSIGN_SALE && !"SHOP".equals(place.kind())) {

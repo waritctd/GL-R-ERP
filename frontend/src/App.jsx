@@ -31,6 +31,7 @@ const PhoneMenuPage = lazy(() => import('./components/layout/PhoneMenuPage.jsx')
 const EmployeeDashboard = lazy(() => import('./features/dashboard/EmployeeDashboard.jsx').then(toDefault('EmployeeDashboard')));
 const InvoiceQueueLink = lazy(() => import('./features/tickets/delivery/InvoiceQueue.jsx').then(toDefault('InvoiceQueueLink')));
 const TaxInvoicesPage = lazy(() => import('./features/tickets/delivery/TaxInvoicesPage.jsx').then(toDefault('TaxInvoicesPage')));
+const StockPage = lazy(() => import('./features/stock/StockPage.jsx').then(toDefault('StockPage')));
 const IrDraftPage = lazy(() => import('./features/tickets/IrDraftPage.jsx').then(toDefault('IrDraftPage')));
 const SalesOverview = lazy(() => import('./features/dashboard/SalesOverview.jsx').then(toDefault('SalesOverview')));
 // CEO's exec-cockpit landing (docs/role-scoped-views.md).
@@ -434,6 +435,7 @@ export function App() {
             <Route path="/settings/rights" element={<RightsPage />} />
             <Route path="/settings/rights/:employeeId" element={<RightsPage />} />
             <Route path="/tax-invoices" element={<TaxInvoicesPage user={user} />} />
+            <Route path="/stock" element={<StockPage />} />
             {/* มีอะไรใหม่: every employee (SELF_SERVICE_PATHS). The bell row and the release email link to /whats-new/:id. */}
             <Route path="/whats-new" element={<WhatsNewPage user={user} showToast={showToast} />} />
             <Route path="/whats-new/:releaseId" element={<WhatsNewPage user={user} showToast={showToast} />} />

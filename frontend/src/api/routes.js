@@ -920,6 +920,8 @@ export const ROLE_PERMISSIONS = {
   // sales team) — it must never be added to canCreateTickets/canPickupTickets/canProposePrices/canApproveReject/
   // canGenerateQuotation/canConfirmPayments. Mirrors TicketService.VIEWER_ROLES.
   canViewTickets: ['sales', 'import', 'ceo', 'account', 'sales_manager'],
+  // สต็อก (spec 0031). Mirrors auth/StockAccess#requireRead.
+  canViewStock: ['sales', 'sales_manager', 'import', 'warehouse', 'account', 'ceo'],
   // Which roles may OPEN the whole-deal page (`/tickets/:id`, GET /api/tickets/{id}). `import` is
   // absent: the backend refuses it the whole-deal read (customer price and quotation chain) and
   // serves GET /api/import/deals/{id} instead, rendered by ImportDealPage at `/import/deals/:id`.

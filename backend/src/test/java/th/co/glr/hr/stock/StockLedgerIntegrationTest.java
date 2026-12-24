@@ -133,6 +133,24 @@ class StockLedgerIntegrationTest extends AbstractPostgresIntegrationTest {
     }
 
     @Test
+    void goodsComeBackToAnArchivedModelAndPlace_andTheModelIsShownAgain() {
+        post(StockEventType.OPENING, "file.xlsx", "open", line(tile, placeA, "12"));
+        PostedEvent loan = post(StockEventType.LOAN_OUT, null, "loan:1:issue", line(tile, placeA, "-12"));
+        jdbc.update("UPDATE sales.stock_model SET archived_at = now()", Map.of());
+        jdbc.update("UPDATE sales.stock_place SET archived_at = now() WHERE stock_place_id = :p", Map.of("p", placeA));
+        assertThat(service.models(null, null, null, user("sales")).items()).isEmpty();
+        refused(409, () -> post(StockEventType.LOAN_OUT, null, "loan:2:issue", line(tile, placeB, "-1")));
+
+        PostedEvent back = post(StockEventType.LOAN_RETURN, null, "loan:1:back", line(tile, placeA, "12"));
+        assertThat(service.models(null, null, null, user("sales")).total()).isEqualTo(1);
+        assertThat(service.model(tile, user("sales")).places()).extracting(StockDtos.PlaceQty::name).containsExactly("โกดัง ก");
+        reverse(back.stockEventId(), "loan:1:back:undo");
+        assertThat(service.models(null, null, null, user("sales")).items()).isEmpty();
+        reverse(loan.stockEventId(), "loan:1:cancel");
+        assertThat(service.models("tl-1", null, null, user("sales")).items().get(0).onHand()).isEqualByComparingTo("12");
+    }
+
+    @Test
     void twoChangesAtOnceAreBothKept_andTheLaterSeesTheEarlier() throws Exception {
         long other = model("TL-2", "กระเบื้อง B", null, null);
         CountDownLatch firstWrote = new CountDownLatch(1);

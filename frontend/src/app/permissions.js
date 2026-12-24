@@ -107,6 +107,8 @@ export function canOpenCommissions(user) {
 const canOpenTaxInvoices = (user) => SALES_ENABLED && canViewTaxInvoices(user);
 
 const PATH_GUARDS = [
+  // Not in any menu and not on the release allowlist yet: feature 54 opens it to every reader.
+  { test: (p) => p === '/stock', can: (u) => hasPermission(u.role, 'canViewStock') },
   { test: (p) => p === '/tax-invoices', can: canOpenTaxInvoices },
   // Admin capability, NOT a role — `admin` is orthogonal to roleFor's output and no role grants it (see V157 and
   // AuthResponse). This only decides whether the route renders; the server re-reads hr.employee.is_admin on

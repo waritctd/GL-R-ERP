@@ -453,11 +453,6 @@ describe('controller surface / hrApi.js contract', () => {
  * retiring the endpoint) is the direction of travel and the stale-entry test deletes the entry.
  */
 const UNREACHABLE_FROM_UI = new Set([
-  // Stock (spec 0031): the reads are ready, the /stock page waits for the owner to approve its board (SK28).
-  // Remove these three with the page.
-  'GET /api/stock/models',
-  'GET /api/stock/models/{}',
-  'GET /api/stock/models/{}/movements',
   // Spec 0023 p3: ส่งของออก's ⋯ is the status picker now; รับเองที่โกดัง / รับเองที่โชว์รูม / ตามรอบรถ set the pickup through
   // setShipStatus, so the old เปลี่ยนวิธีรับของ menu and its call are gone. The route stays for API clients; retire it with the mock twin.
   'PATCH /api/delivery-requests/{}/pickup',

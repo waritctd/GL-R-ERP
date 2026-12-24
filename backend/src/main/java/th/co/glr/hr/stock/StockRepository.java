@@ -21,9 +21,11 @@ import th.co.glr.hr.stock.StockDtos.PlaceQty;
 public class StockRepository {
     record ModelWithRates(ModelRow model, BigDecimal pcsPerSqm, BigDecimal pcsPerBox) {}
 
-    /** The search is a plain "contains", so a code holding % or _ is found as typed. */
+    /** An archived model is hidden only while every place is 0 (AC-16). The search is a plain "contains", so a code holding % or
+     * _ is found as typed. */
     private static final String MATCH = """
-         WHERE m.archived_at IS NULL
+         WHERE (m.archived_at IS NULL OR EXISTS (SELECT 1 FROM sales.stock_on_hand a
+                                                  WHERE a.stock_model_id = m.stock_model_id AND a.qty <> 0))
            AND (:q = '' OR strpos(lower(m.code), :q) > 0 OR strpos(lower(m.name), :q) > 0 OR strpos(lower(m.brand), :q) > 0)
         """;
 

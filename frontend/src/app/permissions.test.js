@@ -55,6 +55,7 @@ describe('canAccessPath role matrix', () => {
     ['/quotations/12', ['ceo'], []],
     ['/leave', ['hr', 'ceo', 'employee'], []],
     ['/leave/new', ['employee', 'sales'], ['hr', 'ceo']],
+    ['/stock', ['sales', 'sales_manager', 'import', 'warehouse', 'account', 'ceo'], ['hr', 'qc', 'employee']],
   ])('%s', (path, allowed, denied) => {
     for (const role of allowed) expect(canAccessPath(path, ROLE_USERS[role]), `${role} -> ${path}`).toBe(true);
     for (const role of denied) expect(canAccessPath(path, ROLE_USERS[role]), `${role} -> ${path}`).toBe(false);
