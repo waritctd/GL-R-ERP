@@ -1818,6 +1818,22 @@ describe('CEO pricing workspace redesign — new-form decision, CEO view', () =>
     });
   });
 
+  // Request #152: the note import types under a factory's prices is for the CEO, who prices in this workspace.
+  it('shows the CEO the price note import left on a factory quote, and shows nothing when there is none', async () => {
+    await renderCeoNewForm({
+      factoryQuotes: [buildFactoryQuote({ status: 'READY_FOR_COSTING', negotiationNote: 'ราคานี้รวมค่าลังไม้แล้ว' })],
+    });
+    const notes = await screen.findByTestId('pcr-import-price-notes');
+    expect(within(notes).getByText('หมายเหตุราคาจากฝ่ายนำเข้า')).not.toBeNull();
+    expect(notes.textContent).toContain('SCG Ceramics');
+    expect(notes.textContent).toContain('ราคานี้รวมค่าลังไม้แล้ว');
+    cleanup();
+
+    await renderCeoNewForm({ factoryQuotes: [buildFactoryQuote({ status: 'READY_FOR_COSTING' })] });
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 40)); });
+    expect(screen.queryByTestId('pcr-import-price-notes')).toBeNull();
+  });
+
   describe('details row', () => {
     // CEO ruling 2026-11-06: capacity by thickness; thicknesses combine in one container, shares by container space.
     const calcSnapshotRows = async (snapshotExtra) => {

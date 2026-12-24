@@ -1843,6 +1843,7 @@ export function PricingRequestDetailPage({ user, showToast }) {
   // CEO fix: current quotes whose saved name is not a master factory (costing looks the factory up by exact
   // name). Only judged once the roster has loaded, so a slow fetch never flags a good quote.
   const liveQuotes = factoryQuotes.filter((q) => q.current && !['CANCELLED', 'SUPERSEDED'].includes(q.status));
+  const importPriceNotes = liveQuotes.filter((q) => q.negotiationNote?.trim());
   const currentQuoteNames = liveQuotes.map((q) => q.factoryName);
   const masterFactoryNames = new Set((factoriesQuery.data ?? []).map((f) => f.name));
   // pricingRequestItemId -> that item's line on the CURRENT factory quote, once Import has priced it.
@@ -3466,6 +3467,15 @@ export function PricingRequestDetailPage({ user, showToast }) {
         </div>
       ) : null}
       {importModel ? <ImportPricingWorkspace model={importModel} /> : null}
+      {/* Request #152: import types this note under a factory's prices for the CEO, who never opens import's workspace. */}
+      {!importModel && importPriceNotes.length > 0 ? (
+        <div data-testid="pcr-import-price-notes" className="grid gap-1 rounded-md border border-info-border bg-info-bg-alt p-3 text-sm">
+          <b>หมายเหตุราคาจากฝ่ายนำเข้า</b>
+          {importPriceNotes.map((q) => (
+            <p key={q.id} className="m-0 whitespace-pre-wrap break-words"><strong>{q.factoryName}:</strong> {q.negotiationNote}</p>
+          ))}
+        </div>
+      ) : null}
       {importModel ? null : ceoNewForm ? <CeoPricingWorkspace model={ceoModel} /> : (
       <Panel
         flush
