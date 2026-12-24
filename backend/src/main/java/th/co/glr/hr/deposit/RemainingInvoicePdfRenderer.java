@@ -7,10 +7,11 @@ import org.apache.poi.ss.usermodel.Sheet;
 import org.apache.poi.ss.usermodel.Workbook;
 import org.springframework.stereotype.Component;
 import th.co.glr.hr.common.LibreOfficePdfConverter;
+import th.co.glr.hr.common.sheet.AddressLines;
 
 /**
  * ใบแจ้งหนี้ส่วนที่เหลือ: fills templates/remaining_invoice_template.xls (sheet "Update") with the STORED
- * document (see {@link DocumentSheet}). 0-based (row, col) map: B7 customer line, H7 date, B8 address,
+ * document (see {@link DocumentSheet}). 0-based (row, col) map: B7 customer line, H7 date, B8 address (continues on B9),
  * H8 doc no, H9 reference (D9 is its label), B11 "Project : X", items from row 13 then the
  * "หัก  มัดจำ  ref" row, หมายเหตุ header B35 + the template's own note lines (never rewritten),
  * I42 net, I43 VAT, I44 grand total, B45 "( preparer )", B46 signature date.
@@ -25,7 +26,7 @@ public class RemainingInvoicePdfRenderer {
         Sheet sh = wb.getSheet("Update");
         DocumentSheet.str(sh, 6, 1, DocumentSheet.customerLine(m.customerName(), m.customerBranch(), m.customerTaxId()));
         DocumentSheet.str(sh, 6, 7, DocumentSheet.thaiDate(m.docDate()));
-        DocumentSheet.str(sh, 7, 1, m.customerAddress());
+        AddressLines.write(sh, 7, 1, 3, 2, m.customerAddress()); // B8:D8, then B9:C9
         DocumentSheet.str(sh, 7, 7, m.docNumber());
         DocumentSheet.str(sh, 8, 7, m.reference());
         DocumentSheet.str(sh, 10, 1, "Project : " + (m.projectName() == null ? "" : m.projectName())

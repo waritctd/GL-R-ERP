@@ -15,6 +15,7 @@ import org.apache.poi.ss.usermodel.WorkbookFactory;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.stereotype.Component;
 import th.co.glr.hr.common.ThaiText;
+import th.co.glr.hr.common.sheet.AddressLines;
 
 /**
  * Renders ใบวางบิล (billing note) into the official template by filling dynamic
@@ -109,9 +110,8 @@ public class BillingNoteRenderer {
             setStr(sh, 7, 3, nullSafe(doc.customerTaxId()));
             // Issuance freezes the bill date; an undated draft leaves this field blank.
             setStr(sh, 7, 6, thaiDate(doc.billDate()));
-            String[] addressLines = splitAddress(doc.customerAddress());
-            setStr(sh, 8, 2, addressLines[0]);
-            setStr(sh, 9, 2, addressLines[1]);
+            // Downloaded as .xls: Excel draws C:E about 5% narrower than the LibreOffice estimate, so a wider margin
+            AddressLines.write(sh, 8, 2, 4, 4, doc.customerAddress(), 1.12);
             setStr(sh, 8, 6, nullSafe(doc.docNumber() != null ? doc.docNumber() : "(ร่าง)"));
 
             // ── Line rows ─────────────────────────────────────────────────────
@@ -174,15 +174,6 @@ public class BillingNoteRenderer {
     private BigDecimal sumAmounts(List<BillingNoteLineRenderDto> lines) {
         return lines.stream().map(l -> l.amount() != null ? l.amount() : BigDecimal.ZERO)
             .reduce(BigDecimal.ZERO, BigDecimal::add);
-    }
-
-    /** ที่อยู่ prints on two lines (spec: "ที่อยู่ (2 lines)") — a stored single-string address is split on its
-     * first newline if it has one, else the whole string goes on line 1 and line 2 is blank. */
-    private String[] splitAddress(String address) {
-        if (address == null || address.isBlank()) return new String[] {"", ""};
-        int nl = address.indexOf('\n');
-        if (nl < 0) return new String[] {address, ""};
-        return new String[] {address.substring(0, nl), address.substring(nl + 1).replace('\n', ' ')};
     }
 
     private void setStr(Sheet sh, int rowIdx, int colIdx, String value) {
