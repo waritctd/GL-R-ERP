@@ -158,6 +158,30 @@ export function JobPicker({ use, onPick, onClose }) {
   );
 }
 
+const DETAILS = [['customerCode', 'รหัสลูกค้า', 255], ['contactName', 'ผู้ติดต่อ', 255], ['address', 'ที่อยู่', 500, 'col-span-full'], ['qtNumber', 'เลขที่ QT', 255], ['reference', 'อ้างอิง', 255]];
+/** What the paper prints about the customer: what was typed, else what `from` (the งาน) gives. An emptied field stays empty. */
+export const customerDetails = (typed, from) => Object.fromEntries(DETAILS.map(([key]) => [key, typed[key] ?? from?.[key] ?? '']));
+
+/** รายละเอียดลูกค้าในใบ (DD13 7): optional, closed until tapped, filled in from the งาน. `fields`: the ones this paper prints. */
+export function CustomerDetails({ values, fields, fromJob, onChange }) {
+  const [open, setOpen] = useState(false);
+  const shown = DETAILS.filter(([key]) => fields.includes(key));
+  const filled = joined(...shown.map(([key]) => values[key].trim()));
+  return (
+    <section className="grid gap-3 rounded-md border border-solid border-border px-4 py-3.5" aria-label="รายละเอียดลูกค้าในใบ" data-testid="customer-details">
+      <div className="flex items-center justify-between gap-3">
+        <span className="grid min-w-0 text-md [overflow-wrap:anywhere]"><b>รายละเอียดลูกค้าในใบ</b><small className="text-sm text-text-muted">{open || !filled ? 'ไม่บังคับ เว้นว่างได้ทุกช่อง' : `${fromJob ? 'จากงาน: ' : ''}${filled}`}</small></span>
+        <Button type="button" variant="secondary" size="sm" className="flex-none mobile:min-h-11" aria-expanded={open} data-testid="customer-details-toggle" onClick={() => setOpen(!open)}>{open ? 'ซ่อน' : filled ? 'แก้' : 'เพิ่ม'}</Button>
+      </div>
+      {open ? (
+        <div className="grid grid-cols-2 gap-x-4 gap-y-3 mobile:grid-cols-1">
+          {shown.map(([key, label, maxLength, className]) => <TextField key={key} label={label} className={className} maxLength={maxLength} value={values[key]} data-testid={`details-${key}`} onChange={(v) => onChange({ [key]: v })} />)}
+        </div>
+      ) : null}
+    </section>
+  );
+}
+
 export function PlaceSelect({ label, value, places, onChange }) {
   return (
     <Field label={label}>

@@ -14,7 +14,7 @@ import { useIsMobile } from '../../hooks/useIsMobile.js';
 import { cn } from '../../utils/cn.js';
 import { addDaysIso, bangkokTodayIso, formatThaiDate } from '../../utils/format.js';
 import {
-  Choice, FIELD, Field, FormError, JobPicker, joined, LABEL_SM, ModelPicker, NumberInput, Picked, PickDialog, PlaceSelect, qtyProblem, qtyText, StockAlert, sumQty,
+  Choice, CustomerDetails, customerDetails, FIELD, Field, FormError, JobPicker, joined, LABEL_SM, ModelPicker, NumberInput, Picked, PickDialog, PlaceSelect, qtyProblem, qtyText, StockAlert, sumQty,
   SystemBox, TextField, useClientKey, useRefreshPapers,
 } from './paperParts.jsx';
 
@@ -22,6 +22,7 @@ const LOAN_DAYS = 7;
 const MAX_PRICE = 999999.9999;
 const HOLDERS = [['CUSTOMER', 'ลูกค้า'], ['SHOP', 'ร้านค้า'], ['INTERNAL', 'ใช้ภายใน']];
 const HOLDER_LABEL = { CUSTOMER: 'ชื่อลูกค้า', SHOP: 'ชื่อร้านค้า', INTERNAL: 'ใช้ที่ไหน' };
+const LOAN_DETAILS = ['customerCode', 'contactName', 'address', 'qtNumber', 'reference'];
 const num = (v) => (v === '' || v == null ? null : Number(v));
 const text = (v) => String(v ?? '').trim() || null;
 
@@ -76,7 +77,7 @@ function Fields({ places, onClose, onIssued }) {
   const [picking, setPicking] = useState(null); // 'job' | 'borrower' | 'model'
   const [problem, setProblem] = useState(null);
   const [d, setD] = useState(() => ({
-    job: null, borrower: null, borrowerPhone: '', holderKind: 'CUSTOMER', holderName: '', placeId: places[0]?.id ?? null,
+    job: null, borrower: null, borrowerPhone: '', details: {}, holderKind: 'CUSTOMER', holderName: '', placeId: places[0]?.id ?? null,
     loanedOn: today, dueOn: addDaysIso(today, LOAN_DAYS), note: '', lines: [],
   }));
   const set = (patch) => { setProblem(null); setD((cur) => ({ ...cur, ...patch })); };
@@ -86,13 +87,16 @@ function Fields({ places, onClose, onIssued }) {
 
   // The งาน's code, address and contact belong to its own customer: a name typed over it does not borrow them.
   const jobCustomer = d.holderKind === 'CUSTOMER' && d.job && text(d.holderName) === text(d.job.customerName) ? d.job : null;
+  const details = customerDetails(d.details, d.job && {
+    customerCode: jobCustomer?.customerCode, address: jobCustomer?.address, contactName: jobCustomer?.contactName,
+    qtNumber: d.job.qtNumber, reference: [d.job.ticketCode, d.job.projectName].filter(Boolean).join(' '),
+  });
 
   const issue = useMutation({
     mutationFn: () => api.goodsLoans.issue({
       clientKey, ticketId: d.job?.ticketId ?? null, borrowerId: d.borrower.id, borrowerPhone: text(d.borrowerPhone), holderKind: d.holderKind,
-      customerCode: jobCustomer?.customerCode ?? null, holderName: text(d.holderName),
-      address: jobCustomer?.address ?? null, contactName: jobCustomer?.contactName ?? null,
-      qtNumber: d.job?.qtNumber ?? null, reference: d.job ? [d.job.ticketCode, d.job.projectName].filter(Boolean).join(' ') : null,
+      customerCode: text(details.customerCode), holderName: text(d.holderName), address: text(details.address), contactName: text(details.contactName),
+      qtNumber: text(details.qtNumber), reference: text(details.reference),
       stockPlaceId: d.placeId, loanedOn: d.loanedOn, dueOn: d.dueOn, note: text(d.note),
       lines: d.lines.map((l) => ({ stockModelId: l.stockModelId, itemCode: null, description: l.stockModelId ? null : text(l.description), qtyRequested: Number(l.qtyRequested),
         qtyLent: Number(l.qtyLent), unitPrice: num(l.unitPrice), note: text(l.note) })),
@@ -112,7 +116,7 @@ function Fields({ places, onClose, onIssued }) {
   };
   const pickJob = (job) => {
     setPicking(null);
-    set({ job, ...(d.holderKind === 'CUSTOMER' && job.customerName ? { holderName: job.customerName } : {}) });
+    set({ job, details: {}, ...(d.holderKind === 'CUSTOMER' && job.customerName ? { holderName: job.customerName } : {}) });
   };
   const askQty = (l) => (v) => setLine(l.key, { qtyRequested: v, ...(l.lentTyped ? {} : { qtyLent: v }) });
   const lendQty = (l) => (v) => setLine(l.key, { qtyLent: v, lentTyped: true });
@@ -158,10 +162,13 @@ function Fields({ places, onClose, onIssued }) {
             <Picked label="พนักงานผู้ยืม" empty="เลือกพนักงาน" testId="loan-pick-borrower" title={d.borrower?.name} onPick={() => setPicking('borrower')} />
             <TextField label="โทร" type="tel" maxLength={50} value={d.borrowerPhone} onChange={(v) => set({ borrowerPhone: v })} />
           </div>
-          <Choice label="ของไปอยู่กับ" items={HOLDERS} value={d.holderKind} onChange={(v) => set({ holderKind: v, holderName: v === 'CUSTOMER' ? d.job?.customerName ?? '' : '' })} />
+          <Choice label="ของไปอยู่กับ" items={HOLDERS} value={d.holderKind} onChange={(v) => set({ holderKind: v, details: {}, holderName: v === 'CUSTOMER' ? d.job?.customerName ?? '' : '' })} />
           <div className="grid grid-cols-2 gap-4 mobile:grid-cols-1">
             <TextField label={HOLDER_LABEL[d.holderKind]} hint={d.holderKind === 'INTERNAL' ? 'เว้นได้' : null} maxLength={255} value={d.holderName} data-testid="loan-holder" onChange={(v) => set({ holderName: v })} />
             <PlaceSelect label="ตัดสต็อกจาก" value={d.placeId} places={places} onChange={(placeId) => set({ placeId })} />
+            {d.holderKind === 'INTERNAL' ? null : (
+              <div className="col-span-full"><CustomerDetails values={details} fields={LOAN_DETAILS} fromJob={!!d.job && !Object.keys(d.details).length} onChange={(v) => set({ details: { ...d.details, ...v } })} /></div>
+            )}
             <Field label="วันที่ยืม"><ThaiDateInput className={FIELD} aria-label="วันที่ยืม" value={d.loanedOn} max={today} onChange={(e) => set({ loanedOn: e.target.value, dueOn: e.target.value ? addDaysIso(e.target.value, LOAN_DAYS) : '' })} /></Field>
             <Field label="กำหนดคืน" hint={`${LOAN_DAYS} วัน แก้ได้`}><ThaiDateInput className={FIELD} aria-label="กำหนดคืน" value={d.dueOn} min={d.loanedOn || undefined} max={d.loanedOn ? addDaysIso(d.loanedOn, LOAN_DAYS) : undefined} onChange={(e) => set({ dueOn: e.target.value })} /></Field>
           </div>

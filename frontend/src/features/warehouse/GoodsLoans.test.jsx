@@ -8,6 +8,7 @@ import { shortOnCancel } from '../fulfilment/GoodsReturnPage.jsx';
 import { loanProblem } from './GoodsLoanForm.jsx';
 import { dueState } from './GoodsLoans.jsx';
 import { GoodsReturnForm, returnProblem } from './GoodsReturnForm.jsx';
+import { customerDetails } from './paperParts.jsx';
 
 globalThis.React = React;
 
@@ -41,6 +42,12 @@ describe('ใบยืม and ใบรับคืน (spec 0032)', () => {
     const l = (lineNo, qtyGood) => ({ lineNo, stockModelId: 3, qtyGood, qtyAtPlace: 5 });
     expect(shortOnCancel({ lines: [l(1, 3), l(2, 2)] })).toEqual([]);
     expect(shortOnCancel({ lines: [l(1, 3), l(2, 3)] })).toMatchObject([{ stockModelId: 3, qtyGood: 6 }]);
+  });
+
+  it('prints the customer details typed over those of the งาน, and an emptied one stays empty', () => {
+    const job = { customerCode: 'C-1', address: 'ที่อยู่ตัวอย่าง', contactName: null };
+    expect(customerDetails({ address: '', contactName: 'ผู้ติดต่อตัวอย่าง' }, job)).toMatchObject({ customerCode: 'C-1', address: '', contactName: 'ผู้ติดต่อตัวอย่าง' });
+    expect(customerDetails({}, null)).toEqual({ customerCode: '', contactName: '', address: '', qtNumber: '', reference: '' });
   });
 
   it('says how long is left, and is late only from the day after the due date (AC-3)', () => {

@@ -14,11 +14,12 @@ import { useIsMobile } from '../../hooks/useIsMobile.js';
 import { cn } from '../../utils/cn.js';
 import { bangkokTodayIso } from '../../utils/format.js';
 import {
-  Choice, FIELD, Field, FormError, holderOf, itemName, JobPicker, joined, LABEL_SM, ModelPicker, NumberInput, Picked, PickDialog, PlaceSelect, qtyProblem, qtyText,
+  Choice, CustomerDetails, customerDetails, FIELD, Field, FormError, holderOf, itemName, JobPicker, joined, LABEL_SM, ModelPicker, NumberInput, Picked, PickDialog, PlaceSelect, qtyProblem, qtyText,
   sumQty, SystemBox, TextField, useClientKey, useRefreshPapers,
 } from './paperParts.jsx';
 
 const SOURCES = [['LOAN', 'ใบยืม'], ['PILE', 'กองคืน'], ['CUSTOMER', 'ลูกค้า']];
+const RETURN_DETAILS = ['customerCode', 'contactName', 'address'];
 const LOAN_REASON = 'คืนของที่ยืม';
 const PILE_NOTE = 'รับคืนจากกองคืน';
 const text = (v) => String(v ?? '').trim() || null;
@@ -68,7 +69,7 @@ function Fields({ places, start, onClose, onIssued }) {
   const today = bangkokTodayIso();
   const [picking, setPicking] = useState(null); // 'loan' | 'job' | 'model'
   const [problem, setProblem] = useState(null);
-  const blank = { loan: null, job: null, customerName: '', returnedByName: '', lines: [], note: '' };
+  const blank = { loan: null, job: null, details: {}, customerName: '', returnedByName: '', lines: [], note: '' };
   const [d, setD] = useState(() => ({ ...blank, source: 'LOAN', placeId: places[0]?.id ?? null, returnedOn: today, ...(start ? { loan: start, placeId: start.stockPlaceId, lines: loanLines(start) } : {}) }));
   const set = (patch) => { setProblem(null); setD((cur) => ({ ...cur, ...patch })); };
   const setLine = (key, patch) => { setProblem(null); setD((cur) => ({ ...cur, lines: cur.lines.map((l) => (l.key === key ? { ...l, ...patch } : l)) })); };
@@ -77,6 +78,7 @@ function Fields({ places, start, onClose, onIssued }) {
   const place = allPlaces.find((p) => p.id === d.placeId) ?? null;
   const onLoan = d.source === 'LOAN';
   const customer = d.source === 'CUSTOMER';
+  const details = customerDetails(d.details, d.job);
 
   const openLoan = useMutation({
     mutationFn: (row) => api.goodsLoans.get(row.id),
@@ -85,8 +87,8 @@ function Fields({ places, start, onClose, onIssued }) {
   });
   const issue = useMutation({
     mutationFn: () => api.goodsReturns.issue({
-      clientKey, source: d.source, loanId: onLoan ? d.loan.id : null, ticketId: customer ? d.job?.ticketId ?? null : null, customerCode: customer ? d.job?.customerCode ?? null : null,
-      customerName: customer ? text(d.customerName) : null, address: customer ? d.job?.address ?? null : null, contactName: customer ? d.job?.contactName ?? null : null,
+      clientKey, source: d.source, loanId: onLoan ? d.loan.id : null, ticketId: customer ? d.job?.ticketId ?? null : null, customerCode: customer ? text(details.customerCode) : null,
+      customerName: customer ? text(d.customerName) : null, address: customer ? text(details.address) : null, contactName: customer ? text(details.contactName) : null,
       returnedByName: onLoan ? d.loan.borrowerName : text(d.returnedByName), stockPlaceId: d.placeId, returnedOn: d.returnedOn, note: text(d.note),
       lines: d.lines.filter((l) => both(l) > 0).map((l) => ({ goodsLoanLineId: l.goodsLoanLineId ?? null, stockModelId: l.stockModelId, itemCode: null,
         description: l.stockModelId || onLoan ? null : text(l.description), qtyGood: Number(l.good || 0), qtyDamaged: Number(l.damaged || 0), reason: text(l.reason) })),
@@ -99,7 +101,7 @@ function Fields({ places, start, onClose, onIssued }) {
     setPicking(null);
     set({ lines: [...d.lines, { key: crypto.randomUUID(), stockModelId: null, itemCode: null, description: '', good: '', damaged: '0', reason: d.lines.at(-1)?.reason ?? '', ...line }] });
   };
-  const pickJob = (job) => { setPicking(null); set({ job, customerName: job.customerName ?? d.customerName, returnedByName: d.returnedByName || (job.contactName ?? '') }); };
+  const pickJob = (job) => { setPicking(null); set({ job, details: {}, customerName: job.customerName ?? d.customerName, returnedByName: d.returnedByName || (job.contactName ?? '') }); };
   // On a loan the two add up to what is out at most, so a broken piece comes off the good ones by itself.
   const setDamaged = (l) => (v) => setLine(l.key, { damaged: v, ...(l.out != null && sumQty([l.good, v]) > l.out ? { good: String(Math.max(0, sumQty([l.out, -Number(v || 0)]))) } : {}) });
 
@@ -151,6 +153,8 @@ function Fields({ places, start, onClose, onIssued }) {
               {customer ? <TextField label="ผู้ส่งคืน" maxLength={255} value={d.returnedByName} onChange={(v) => set({ returnedByName: v })} /> : null}
             </div>
           ) : null}
+
+          {customer ? <CustomerDetails values={details} fields={RETURN_DETAILS} fromJob={!!d.job && !Object.keys(d.details).length} onChange={(v) => set({ details: { ...d.details, ...v } })} /> : null}
 
           {ready ? (
             <section className="grid gap-2.5" aria-label="สินค้าที่รับคืน">
