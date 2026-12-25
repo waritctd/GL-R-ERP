@@ -30,14 +30,14 @@ record IrSupportNotice(String title, String bell, String mail) {
             return new For(customer, DealNoticeText.dealLabel(code, customerName), lines, "/tickets/" + ticketId + "?tab=ship");
         }
 
-        static For noProject(String purpose, String purposeNote, String requesterName) {
+        static For noProject(String purpose, String purposeNote, String requesterName, String docNumber) {
             String label = NoProjectOrderService.PURPOSE_LABELS.getOrDefault(purpose, purpose);
             String what = label + " · " + oneLine(purposeNote);
             List<String> lines = new ArrayList<>(List.of("สั่งเพื่อ: " + what));
             if (requesterName != null && !requesterName.isBlank()) {
                 lines.add("ผู้ขอ: " + oneLine(requesterName));
             }
-            return new For(what, "ไม่มีงาน · " + what, lines, "/my-orders");
+            return new For(what, "ไม่มีงาน · " + what, lines, "/my-orders?ir=" + docNumber);
         }
     }
 
@@ -109,7 +109,6 @@ record IrSupportNotice(String title, String bell, String mail) {
                 out.add("เพิ่ม: " + name(now) + " · " + qty(now.qty(), now.unit()));
                 continue;
             }
-            int sizeBefore = out.size();
             if (!same(old.code(), now.code())) {
                 out.add("แก้รหัสสินค้า: " + old.code() + " → " + now.code());
             }
@@ -120,7 +119,7 @@ record IrSupportNotice(String title, String bell, String mail) {
                 out.add("แก้จำนวน: " + name(now) + " · " + (same(old.unit(), now.unit()) ? number(old.qty()) : qty(old.qty(), old.unit()))
                     + " → " + qty(now.qty(), now.unit()));
             }
-            if (out.size() == sizeBefore && !(same(old.color(), now.color()) && same(old.texture(), now.texture()) && same(old.note(), now.note()))) {
+            if (!(same(old.color(), now.color()) && same(old.texture(), now.texture()) && same(old.note(), now.note()))) {
                 out.add("แก้สี ผิว หรือหมายเหตุ: " + name(now));
             }
         }

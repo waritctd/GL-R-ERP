@@ -185,7 +185,7 @@ class IrLineCodeIntegrationTest extends SplitFixtureSupport {
             List.of(new NoProjectOrderService.Line("Some Series", "60x60", new BigDecimal("2"), "แผ่น"),
                 new NoProjectOrderService.Line("Some Series", "60x60", new BigDecimal("5"), "แผ่น"))), owner).id();
         assertThat(mailer.ownAddressMails()).extracting(RecordingSalesMailer.Mail::employeeId).containsExactlyInAnyOrder(support, supportInQc);
-        assertThat(mailer.ownAddressMails().get(0).link()).isEqualTo("/my-orders");
+        assertThat(mailer.ownAddressMails().get(0).link()).isEqualTo("/my-orders?ir=" + stored.findById(ir).orElseThrow().docNumber());
         assertThat(mailer.ownAddressMails().get(0).message()).contains("สั่งเพื่อ: ", "ให้ผู้ออกแบบ", "ต้องการของ: ",
             "1. Some Series · 60x60 · 2 แผ่น\n2. Some Series · 60x60 · 5 แผ่น");
         long line = stored.findById(ir).orElseThrow().items().get(0).id();
@@ -197,6 +197,12 @@ class IrLineCodeIntegrationTest extends SplitFixtureSupport {
         });
         mailer.assertBellRecipients("IMPORT_REQUEST_REVISED", support, supportInQc); // told of the correction with no งาน too
         assertThat(stored.findById(ir).orElseThrow().items().get(1).code()).isEqualTo("Some Series"); // its look-alike is another product
+
+        // import confirms the second line's own text: nothing changed for the stock Excel, so no new bell
+        String revised = "SELECT count(*) FROM hr.notification WHERE type = 'IMPORT_REQUEST_REVISED'";
+        int before = jdbc.queryForObject(revised, Map.of(), Integer.class);
+        assertThat(codes.correct(stored.findById(ir).orElseThrow().items().get(1).id(), "Some Series", importUser)).isTrue();
+        assertThat(jdbc.queryForObject(revised, Map.of(), Integer.class)).isEqualTo(before);
     }
 
     private static List<DealLineCodeInput> input(long item, String code) {

@@ -66,6 +66,18 @@ describe('การขนส่ง (มุมมองฝ่ายขาย)', (
     expect((await screen.findAllByText('IR-TEST-001')).length).toBeGreaterThan(0);
   });
 
+  it('?ir= (a Sales Support notice) opens on ทั้งบริษัท with the search filled, and both stay changeable', async () => {
+    vi.mocked(api.myIncoming.get).mockResolvedValue({ rows: [{ ...data.rows[0], repId: 5 }, { ...data.rows[1], repId: 9 }] });
+    renderPage({ id: 5, name: 'คุณ ทดสอบ', role: 'sales' }, '/?ir=IR-TEST-002');
+    expect((await screen.findAllByText('IR-TEST-002')).length).toBeGreaterThan(0);
+    expect(screen.queryByText('IR-TEST-001')).toBeNull();
+    expect(screen.getByTestId('orders-search').value).toBe('IR-TEST-002');
+    fireEvent.change(screen.getByTestId('orders-search'), { target: { value: '' } });
+    expect(screen.getAllByText('IR-TEST-001').length).toBeGreaterThan(0);
+    fireEvent.click(screen.getByTestId('orders-scope-mine'));
+    expect(screen.queryByText('IR-TEST-002')).toBeNull();
+  });
+
   it('from the desktop breakpoint the create form is a side panel beside the list, not a sheet', async () => {
     const original = window.matchMedia;
     window.matchMedia = (query) => ({ matches: query.includes('min-width: 1041px'), media: query, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} });
