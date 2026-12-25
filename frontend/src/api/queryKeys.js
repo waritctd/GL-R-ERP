@@ -166,7 +166,7 @@ export const queryKeys = {
   // the boards too.
   // spec 0035: the board of one quarter keys on it; with no quarter the key is the old one, so invalidation by prefix still hits.
   salesBoardMyWork: (quarter) => (quarter ? ['tickets', 'salesBoard', 'myWork', quarter] : ['tickets', 'salesBoard', 'myWork']),
-  salesBoardTeam: () => ['tickets', 'salesBoard', 'team'],
+  salesBoardTeam: (quarter) => (quarter ? ['tickets', 'salesBoard', 'team', quarter] : ['tickets', 'salesBoard', 'team']),
   salesBoardTeamBoard: (quarter) => (quarter ? ['tickets', 'salesBoard', 'teamBoard', quarter] : ['tickets', 'salesBoard', 'teamBoard']),
   salesBoardWeeklyReport: (week, ownerId) => ['tickets', 'salesBoard', 'weeklyReport', week ?? null, ownerId ?? null],
   // The Express upload's last summary + the owner switch; read by the account landing card, the page and the nav.

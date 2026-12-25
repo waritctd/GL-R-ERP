@@ -94,7 +94,7 @@ import {
 } from '../data/demoPayroll.js';
 import { baseContribution, countsTowardBase } from '../features/commissions/commissionRecord.js';
 import { mockActivityLog, mockHolidayRows, rebaseDealDates, seedMockFill } from './mockSeedFill.js';
-import { quarterRange as mockQuarterRange } from '../utils/quarter.js';
+import { quarterRange as mockQuarterRange, shiftQuarter as mockShiftQuarter } from '../utils/quarter.js';
 import { SNAPSHOT_WITH_NOW } from '../test/fixtures/salesAnalyticsSnapshot.js';
 import { ERP_INSIGHT } from '../test/fixtures/salesAnalyticsErp.js';
 import { PEOPLE_FIXTURE } from '../features/insights/peopleInsightsFixture.js';
@@ -11949,6 +11949,26 @@ function mockBoardQuarter(rows, quarter) {
   };
 }
 
+/** SalesBoardService#quarterStats: งาน that ended delivered / closed, or lost / cancelled, in the quarter and the one before. */
+function mockQuarterStats(quarter) {
+  if (!quarter) return null;
+  const previousQuarter = mockShiftQuarter(quarter, -1);
+  const ended = db.tickets.map((t) => ({ t, on: mockFinishedOn(t) })).filter((x) => x.on != null);
+  const count = (key, lost) => {
+    const { from, to } = mockQuarterRange(key);
+    const rows = ended.filter((x) => x.on >= from && x.on <= to
+      && ['CLOSED_LOST', 'CANCELLED'].includes(x.t.lifecycle ?? 'ACTIVE') === lost);
+    return {
+      count: rows.filter((x) => x.t.childKind !== 'ADD_ON').length,
+      value: round2(rows.reduce((sum, x) => sum + Number(x.t.estimatedValue ?? 0), 0)),
+    };
+  };
+  return {
+    quarter, delivered: count(quarter, false), lost: count(quarter, true),
+    previousQuarter, previousDelivered: count(previousQuarter, false), previousLost: count(previousQuarter, true),
+  };
+}
+
 /** FinishedRule#ofProject: the latest finished date of the counted orders, or null while any is still work to do. */
 function mockProjectFinishedOn(counted) {
   const days = counted.map((x) => x.finishedOn ?? null);
@@ -19248,10 +19268,12 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       const { rows, olderFinished } = mockBoardQuarter(mockBoardDeals(), quarter);
       return delay({ board: mockWithPaymentDue(rows), quietDays: MOCK_QUIET_DAYS, olderFinished });
     },
-    async teamOverview() {
+    // SalesBoardService#teamOverview(actor, quarter): with `quarter` the rep rows and the quiet list count that
+    // quarter's board rows only, and `quarterStats` is filled (spec 0035).
+    async teamOverview({ quarter } = {}) {
       const user = requireSession();
       if (!['sales_manager', 'ceo'].includes(user.role)) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
-      const deals = mockBoardDeals();
+      const deals = mockBoardQuarter(mockBoardDeals(), quarter).rows;
       const byRep = new Map();
       for (const d of deals) {
         const row = byRep.get(d.ownerId) ?? {
@@ -19322,6 +19344,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       return delay({
         reps, stale: mockRankFollowUp(deals, returning, 20), quietDays: MOCK_QUIET_DAYS, teamVisitsThisWeek,
         cash: mockCashForMonth(null, month),
+        quarterStats: mockQuarterStats(quarter),
       });
     },
     // Mirrors PipelineImportController / PipelineImportService (salesboard/pipelineimport/). SHAPE ONLY: the mock does

@@ -157,6 +157,26 @@ public class SalesBoardRepository {
         return fold(jdbc.query(RETURNING_SELECT + " ORDER BY last_touched_at, t.ticket_id", params(), this::map), null, true);
     }
 
+    /** One order that finished (FinishedRule): how it ended, and its board value. */
+    public record FinishedOrder(java.time.LocalDate finishedOn, boolean lost, boolean addOn, BigDecimal value, String currency) {}
+
+    /**
+     * Every rep's orders that finished from {@code from} up to (not including) {@code to}, for the team overview's
+     * quarter figures (spec 0035). Only for sales_manager/ceo, like {@link #activeDealsAllReps}. {@code lost} is true
+     * for a lost or cancelled order; the others ended delivered or closed.
+     */
+    public List<FinishedOrder> finishedAllReps(java.time.LocalDate from, java.time.LocalDate to) {
+        String finished = th.co.glr.hr.ticket.FinishedRule.finishedOnSql("t");
+        return jdbc.query(ROW_SELECT + " WHERE " + finished + " >= :finishedFrom AND " + finished + " < :finishedTo",
+            params().addValue("finishedFrom", from, java.sql.Types.DATE).addValue("finishedTo", to, java.sql.Types.DATE),
+            (rs, n) -> {
+                Row row = map(rs, n);
+                return new FinishedOrder(row.deal().finishedOn(),
+                    "CLOSED_LOST".equals(row.lifecycle()) || "CANCELLED".equals(row.lifecycle()),
+                    row.isAddOn(), row.deal().value(), row.deal().currency());
+            });
+    }
+
     /** The bind parameters every board read needs: the value statuses, the quiet threshold, and the Asia/Bangkok
      * "today" QuietRule#returningSql compares the return date with. */
     private org.springframework.jdbc.core.namedparam.MapSqlParameterSource params() {
