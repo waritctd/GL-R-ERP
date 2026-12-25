@@ -16,6 +16,8 @@ import { Modal } from '../../components/common/Modal.jsx';
 import { Skeleton } from '../../components/common/Skeleton.jsx';
 import { ThaiDateInput } from '../../components/common/ThaiDateInput.jsx';
 import { PhoneChips } from '../../components/common/phone.jsx';
+import { QuarterStepper } from '../../components/common/QuarterStepper.jsx';
+import { currentQuarter, quarterOf, quarterRange } from '../../utils/quarter.js';
 import { StatePanel } from '../../components/common/StatePanel.jsx';
 import { OverflowMenu } from '../../components/common/OverflowMenu.jsx';
 import { bangkokTodayIso, formatThaiDate } from '../../utils/format.js';
@@ -43,6 +45,20 @@ const COLUMNS = [['date', 'วันที่ส่งสินค้า'], ['cu
 // sized itself to each row's buttons and moved every column after it (rows with no button, imported rows).
 const GRID = 'grid-cols-[minmax(0,15fr)_minmax(0,19fr)_minmax(0,14fr)_minmax(0,19fr)_minmax(0,12fr)_minmax(0,21fr)]';
 const shortDate = (iso) => formatThaiDate(iso).replace(/ \d{4}$/, '');
+// spec 0035: the desk opens on what is not delivered, in these groups; delivered rows are one line, opened by quarter.
+const QUEUE_GROUPS = [['LATE', 'เลยคิวส่ง'], ['WEEK', 'สัปดาห์นี้'], ['NEXT', 'ถัดไป'], ['NO_INVOICE', 'รอใบกำกับ']];
+/** The Sunday that ends the Monday to Sunday week of an ISO day. */
+function weekEnd(iso) {
+  const day = new Date(`${iso}T00:00:00Z`);
+  day.setUTCDate(day.getUTCDate() + ((7 - day.getUTCDay()) % 7));
+  return day.toISOString().slice(0, 10);
+}
+export function queueGroupOf(item, today) {
+  if (!item.round.invoiceNumber) return 'NO_INVOICE';
+  if (!item.day) return 'NEXT';
+  if (item.day < today) return 'LATE';
+  return item.day <= weekEnd(today) ? 'WEEK' : 'NEXT';
+}
 const NO_INVOICE = 'รอออกเอกสาร - ใบกำกับภาษี';
 
 /** What a row says under its day: where the goods are in the queue, or how a delivery was recorded. */
@@ -125,11 +141,12 @@ export function WarehouseHome({ readOnly = false, canIssue = false, userId = nul
   const queryClient = useQueryClient();
   const statuses = useShipStatuses();
   const [params, setParams] = useSearchParams();
-  const view = VIEWS.includes(params.get('view')) ? params.get('view') : 'ALL';
+  const q = params.get('q') ?? '';
+  // No view in the address: the queue (what is not delivered). A search with no view reads every row.
+  const view = VIEWS.includes(params.get('view')) ? params.get('view') : q ? 'ALL' : 'QUEUE';
   const sort = SORTS.includes(params.get('sort')) ? params.get('sort') : 'date';
   const dir = params.get('dir') === 'asc' ? 'asc' : 'desc';
   const page = Math.max(0, Number(params.get('page')) || 0);
-  const q = params.get('q') ?? '';
   const docType = params.get('type') === 'GI' ? 'GI' : 'ALL'; // เอกสาร filter: ใบจ่ายสินค้า turns the table into the history of every ใบจ่าย
   const from = params.get('from') ?? '';
   const to = params.get('to') ?? '';
@@ -148,7 +165,7 @@ export function WarehouseHome({ readOnly = false, canIssue = false, userId = nul
   const [giView, setGiView] = useState(null); // the id of the ใบจ่ายสินค้า being read
   const setFilters = useCallback((patch) => setParams((cur) => {
     const next = new URLSearchParams(cur);
-    Object.entries(patch).forEach(([k, v]) => { if (v && !(k === 'type' && v === 'ALL') && !(k === 'view' && v === 'ALL') && !(k === 'sort' && v === 'date') && !(k === 'dir' && v === 'desc') && !(k === 'page' && !Number(v))) next.set(k, v); else next.delete(k); });
+    Object.entries(patch).forEach(([k, v]) => { if (v && !(k === 'type' && v === 'ALL') && !(k === 'sort' && v === 'date') && !(k === 'dir' && v === 'desc') && !(k === 'page' && !Number(v))) next.set(k, v); else next.delete(k); });
     return next;
   }, { replace: true }), [setParams]);
   // The box follows the address when it changes from outside (a bell link opened while already on this screen); what the box
@@ -161,7 +178,9 @@ export function WarehouseHome({ readOnly = false, canIssue = false, userId = nul
     const timer = setTimeout(() => { if (search.trim() !== q) { pushedQ.current = search.trim(); setFilters({ q: search.trim(), page: '' }); } }, 300);
     return () => clearTimeout(timer);
   }, [search, q, setFilters]);
-  const filters = { view, q, from, to, sort, dir, page, size: SIZE };
+  // A search in ส่งสินค้าแล้ว reads every period, so the quarter's dates are left out while there is one.
+  const searchingDelivered = view === 'DELIVERED' && Boolean(q);
+  const filters = { view, q, from: searchingDelivered ? '' : from, to: searchingDelivered ? '' : to, sort, dir, page, size: SIZE };
   const query = useQuery({
     queryKey: queryKeys.deliveryTripsOutbound(filters),
     queryFn: () => api.deliveryTrips.outbound(filters),
@@ -326,12 +345,34 @@ export function WarehouseHome({ readOnly = false, canIssue = false, userId = nul
     );
   };
 
-  const chipItems = [['ALL', 'ทั้งหมด', counts.all], ['QUEUE', 'รอออกใบกำกับภาษี / อยู่ในคิวรอส่ง', counts.queue], ['DELIVERED', 'ส่งสินค้าแล้ว', counts.delivered]].map(([id, label, n]) => ({ id, label: `${label} ${n}` }));
+  const chipItems = [['QUEUE', 'รอออกใบกำกับภาษี / อยู่ในคิวรอส่ง', counts.queue], ['DELIVERED', 'ส่งสินค้าแล้ว', counts.delivered], ['ALL', 'ทั้งหมด', counts.all]].map(([id, label, n]) => ({ id, label: `${label} ${n}` }));
   const setDay = (key, value) => setFilters({ [key]: value, page: '' });
+  // ส่งสินค้าแล้ว is read one quarter at a time: the stepper writes the same from / to the date boxes hold.
+  const setQuarter = (quarter) => { const r = quarterRange(quarter); setFilters({ view: 'DELIVERED', from: r.from, to: r.to, page: '' }); };
+  const deliveredQuarter = from && to && quarterRange(quarterOf(from))?.from === from && quarterRange(quarterOf(from))?.to === to ? quarterOf(from) : null;
+  // Opening ส่งสินค้าแล้ว with no dates starts on this quarter; leaving it drops the quarter's dates again.
+  const pickView = (v) => {
+    if (v === 'DELIVERED' && !from && !to) setQuarter(currentQuarter());
+    else setFilters({ view: v, type: '', page: '', ...(v !== 'DELIVERED' && deliveredQuarter ? { from: '', to: '' } : {}) });
+  };
+  // The queue in its groups, when it is in its own order (by day) and not a search result.
+  const grouped = view === 'QUEUE' && sort === 'date' && !q;
+  const listed = grouped
+    ? QUEUE_GROUPS.flatMap(([key, label]) => {
+      const rows = items.filter((item) => queueGroupOf(item, today) === key);
+      return rows.length ? [{ header: key, label, count: rows.length }, ...rows] : [];
+    })
+    : items;
+  const groupHeader = (g) => (
+    <li key={`group-${g.header}`} data-testid={`queue-group-${g.header}`}
+      className={cn('flex items-center gap-2 bg-surface-subtle px-4 py-1.5 text-xs font-extrabold mobile:px-3.5', g.header === 'LATE' ? 'text-danger' : 'text-text-secondary')}>
+      <span>{g.label}</span><span className="font-bold tabular-nums text-text-muted">{g.count}</span>
+    </li>
+  );
 
   return (
     <div className="grid min-w-0 gap-3" data-testid="warehouse-home">
-      {docType === 'GI' ? null : <CountCards counts={counts} view={view} onPick={(v) => setFilters({ view: v, page: '' })} />}
+      {docType === 'GI' ? null : <CountCards counts={counts} view={view} onPick={pickView} />}
       <div className="grid min-w-0 gap-2.5 rounded-md border border-border bg-surface p-3" data-testid="out-filters">
         <div className="flex flex-wrap items-center gap-2 mobile:grid">
           <input type="search" aria-label="ค้นหาส่งของออก" placeholder="ค้นหาลูกค้า / เลขที่ใบกำกับ / เลขที่เอกสาร / หมายเหตุ" maxLength={100}
@@ -341,7 +382,7 @@ export function WarehouseHome({ readOnly = false, canIssue = false, userId = nul
             <span className="text-sm font-semibold text-text-muted">ประเภทเอกสาร:</span>
             <PhoneChips label="ประเภทเอกสาร" value={docType} onChange={(v) => setFilters({ type: v, page: '' })} items={[{ id: 'ALL', label: 'ทุกประเภท' }, { id: 'GI', label: 'ใบจ่ายสินค้า' }]} scroll className="min-w-0 max-w-full" />
           </div>
-          {docType === 'GI' ? null : <PhoneChips label="มุมมองส่งของออก" value={view} onChange={(v) => setFilters({ view: v, type: '', page: '' })} items={chipItems} scroll className="min-w-0 max-w-full" />}
+          {docType === 'GI' ? null : <PhoneChips label="มุมมองส่งของออก" value={view} onChange={pickView} items={chipItems} scroll className="min-w-0 max-w-full" />}
           <div className="flex flex-wrap items-center gap-1.5 mobile:grid mobile:grid-cols-[1fr_1fr_auto]">
             <span className="text-sm font-semibold mobile:col-span-3">{docType === 'GI' ? 'วันที่ออกใบ' : 'วันที่ส่ง'}</span>
             <ThaiDateInput aria-label={docType === 'GI' ? 'วันที่ออกใบ ตั้งแต่' : 'วันที่ส่ง ตั้งแต่'} className={FIELD} wrapperClassName="w-40 mobile:w-full" value={from} max={to || undefined} onChange={(e) => setDay('from', e.target.value)} />
@@ -374,7 +415,13 @@ export function WarehouseHome({ readOnly = false, canIssue = false, userId = nul
             </button>
           ) : <span key={label} className={label === 'การทำงานต่อ' ? 'text-right' : undefined}>{label}</span>)}
         </div>
-        {items.length ? <ul className="m-0 list-none divide-y divide-border-subtle p-0">{items.map(row)}</ul> : (
+        {view === 'DELIVERED' ? (
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-0 border-b border-solid border-border-subtle px-4 py-2 mobile:px-3.5" data-testid="out-delivered-quarter">
+            <QuarterStepper value={deliveredQuarter ?? currentQuarter()} onChange={setQuarter} max={currentQuarter()} />
+            <small className="text-text-muted">{q ? 'กำลังค้นหาทุกช่วงเวลา' : deliveredQuarter ? 'ส่งสินค้าแล้วในไตรมาสนี้' : 'กำลังดูตามวันที่ที่เลือก'}</small>
+          </div>
+        ) : null}
+        {items.length ? <ul className="m-0 list-none divide-y divide-border-subtle p-0">{listed.map((entry) => (entry.header ? groupHeader(entry) : row(entry)))}</ul> : (
           <div className="grid justify-items-center gap-2 px-4 py-4" data-testid="out-empty">
             <p className="m-0 text-sm text-text-muted">{filtered ? 'ไม่พบรายการที่ตรงกับตัวกรอง' : 'ยังไม่มีรายการ'}</p>
             {filtered ? <Button type="button" variant="secondary" className={BTN} data-testid="out-clear-filters" onClick={clearFilters}>ล้างตัวกรอง</Button> : null}
@@ -390,6 +437,13 @@ export function WarehouseHome({ readOnly = false, canIssue = false, userId = nul
             </span>
           ) : null}
         </div>
+        {view === 'QUEUE' && counts.delivered > 0 ? (
+          <button type="button" data-testid="out-delivered-line" onClick={() => setQuarter(currentQuarter())}
+            className="flex min-h-11 w-full cursor-pointer items-center justify-between gap-3 border-0 border-t border-dashed border-border bg-transparent px-4 text-left font-[inherit] text-sm font-bold text-text-secondary hover:bg-surface-hover mobile:px-3.5">
+            <span>{`ส่งสินค้าแล้ว ${counts.delivered} รายการ · เปิดดูตามไตรมาส`}</span>
+            <Icon name="chevronRight" size={14} />
+          </button>
+        ) : null}
       </section>
       )}
 

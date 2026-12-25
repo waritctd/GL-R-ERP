@@ -55,15 +55,19 @@ describe('ShippingPage', () => {
     expect(screen.getByRole('tab', { name: /ส่งของออก/ }).textContent).toContain('1');
     expect(screen.getByRole('tab', { name: /รอบการจัดส่ง/ })).toBeTruthy();
     expect(screen.queryByTestId('leg-readonly-note')).toBeNull();
-    // Request #141: one list on ทั้งหมด; the chips carry the counts, a no-invoice row says so, a delivered row says who recorded it.
+    // Request #141: the chips carry the counts, a no-invoice row says so, a delivered row says who recorded it.
+    // spec 0035: the desk opens on the queue, in its groups, and the delivered rows are one line opened by quarter.
     expect(screen.getByRole('button', { name: 'รอออกใบกำกับภาษี / อยู่ในคิวรอส่ง 2' })).toBeTruthy();
     expect(screen.getByTestId('row-status-5').textContent).toBe('รอออกเอกสาร - ใบกำกับภาษี');
-    expect(screen.getByTestId('row-how-7').textContent).toContain('ผู้จัดการ ทดสอบ');
-    expect(screen.getByTestId('out-card-ALL').getAttribute('aria-pressed')).toBe('true');
-    fireEvent.click(screen.getByTestId('out-card-DELIVERED'));
-    expect(await screen.findByTestId('out-card-DELIVERED')).toBeTruthy();
+    expect(screen.getByTestId('out-card-QUEUE').getAttribute('aria-pressed')).toBe('true');
+    expect(screen.getByTestId('queue-group-NO_INVOICE').textContent).toBe('รอใบกำกับ2');
+    expect(screen.queryByTestId('desk-row-7')).toBeNull();
+    fireEvent.click(screen.getByTestId('out-delivered-line'));
     await screen.findByTestId('desk-row-7');
+    expect(screen.getByTestId('row-how-7').textContent).toContain('ผู้จัดการ ทดสอบ');
     expect(screen.queryByTestId('desk-row-5')).toBeNull();
+    expect(screen.getByTestId('out-delivered-quarter')).toBeTruthy();
+    expect(vi.mocked(api.deliveryTrips.outbound).mock.calls.at(-1)[0]).toMatchObject({ view: 'DELIVERED', from: expect.stringMatching(/-01$/) });
     fireEvent.click(screen.getByTestId('out-card-QUEUE'));
     expect(await screen.findByTestId('view-trip-6')).toBeTruthy();
     expect(screen.getByText('รอบ 28 พ.ย. เช้า')).toBeTruthy();
@@ -77,7 +81,7 @@ describe('ShippingPage', () => {
     show({ id: 2, role: 'warehouse', canPlanDeliveries: true });
     vi.mocked(api.deliveryTrips.outbound).mockImplementation(async ({ view }) => ({ ...outbound(view), total: 120 }));
     await screen.findByTestId('status-menu-5');
-    fireEvent.click(screen.getByTestId('out-card-QUEUE')); // a new view fetches again
+    fireEvent.click(screen.getByTestId('out-card-ALL')); // a new view fetches again
     await vi.waitFor(() => expect(screen.getByTestId('out-total').textContent).toContain('120'));
     expect(screen.getByTestId('out-next')).toBeTruthy();
   });
