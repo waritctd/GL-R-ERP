@@ -12,7 +12,7 @@
 import { bangkokTodayIso } from '../../utils/format.js';
 import { newItemClientId, rowFromServerItem } from './QuotationItemRow.jsx';
 import {
-  DEPOSIT_PERCENT_PRESETS, LINE_TYPE_ADJUSTMENT, lineTypeOf, locationGroupsFromItems, priceModeForLanguage,
+  DEPOSIT_PERCENT_PRESETS, LINE_TYPE_ADJUSTMENT, lineTypeOf, locationGroupsFromItems, plainNoteKinds, plainPaidInFull, priceModeForLanguage,
   rowPriceMode, rowsWithPricesCleared,
 } from './quotationMeta.js';
 
@@ -31,6 +31,10 @@ export function editorStateFromQuotation(quotation) {
   // V192.5: each row is read in the mode IT was priced in (the document's, or on a mixed document
   // the row's own) — that is what recovers a ราคาสุทธิ row's typed net.
   const rows = (quotation.items ?? []).map((item) => rowFromServerItem(item, rowPriceMode(priceMode, item)));
+  // #155: a ค่าขนส่ง / ค่าตัด document is stored at 100% by its types, not by the rep, so the deposit field starts blank:
+  // a tile row added later must not inherit it.
+  const depositPercent = plainPaidInFull(plainNoteKinds(quotation.items, quotation.documentLanguage))
+    ? null : quotation.depositPercent;
   const { groups, items } = locationGroupsFromItems(rows.filter((row) => lineTypeOf(row) !== LINE_TYPE_ADJUSTMENT));
   return {
     groups,
@@ -40,8 +44,8 @@ export function editorStateFromQuotation(quotation) {
     terms: {
       unitCode: quotation.unitCode ?? '',
       offerDate: quotation.offerDate ?? bangkokTodayIso(),
-      depositPercent: quotation.depositPercent ?? '',
-      depositPercentCustom: quotation.depositPercent != null && !DEPOSIT_PERCENT_PRESETS.includes(quotation.depositPercent),
+      depositPercent: depositPercent ?? '',
+      depositPercentCustom: depositPercent != null && !DEPOSIT_PERCENT_PRESETS.includes(depositPercent),
       // Item 4 ("ไม่รับมัดจำ", V181) — depositPercent === 0 is the ONE signal the server stores
       // (see WastageCalculator's own comment); a null/other percentage is never "no deposit".
       noDeposit: quotation.depositPercent === 0,

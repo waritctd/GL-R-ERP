@@ -1774,7 +1774,7 @@ export const PLAIN_NOTES_MAX = 8;
 export function plainNoteLines(kinds, { typedNotes = '', validityDays = 30, validityUntilText = null } = {}) {
   const fixed = kinds.flatMap((code) => PLAIN_KIND_NOTES[code] ?? []);
   const typed = kinds.includes('OTHER')
-    ? String(typedNotes ?? '').split(/\r\n|\r|\n/).map((line) => line.trim().replace(/^\d{1,2}[.)](?!\d)\s*/, '')).filter(Boolean)
+    ? String(typedNotes ?? '').split(/\r\n|\r|\n/).map((line) => line.trim().replace(/^\d{1,2}[.)](?![\d-])\s*/, '')).filter(Boolean)
     : [];
   const validity = validityUntilText
     ? `กำหนดยืนยันราคา : ถึงวันที่ ${validityUntilText}`

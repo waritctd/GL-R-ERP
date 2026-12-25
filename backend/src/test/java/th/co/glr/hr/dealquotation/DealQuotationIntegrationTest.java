@@ -576,10 +576,10 @@ class DealQuotationIntegrationTest extends AbstractPostgresIntegrationTest {
     @Test
     void plainKinds_other_printsOnlyTheTypedNotes_upToEight() throws Exception {
         UpsertDealQuotationRequest other = withDepositAndTerm(upsertRequest(List.of(plainRow("OTHER"))), 50, null, null, null);
-        DealQuotationDto created = quotationService.create(ticketId, withNotes(other, "1. ชำระก่อนส่ง\n\n2.5 ตันต่อเที่ยว"), salesActor);
+        DealQuotationDto created = quotationService.create(ticketId, withNotes(other, "1. ชำระก่อนส่ง\n\n2.5 ตันต่อเที่ยว\n50.- ต่อแผ่น"), salesActor);
 
         assertThat(created.depositPercent()).isEqualTo(50);
-        assertThat(printedNotes(created)).containsExactly("1.ชำระก่อนส่ง", "2.2.5 ตันต่อเที่ยว");
+        assertThat(printedNotes(created)).containsExactly("1.ชำระก่อนส่ง", "2.2.5 ตันต่อเที่ยว", "3.50.- ต่อแผ่น");
 
         DealQuotationDto blank = quotationService.update(created.id(), withNotes(other, " "), salesActor);
         assertThat(printedNotes(blank)).containsExactly("");

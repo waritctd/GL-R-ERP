@@ -96,10 +96,11 @@ final class PlainKindNotes {
         return numbered;
     }
 
-    /** One note per non-blank line. A number the rep typed ("1. ") is dropped, because the document numbers them itself. */
+    /** One note per non-blank line. A number the rep typed ("1. ") is dropped, because the document numbers them
+     * itself; a price ("50.-") or a decimal is not such a number. */
     private static List<String> typed(String text) {
         return text == null ? List.of() : text.lines()
-            .map(line -> line.strip().replaceFirst("^\\d{1,2}[.)](?!\\d)\\s*", ""))
+            .map(line -> line.strip().replaceFirst("^\\d{1,2}[.)](?![\\d-])\\s*", ""))
             .filter(line -> !line.isBlank())
             .toList();
     }

@@ -256,7 +256,7 @@ describe('PLAIN and ส่วนลดพิเศษ rows', () => {
 
   it('ค่าขนส่ง alone fixes the payment at 100% and shows the printed notes; อื่นๆ brings the deposit back (#155)', async () => {
     const plain = { id: 71, lineType: 'PLAIN', plainKind: 'FREIGHT', descriptionLine: 'ค่าขนส่ง', quantity: 1, unit: 'งาน', unitPrice: 3500, discountPct: 0 };
-    api.dealQuotations.get.mockResolvedValue({ quotation: draft({ priceMode: 'NET', depositPercent: 50, remainderMode: 'CREDIT', creditDays: 30, items: [plain] }) });
+    api.dealQuotations.get.mockResolvedValue({ quotation: draft({ priceMode: 'NET', depositPercent: 100, customerNotes: 'ภายใน', items: [plain] }) });
     renderEditor('/quotations/5');
 
     expect(await screen.findByText('ชำระ 100% ก่อนดำเนินการจัดส่ง')).toBeTruthy();
@@ -272,6 +272,8 @@ describe('PLAIN and ส่วนลดพิเศษ rows', () => {
 
     fireEvent.change(document.getElementById('plain-kind-0'), { target: { value: 'OTHER' } });
     expect(screen.getByRole('checkbox', { name: /ไม่รับมัดจำ/ })).toBeTruthy();
+    expect(document.getElementById('depositPercent')).toBeNull(); // the fixed 100% does not stay as the rep's own choice
+    expect(screen.getByText(/ตอนนี้จะพิมพ์ในใบเสนอราคาให้ลูกค้าเห็น/)).toBeTruthy(); // the internal remark is about to print
     const notes = screen.getByLabelText('หมายเหตุในใบเสนอราคา');
     fireEvent.change(notes, { target: { value: Array.from({ length: 9 }, (_, i) => `ข้อความ ${i}`).join('\n') } });
     expect(screen.getByRole('button', { name: 'บันทึกร่าง' }).disabled).toBe(true);

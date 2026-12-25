@@ -661,6 +661,14 @@ export function QuotationEditorPage({ user, showToast }) {
     () => (noteKinds.length ? plainNoteLines(noteKinds, { typedNotes: terms.customerNotes }).length : null),
     [noteKinds, terms.customerNotes],
   );
+  // หมายเหตุเพิ่มเติม was not printed until an อื่นๆ type joined: remember the text it held, so the box can say it now prints.
+  const typesNotes = noteKinds.includes('OTHER');
+  const [typedNotesFrom, setTypedNotesFrom] = useState({ typesNotes: false, carried: '' });
+  if (typesNotes !== typedNotesFrom.typesNotes) {
+    const alreadyPrinted = plainNoteKinds(quotation?.items, quotation?.documentLanguage).includes('OTHER');
+    setTypedNotesFrom({ typesNotes, carried: typesNotes && !alreadyPrinted ? terms.customerNotes.trim() : '' });
+  }
+  const carriedNotesPrint = typesNotes && typedNotesFrom.carried !== '' && terms.customerNotes.trim() === typedNotesFrom.carried;
   const depositZeroError = !terms.noDeposit && terms.depositPercentCustom
     && terms.depositPercent !== '' && Number(terms.depositPercent) === 0
     ? 'ถ้าไม่รับมัดจำ ให้ติ๊ก “ไม่รับมัดจำ” แทนการพิมพ์ 0'
@@ -3339,7 +3347,6 @@ export function QuotationEditorPage({ user, showToast }) {
     </FormField>
   );
   const fixedKindsLabel = plainFixedKindsLabel(noteKinds);
-  const typesNotes = noteKinds.includes('OTHER');
   // The notes as they will print, whenever a fixed set is among them.
   const fixedNotesField = fixedKindsLabel ? (
     <FormField label="หมายเหตุในใบเสนอราคา">
@@ -3369,6 +3376,9 @@ export function QuotationEditorPage({ user, showToast }) {
         value={terms.customerNotes}
         onChange={(e) => { setTerms((t) => ({ ...t, customerNotes: e.target.value })); setDirty(true); }}
       />
+      {carriedNotesPrint ? (
+        <p role="status" className="m-0 text-xs font-bold text-warning">ข้อความนี้เดิมเห็นเฉพาะในระบบ ตอนนี้จะพิมพ์ในใบเสนอราคาให้ลูกค้าเห็น</p>
+      ) : null}
     </FormField>
   );
   const saveDraftButton = (

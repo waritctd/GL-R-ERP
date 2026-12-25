@@ -201,7 +201,7 @@ public final class DealQuotationRequests {
         /** V251 -- optional note printed in parentheses after this item's import lead time; trimmed, blank = null. */
         @Size(max = 200) String leadTimeNote,
         /** #155 -- PLAIN rows only: "FREIGHT" | "CUTTING" | "OTHER", which decides the หมายเหตุ a Thai document with no
-         * tile row prints (DealQuotationRenderAdapter#kindRemarkLines). Null on every older row: notes print as before. */
+         * tile row prints (PlainKindNotes). Null on every older row: notes print as before. */
         @Pattern(regexp = "FREIGHT|CUTTING|OTHER", message = "ประเภทรายการต้องเป็น FREIGHT, CUTTING หรือ OTHER")
         String plainKind
     ) {
