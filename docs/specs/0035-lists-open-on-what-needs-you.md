@@ -132,7 +132,7 @@ Recorded as each slice is built, in "RQ2 notes" below.
 - [x] 4. ใบเสนอราคา → AC-9
 - [x] 5. ส่งของออก → AC-10
 - [x] 6. แจ้งเตือน → AC-11
-- [ ] 7. HR request lists → AC-12
+- [x] 7. HR request lists → AC-12
 
 Each slice: mock API twin, API digests, lint, targeted tests, a check in the running app on desktop and phone width, a code review at medium effort, then one commit.
 
@@ -180,3 +180,13 @@ Screen only. No API or database change. The rule lives in `frontend/src/componen
 - **แจ้งให้ทราบ is grouped per งาน.** The newest notice of a งาน is the row. "อีก n เรื่อง" opens the rest. A notice with no งาน stands alone.
 - **Filing after 14 days. Please confirm.** A แจ้งให้ทราบ notice that has been opened and is older than 14 days moves under one line, "เก่ากว่า 14 วัน n เรื่อง", which opens them. Nothing is deleted and nothing is marked read. An unread notice is never filed, however old. The 14 is `NOTICE_FILE_AFTER_DAYS`.
 - The self service page (employee, HR) uses the same three parts and keeps its "อ่านทั้งหมด" button.
+
+### Slice 7, HR request lists (AC-12)
+
+Screen only. No API or database change. The shared piece is `frontend/src/components/common/DecisionGroups.jsx`, used by คำขอแก้ไขข้อมูล, OT, แก้ไขเวลา and เงินสวัสดิการ.
+
+- **รอตัดสิน on top, ตัดสินแล้ว below.** Each decided month is one line ("ธันวาคม 2569 · 15 รายการ") that opens. Months are closed when the page opens, newest first.
+- **What counts as รอตัดสิน.** คำขอแก้ไขข้อมูล: `pending`. แก้ไขเวลา: `SUBMITTED`. OT and เงินสวัสดิการ: `SUBMITTED` or `MANAGER_APPROVED`. Everything else, cancelled included, is ตัดสินแล้ว.
+- **Which month.** The Bangkok month of the newest decision date the row carries (CEO approval, review, manager approval), else the day it was asked, else the work day. A cancelled request has no decision date, so it files under the month it was asked.
+- **A chosen status turns the grouping off** and shows the plain list, so the status filter still works as before. The date range and period filters of OT and เงินสวัสดิการ still decide which rows are loaded, so the months you see stay inside that range.
+- The phone list of คำขอแก้ไขข้อมูล already split รออนุมัติ from the rest, so it was left as it is.

@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../../api/index.js';
 import { queryKeys } from '../../api/queryKeys.js';
 import { Button } from '../../components/common/Button.jsx';
+import { useDecisionGroups } from '../../components/common/DecisionGroups.jsx';
 import { CollapsibleSection } from '../../components/common/CollapsibleSection.jsx';
 import { ConfirmDialog } from '../../components/common/ConfirmDialog.jsx';
 import { EmptyState } from '../../components/common/EmptyState.jsx';
@@ -65,6 +66,8 @@ export function AttendanceCorrectionPanel({ user, showToast, mine = false }) {
     refetchOnWindowFocus: true,
   });
   const requests = useMemo(() => requestsQuery.data ?? [], [requestsQuery.data]);
+  // spec 0035: รอตัดสิน on top, the decided requests one line per month. A chosen status shows the plain list.
+  const groupRequests = useDecisionGroups(requests, { isPending: (request) => request.status === 'SUBMITTED', enabled: !statusFilter });
   const loading = requestsQuery.isLoading || requestsQuery.isFetching;
 
   function invalidateAttendanceCorrection() {
@@ -224,7 +227,7 @@ export function AttendanceCorrectionPanel({ user, showToast, mine = false }) {
             title="ยังไม่มีคำขอแก้ไขเวลา"
             description={isCeo ? 'ยังไม่มีคำขอที่ต้องพิจารณา' : 'กดปุ่ม "ขอแก้ไขเวลา" ด้านบนเพื่อยื่นคำขอ'}
           />
-        ) : requests.map((request) => {
+        ) : groupRequests((request) => {
           const status = statusInfo(request.status);
           const canReview = request.canReview;
           const canCancel = request.status === 'SUBMITTED' && Number(request.employeeId) === Number(user.employeeId);
