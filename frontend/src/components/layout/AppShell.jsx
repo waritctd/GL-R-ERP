@@ -14,6 +14,7 @@ import { RouteFallback } from '../common/RouteFallback.jsx';
 import { Icon } from '../common/Icon.jsx';
 import { useInvoiceQueue } from '../../features/tickets/delivery/InvoiceQueue.jsx';
 import { NotificationBell, notificationsQueryOptions } from '../common/NotificationBell.jsx';
+import { todoCount } from '../common/notificationKind.js';
 import { WhatsNewBubble } from '../../features/whatsNew/WhatsNewBubble.jsx';
 import { DesktopTopBar } from './DesktopTopBar.jsx';
 import { Launcher } from './Launcher.jsx';
@@ -297,7 +298,7 @@ export function AppShell({ user, employee, onLogout, pendingRequestCount, showTo
   const onViewAs = user.canViewAs && !user.viewAs ? () => setViewAsPickerOpen(true) : undefined;
 
   // Phone shell (PhoneShell.jsx): placement only, from the same navItems as the launcher and the top bar.
-  const unread = (useQuery(notificationsQueryOptions).data ?? []).filter((n) => !n.read).length;
+  const unread = todoCount(useQuery(notificationsQueryOptions).data ?? []); // spec 0035: ต้องทำ only
   const tabs = phoneTabs(user, navItems);
   const [headerClaims, setHeaderClaims] = useState(0);
   const [headerSlot, setHeaderSlot] = useState(null);

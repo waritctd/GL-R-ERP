@@ -131,7 +131,7 @@ Recorded as each slice is built, in "RQ2 notes" below.
 - [x] 3. Team overview `quarter` and `quarterStats`; ภาพรวมทีมขาย by quarter → AC-8
 - [x] 4. ใบเสนอราคา → AC-9
 - [x] 5. ส่งของออก → AC-10
-- [ ] 6. แจ้งเตือน → AC-11
+- [x] 6. แจ้งเตือน → AC-11
 - [ ] 7. HR request lists → AC-12
 
 Each slice: mock API twin, API digests, lint, targeted tests, a check in the running app on desktop and phone width, a code review at medium effort, then one commit.
@@ -169,3 +169,14 @@ Screen only. The list endpoint already takes a view and a date range, so nothing
 - **Delivered rows are one line** under the queue, "ส่งสินค้าแล้ว n รายการ · เปิดดูตามไตรมาส". It opens ส่งสินค้าแล้ว on this quarter, with the quarter stepper above the rows. The stepper writes the same วันที่ส่ง dates the date boxes hold, so the Excel export follows it. Leaving ส่งสินค้าแล้ว drops the quarter's dates.
 - **A search inside ส่งสินค้าแล้ว reads every period.**
 - Rows inside a group keep the order the server sent (latest day first). Say so if the nearest day should come first.
+
+### Slice 6, แจ้งเตือน (AC-11)
+
+Screen only. No API or database change. The rule lives in `frontend/src/components/common/notificationKind.js`.
+
+- **What counts as ต้องทำ.** The API has no "needs action" flag, so the split is read from the notice type. ต้องทำ is a type that ends in `_REQUESTED`, `_SUBMITTED`, `_REJECTED`, `_RETURNED`, `_DUE`, `_DUE_TODAY`, `_OVERDUE` or `_FAILED` (plus the bare `SUBMITTED` and `REJECTED`), and five named ones: `PRICE_PROPOSED`, `FACTORY_RESPONSE_READY_FOR_COSTING`, `FACTORY_EMAIL_READY`, `LINE_NOT_DELIVERED`, `PUBLISH_RELEASE_NOTE`. Every other type is แจ้งให้ทราบ. **Please confirm this list.** The lasting fix is a flag set by the server where each notice is created. That touches every place that sends a notice and needs a migration, so it was not done here.
+- **A ต้องทำ notice leaves ต้องทำ when it is opened.** The API cannot tell whether the work behind it was done. It then sits under แจ้งให้ทราบ.
+- **The bell number counts only unread ต้องทำ**, on the bell, on the phone tab and on the account phone home. Unread news with nothing to do shows as a small dot on the bell, with no number, so it is not lost.
+- **แจ้งให้ทราบ is grouped per งาน.** The newest notice of a งาน is the row. "อีก n เรื่อง" opens the rest. A notice with no งาน stands alone.
+- **Filing after 14 days. Please confirm.** A แจ้งให้ทราบ notice that has been opened and is older than 14 days moves under one line, "เก่ากว่า 14 วัน n เรื่อง", which opens them. Nothing is deleted and nothing is marked read. An unread notice is never filed, however old. The 14 is `NOTICE_FILE_AFTER_DAYS`.
+- The self service page (employee, HR) uses the same three parts and keeps its "อ่านทั้งหมด" button.
