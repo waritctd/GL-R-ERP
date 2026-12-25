@@ -2,6 +2,8 @@
 // from `salesStage`. This exists ONLY for the /finance list, whose rows (TicketSummaryDto) carry salesStage
 // but no milestone.
 
+import { PAYMENT_KIND_LABEL } from '../../utils/format.js';
+
 export const MONEY_TRACK = Object.freeze([
   { key: 'ORDER_RECEIVED', index: 1, label: 'ได้รับคำสั่งซื้อ' },
   { key: 'DEPOSIT_RECEIVED', index: 2, label: 'ได้รับมัดจำ' },
@@ -32,6 +34,17 @@ export function moneyMilestoneOf(salesStage) {
 
 export function bypassesDepositNotice(depositPolicy) {
   return DEPOSIT_BYPASS_POLICIES.has(depositPolicy);
+}
+
+/** No deposit on this งาน: the policy asks for none AND none was ever received. Its BALANCE is just the goods money. */
+export function hasNoDeposit(money) {
+  return bypassesDepositNotice(money?.depositPolicy) && !(money?.payments ?? []).some((p) => p.kind === 'DEPOSIT');
+}
+
+/** A received payment's row title, desktop and phone. */
+export function paymentRowTitle(payment, money) {
+  if (payment.kind === 'BALANCE' && hasNoDeposit(money)) return 'รับชำระค่าสินค้า';
+  return `รับ${PAYMENT_KIND_LABEL[payment.kind] ?? payment.kind ?? 'ชำระ'}`;
 }
 
 /** Only the deposit milestone can be skipped, and only when the policy bypasses the deposit notice. */

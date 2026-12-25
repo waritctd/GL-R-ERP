@@ -2,6 +2,7 @@
 /* Hallmark · pre-emit critique: P4 H4 E4 S4 R4 V4 (rows and item table respond to the pane's own width via container queries, not the viewport) */
 import { useState } from 'react';
 import { ReceiptSourceChip } from './ReceiptSourceChip.jsx';
+import { paymentRowTitle } from './moneyMilestone.js';
 import { Button } from '../../components/common/Button.jsx';
 import { Icon } from '../../components/common/Icon.jsx';
 import { StatusBadge } from '../../components/common/StatusBadge.jsx';
@@ -9,7 +10,7 @@ import { cn } from '../../utils/cn.js';
 import { downloadBlob, fetchDocumentBlob } from '../../utils/download.js';
 import {
   depositNoticeStatusLabel, formatMoney, formatThaiDate, fulfilmentStatusLabel,
-  depositPolicyLabel, quotationStatusLabel, PAYMENT_KIND_LABEL,
+  depositPolicyLabel, quotationStatusLabel,
 } from '../../utils/format.js';
 
 // The five milestone sections of a finance deal, in order. Every figure, label and document comes from the
@@ -117,13 +118,13 @@ function FileRows({ files, onError }) {
   );
 }
 
-function PaymentRows({ payments }) {
+function PaymentRows({ payments, dealMoney }) {
   return (
     <ul className="m-0 grid list-none divide-y divide-border p-0">
       {payments.map((p) => (
         <DocRow
           key={p.id}
-          title={`รับ${PAYMENT_KIND_LABEL[p.kind] ?? p.kind ?? 'ชำระ'}`}
+          title={paymentRowTitle(p, dealMoney)}
           badge={(
             <>
               <ReceiptSourceChip source={p.source} />
@@ -234,7 +235,7 @@ function DepositBody({ deal, skipped, awaiting, onError }) {
           </ul>
         </SubList>
       ) : !skipped ? <Empty>ยังไม่มีใบแจ้งมัดจำ</Empty> : null}
-      {payments.length ? <SubList label="รับมัดจำแล้ว"><PaymentRows payments={payments} /></SubList> : !skipped ? <Empty>{deal.money.paymentStatus === 'FULLY_PAID' ? 'ชำระเต็มจำนวนแล้ว' : 'ยังไม่มีรายการรับมัดจำ'}</Empty> : null}
+      {payments.length ? <SubList label="รับมัดจำแล้ว"><PaymentRows payments={payments} dealMoney={deal.money} /></SubList> : !skipped ? <Empty>{deal.money.paymentStatus === 'FULLY_PAID' ? 'ชำระเต็มจำนวนแล้ว' : 'ยังไม่มีรายการรับมัดจำ'}</Empty> : null}
     </>
   );
 }
@@ -291,7 +292,7 @@ function DeliveryBody({ deal, awaiting, onError }) {
           </ul>
         </SubList>
       ) : null}
-      {payments.length ? <SubList label="รับชำระแล้ว"><PaymentRows payments={payments} /></SubList> : <Empty>ยังไม่มีรายการรับชำระ</Empty>}
+      {payments.length ? <SubList label="รับชำระแล้ว"><PaymentRows payments={payments} dealMoney={deal.money} /></SubList> : <Empty>ยังไม่มีรายการรับชำระ</Empty>}
     </>
   );
 }

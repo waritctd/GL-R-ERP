@@ -2,8 +2,9 @@ import { Icon } from '../../components/common/Icon.jsx';
 import { PHONE_PAD, PhoneCard, PhonePill, PhoneKv, PhoneRow, PhoneSection } from '../../components/common/phone.jsx';
 import { cn } from '../../utils/cn.js';
 import { StatusBadge } from '../../components/common/StatusBadge.jsx';
-import { formatThaiDate, fulfilmentStatusLabel, PAYMENT_KIND_LABEL } from '../../utils/format.js';
+import { formatThaiDate, fulfilmentStatusLabel } from '../../utils/format.js';
 import { money } from './FinanceMilestoneSections.jsx';
+import { paymentRowTitle } from './moneyMilestone.js';
 import { paymentDueBasisText } from './paymentDueText.js';
 
 // The finance deal page on a phone (board M73): a hero, the money summary, five compact steps, the receipts and the
@@ -107,7 +108,7 @@ export function PhonePayments({ deal }) {
             key={p.id}
             title={(
               <>
-                {`รับ${PAYMENT_KIND_LABEL[p.kind] ?? p.kind ?? 'ชำระ'}`}
+                {paymentRowTitle(p, deal.money)}
                 {p.splitFromReceiptId != null ? <> <StatusBadge tone="info">แบ่งจากมัดจำ</StatusBadge></> : null}
               </>
             )}
