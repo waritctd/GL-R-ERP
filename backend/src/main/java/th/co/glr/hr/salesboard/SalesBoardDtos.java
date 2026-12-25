@@ -43,6 +43,8 @@ public final class SalesBoardDtos {
      * {@code awardedBuyerName}: the AWARDED buyer of the order quotation (owner rule #65,
      * {@code TicketRepository#AWARDED_BUYER_SQL}); on a project row the first order's, with " +N" for N other buyers;
      * null when no party is awarded (the card then names {@code customerName}).
+     * {@code finishedOn}: the Bangkok date the งาน finished ({@code ticket.FinishedRule}, spec 0035); on a board row
+     * that is a delivered งาน still waiting for its money, null for work still to do.
      */
     public record BoardDeal(long ticketId, String title, String customerName, String projectName, long ownerId,
                             String ownerName, String salesStage, String repCode, int boardColumn, BigDecimal value,
@@ -52,7 +54,7 @@ public final class SalesBoardDtos {
                             LocalDate pauseReturnOn, String quotationNumber, String buyerName,
                             LocalDate expectedDepositWeek, boolean depositReceived, LocalDate paymentDueDate,
                             boolean overdue, int orderCount, List<String> orderCodes, int openOrderCount,
-                            long leadTicketId, String awardedBuyerName) {
+                            long leadTicketId, String awardedBuyerName, LocalDate finishedOn) {
         /** The shape before add-on folding: one order, no codes. */
         public BoardDeal(long ticketId, String title, String customerName, String projectName, long ownerId,
                          String ownerName, String salesStage, String repCode, int boardColumn, BigDecimal value,
@@ -65,7 +67,7 @@ public final class SalesBoardDtos {
             this(ticketId, title, customerName, projectName, ownerId, ownerName, salesStage, repCode, boardColumn,
                 value, currency, valueExpired, designerName, winProbability, expectedQuarter, lastTouchedAt,
                 daysQuiet, quiet, lastActivityKind, lastActivityNote, returning, pauseReturnOn, quotationNumber,
-                buyerName, expectedDepositWeek, depositReceived, paymentDueDate, overdue, 1, List.of(), 1, ticketId, null);
+                buyerName, expectedDepositWeek, depositReceived, paymentDueDate, overdue, 1, List.of(), 1, ticketId, null, null);
         }
 
         /** The shape before slice 6.2's card fields: no quotation number / buyer, no money state. */
@@ -87,7 +89,7 @@ public final class SalesBoardDtos {
                 boardColumn, value, currency, valueExpired, designerName, winProbability, expectedQuarter,
                 lastTouchedAt, daysQuiet, quiet, lastActivityKind, lastActivityNote, returning, pauseReturnOn,
                 quotationNumber, buyerName, expectedDepositWeek, depositReceived, paymentDueDate, overdue,
-                orderCount, orderCodes, openOrderCount, leadTicketId, awardedBuyerName);
+                orderCount, orderCodes, openOrderCount, leadTicketId, awardedBuyerName, finishedOn);
         }
 
         /**
@@ -101,7 +103,7 @@ public final class SalesBoardDtos {
                 salesStage, repCode, boardColumn, totalValue, totalCurrency, valueExpired, designerName,
                 winProbability, expectedQuarter, lastTouchedAt, daysQuiet, quiet, lastActivityKind, lastActivityNote,
                 returning, pauseReturnOn, quotationNumber, buyerName, expectedDepositWeek, depositReceived,
-                paymentDueDate, overdue, count, codes, openCount, ticketId, awardedBuyer);
+                paymentDueDate, overdue, count, codes, openCount, ticketId, awardedBuyer, finishedOn);
         }
 
         /** The shape before {@code returning}/{@code pauseReturnOn}: an ACTIVE board row. */

@@ -113,6 +113,38 @@ class TeamBoardScopeIntegrationTest extends AbstractDealQuotationSlice2Integrati
         assertThat(board.get("quietDays").asInt()).isEqualTo(14);
     }
 
+    // ── spec 0035: the finished date ─────────────────────────────────────────────
+
+    @Test
+    void everyRowCarriesTheDateItFinished_theTaxInvoiceDateFirst() throws Exception {
+        long open = deal(salesActor);
+        long delivered = deal(otherSalesActor);
+        jdbc.update("UPDATE sales.ticket SET sales_stage = 'DELIVERED', stage_updated_at = TIMESTAMPTZ '2026-05-10 02:00:00+07' WHERE ticket_id = :id",
+            java.util.Map.of("id", delivered));
+
+        JsonNode board = ok(salesManagerActor).get("board");
+        assertThat(byId(board, open).get("finishedOn").isNull()).isTrue();
+        // no tax invoice: the Bangkok day of the last stage change (19:00 UTC the day before)
+        assertThat(byId(board, delivered).get("finishedOn").asText()).isEqualTo("2026-05-10");
+
+        jdbc.update("""
+            INSERT INTO sales.delivery_request (ticket_id, round_no, status, invoice_number, invoice_date, invoice_total,
+                                                recorded_amount, invoiced_at)
+            VALUES (:t, 1, 'INVOICED', 'FX-FINISHED-1', DATE '2026-06-02', 0, 0, now())
+            """, java.util.Map.of("t", delivered));
+        assertThat(byId(ok(salesManagerActor).get("board"), delivered).get("finishedOn").asText()).isEqualTo("2026-06-02");
+
+        // the ticket list serves the same date
+        JsonNode list = okAt("/api/tickets", salesManagerActor).get("tickets");
+        for (JsonNode t : list) {
+            if (t.get("id").asLong() == delivered) {
+                assertThat(t.get("finishedOn").asText()).isEqualTo("2026-06-02");
+            } else if (t.get("id").asLong() == open) {
+                assertThat(t.get("finishedOn").isNull()).isTrue();
+            }
+        }
+    }
+
     // ── helpers ──────────────────────────────────────────────────────────────
 
     private JsonNode ok(UserPrincipal actor) throws Exception {

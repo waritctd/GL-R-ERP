@@ -7407,6 +7407,7 @@ function buildTicketDetail(ticket) {
       estimatedValue: ticket.estimatedValue ?? null,
       // Slice 6.3: คาดปิด (TicketSummaryDto.expectedQuarter, V209) and where the money came from (receiptSource).
       expectedQuarter: ticket.expectedQuarter ?? null,
+      finishedOn: mockFinishedOn(ticket),
       receiptSource: mockReceiptSource(ticket.id),
       noDeposit: mockNoDeposit(ticket),
       closeConfirmedAt: ticket.closeConfirmedAt ?? null,
@@ -11895,6 +11896,26 @@ function mockBoardFoldOps(ownerScope) {
   };
 }
 
+/**
+ * Mirrors ticket.FinishedRule#finishedOnSql (spec 0035): the Bangkok day a งาน finished, or null while it is still
+ * work to do. Lost / cancelled: that day. Delivered or closed: its latest tax invoice date, else the closing day, else
+ * the last stage change. A paused งาน is never finished.
+ */
+function mockFinishedOn(t) {
+  const life = t.lifecycle ?? 'ACTIVE';
+  const day = (iso) => (iso ? new Date(iso).toLocaleDateString('sv-SE', { timeZone: 'Asia/Bangkok' }) : null);
+  const stageDay = day(t.stageUpdatedAt ?? t.updatedAt);
+  if (life === 'CLOSED_LOST') return day(t.lostAt) ?? stageDay;
+  if (life === 'CANCELLED') return day(t.cancelledAt) ?? stageDay;
+  if (life === 'ON_HOLD' || life === 'DORMANT') return null;
+  if (life === 'COMPLETED' || ['DELIVERED', 'CLOSED_PAID'].includes(t.salesStage)) {
+    const invoiced = mockDeliveryRequests.filter((r) => r.ticketId === t.id && r.invoice?.date)
+      .map((r) => r.invoice.date).sort().at(-1);
+    return invoiced ?? day(t.closedAt) ?? stageDay;
+  }
+  return null;
+}
+
 function mockBoardRows(include) {
   const now = Date.now();
   const today = mockTodayIso();
@@ -11929,6 +11950,7 @@ function mockBoardRows(include) {
         designerName: t.designerName ?? null,
         winProbability: dealEffectiveWinProbability(t.winProbabilityOverride, t.salesStage),
         expectedQuarter: t.expectedQuarter ?? null,
+        finishedOn: mockFinishedOn(t),
         lastTouchedAt: Number.isNaN(last) ? null : new Date(last).toISOString(),
         daysQuiet: mockDaysQuietOf(t, activities, now),
         quiet: mockIsQuiet(t, activities, now, MOCK_QUIET_DAYS, mockHasUpcomingVisit(t.id)),
@@ -13149,6 +13171,8 @@ export const api = {
         // Slice 6.3 (TicketSummaryDto.expectedQuarter / receiptSource). TicketSummaryDto#withoutMoney withholds both from
         // import, so the mock does too — never more permissive than the Java service on a field this slice adds.
         expectedQuarter: user.role === 'import' ? null : (t.expectedQuarter ?? null),
+        // spec 0035 (TicketSummaryDto.finishedOn): a date only, so every role that lists the row reads it.
+        finishedOn: mockFinishedOn(t),
         receiptSource: user.role === 'import' ? null : mockReceiptSource(t.id),
         noDeposit: user.role === 'import' ? false : mockNoDeposit(t),
         // The real TicketSummaryDto (TicketService.java / TicketRepository.java) carries these
