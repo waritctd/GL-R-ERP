@@ -92,6 +92,15 @@ public final class SalesBoardDtos {
                 orderCount, orderCodes, openOrderCount, leadTicketId, awardedBuyerName, finishedOn);
         }
 
+        /** Copy with the project's finished date (FinishedRule#ofProject). */
+        public BoardDeal withFinishedOn(LocalDate finished) {
+            return new BoardDeal(ticketId, title, customerName, projectName, ownerId, ownerName, salesStage, repCode,
+                boardColumn, value, currency, valueExpired, designerName, winProbability, expectedQuarter,
+                lastTouchedAt, daysQuiet, quiet, lastActivityKind, lastActivityNote, returning, pauseReturnOn,
+                quotationNumber, buyerName, expectedDepositWeek, depositReceived, paymentDueDate, overdue,
+                orderCount, orderCodes, openOrderCount, leadTicketId, awardedBuyerName, finished);
+        }
+
         /**
          * The project's row (ProjectFold): this lead order's state under the root's identity and the folded orders:
          * {@code linkId} (the id the card opens), the root's title / customer / project, the owner, the value of the
@@ -121,17 +130,30 @@ public final class SalesBoardDtos {
     /**
      * {@code followUp}: quiet deals plus the caller's returning paused deals (V220), by daysQuiet × value then
      * daysQuiet, max 5. {@code board}: every open deal.
+     * With {@code ?quarter=YYYY-Qn} (spec 0035) {@code board} keeps the rows not finished plus those finished in that
+     * quarter, and {@code olderFinished} counts the board rows left out because they finished earlier (delivered งาน
+     * still waiting for money); null without the parameter, when the board is whole as before.
      * {@code visitsThisWeek}: the caller's own visits in this ISO week (Mon–Sun, Asia/Bangkok), in
      * {@link VisitRepository}'s order.
      */
     public record MyWork(List<BoardDeal> followUp, List<BoardDeal> board, int quietDays,
-                         List<VisitDtos.VisitDto> visitsThisWeek, CashMonth cash) {}
+                         List<VisitDtos.VisitDto> visitsThisWeek, CashMonth cash, Integer olderFinished) {
+        public MyWork(List<BoardDeal> followUp, List<BoardDeal> board, int quietDays,
+                      List<VisitDtos.VisitDto> visitsThisWeek, CashMonth cash) {
+            this(followUp, board, quietDays, visitsThisWeek, cash, null);
+        }
+    }
 
     /**
      * GET /api/sales/team-board: every rep's open deals in {@link BoardDeal} shape (each row names its owner), for the
-     * sales_manager / ceo งานทั้งหมด board. {@code quietDays} is {@link QuietRule#quietDays()}, as on {@link MyWork}.
+     * sales_manager / ceo งานทั้งหมด board. {@code quietDays} is {@link QuietRule#quietDays()}, as on {@link MyWork};
+     * {@code ?quarter=} and {@code olderFinished} too.
      */
-    public record TeamBoard(List<BoardDeal> board, int quietDays) {}
+    public record TeamBoard(List<BoardDeal> board, int quietDays, Integer olderFinished) {
+        public TeamBoard(List<BoardDeal> board, int quietDays) {
+            this(board, quietDays, null);
+        }
+    }
 
     /**
      * One week of the เงินที่จะเข้า bars. {@code weekStart} is the ISO week's Monday; the first week of the month also

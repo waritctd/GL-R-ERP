@@ -301,7 +301,8 @@ public class SalesBoardRepository {
         long linkId = p.mayOpenRoot() ? root.ticketId() : lead.ticketId();
         BoardDeal deal = lead.asProject(linkId, root, owner.ownerId(), owner.ownerName(), value, currency,
             p.count(), p.open().size(), p.codes(Row::code),
-            ProjectFold.buyerLabel(p.orders(), o -> o.deal().awardedBuyerName()));
+            ProjectFold.buyerLabel(p.orders(), o -> o.deal().awardedBuyerName()))
+            .withFinishedOn(th.co.glr.hr.ticket.FinishedRule.ofProject(counted.stream().map(o -> o.deal().finishedOn()).toList()));
         return new Row(deal, p.root().code(), null, null, p.lead().lifecycle(), false);
     }
 

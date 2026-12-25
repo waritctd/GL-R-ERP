@@ -99,6 +99,19 @@ A bad `period`, `periodScope` or `quarter` answers 400 with a Thai message. A qu
 - The table keeps its phase, movement, lifecycle and signal filters, because other screens link to them. They move behind the existing ตัวกรอง button, so the table opens with the quarter stepper, the งานเก่า link and the search only.
 - งานของฉัน (the rep's home board) is not changed here.
 
+### Decided while building slice 2
+
+- **A project is cut as one row.** A root order with add-on orders folds into one project. Its finished date is the latest finished date of the orders that count (the open ones, else all of them), and it is empty while any of those still has work to do. So a delivered root with an open add-on stays in every quarter and never shows under งานเก่า. The board and the list use the same rule (`FinishedRule.ofProject`).
+- **`olderCount` follows the list it comes with.** With `fold=project` it counts the folded rows of that same request that finished before the quarter. Without the fold it counts orders, in SQL.
+- **A board column shows 8 cards, then "ดูอีก n งาน".** The artboard draws 3, which is the drawing's size, not a rule. Rule 4 of the boards (about 20 rows, then more) is met by the table's pages and the phone list's "ดูอีก".
+- **Search on the board** filters the cards of the quarter and, under the board, lists the งาน that match but are not on it ("ไม่อยู่บนบอร์ดนี้ n งาน · แสดงเพราะตรงกับคำค้นหา"), up to 20, then a link to the table.
+- **Search in the table** reads every period and shows two groups, in the quarter and outside it.
+- **A movement filter reads every period.** A week chip or a custom date range (the dashboard's team movement links) asks what moved in those days, whenever the งาน finished, so the quarter is not applied and the stepper gives way to one line that says so.
+- **พักไว้, พักยาว, เสียงาน, ยกเลิก counts follow the quarter.** Paused งาน are never finished, so they show in every quarter. Lost and cancelled ones count in the quarter they ended.
+- **ภาพรวมทีม under the table** is built from the rows on screen, so it names its quarter and is hidden in งานเก่า, in a search and under a movement filter.
+- **งานเก่า table** swaps the "นัดติดตามถัดไป" column for "จบเมื่อ".
+- The mock seed has five made up งาน that finished in earlier quarters (`PR-OLD-…`), so mock mode can show งานเก่า.
+
 ### RQ2 decisions
 
 Recorded as each slice is built, in "RQ2 notes" below.
@@ -106,7 +119,7 @@ Recorded as each slice is built, in "RQ2 notes" below.
 ## Build plan
 
 - [x] 1. `FinishedRule` SQL, `finishedOn` on `BoardDeal` and `TicketSummaryDto`, `utils/quarter.js`, `QuarterStepper` → AC-1, AC-2
-- [ ] 2. Ticket list `period`, `periodScope`, `olderCount`, no 500 cut; board `quarter` and `olderFinished`; งานทั้งหมด board, table and phone list on the quarter; งานเก่า; search groups → AC-3 to AC-7
+- [x] 2. Ticket list `period`, `periodScope`, `olderCount`, no 500 cut; board `quarter` and `olderFinished`; งานทั้งหมด board, table and phone list on the quarter; งานเก่า; search groups → AC-3 to AC-7
 - [ ] 3. Team overview `quarter` and `quarterStats`; ภาพรวมทีมขาย by quarter → AC-8
 - [ ] 4. ใบเสนอราคา → AC-9
 - [ ] 5. ส่งของออก → AC-10
@@ -118,7 +131,7 @@ Each slice: mock API twin, API digests, lint, targeted tests, a check in the run
 ## Consequences
 
 - No migration for RQ1. The finished date is derived, never stored.
-- The project view of the ticket list is no longer bounded by 500 rows. The period filter keeps the default read to the open work plus one quarter.
+- The project view of the ticket list is no longer bounded by 500 rows. It reads every order in the caller's scope, folds them into projects, then cuts by period. This is the cost of true counts. If the list grows slow, the next step is a stored finished date per project.
 - A deep link to the table with a filter still works and still opens the table.
 
 ## RQ2 notes

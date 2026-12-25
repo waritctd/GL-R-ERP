@@ -117,7 +117,12 @@ export const queryKeys = {
   ticketList: (status) => ['tickets', 'list', status ?? ''],
   // Deal list with the movement range (inclusive Bangkok days): rows carry stageChangedInRange / activityInRange.
   // `fold` = 'project': the one-row-per-project list (server-side ProjectFold); a different cache entry from the per-order one.
-  ticketListByRange: (from, to, fold) => (fold ? ['tickets', 'list', 'range', from, to, fold] : ['tickets', 'list', 'range', from, to]),
+  // spec 0035: with `period` ("YYYY-Qn") the entry holds { tickets, olderCount } for that quarter (`scope` 'older' = the
+  // งาน finished before it); without it the entry is the plain array of every period, as before.
+  ticketListByRange: (from, to, fold, period, scope) => {
+    const base = fold ? ['tickets', 'list', 'range', from, to, fold] : ['tickets', 'list', 'range', from, to];
+    return period ? [...base, period, scope ?? 'in'] : base;
+  },
   // Top-bar search results (GET /api/tickets?q=); under 'tickets' so a deal change refreshes them.
   ticketSearch: (q) => ['tickets', 'search', q],
   // The งานการเงิน page's search: `stage` is '' for the account-scoped list, 'CLOSED_PAID' for the second list the page unions in.
@@ -162,9 +167,10 @@ export const queryKeys = {
   dealStageCatalog: () => ['meta', 'deal-stages'],
   // Under 'tickets' so every existing ['tickets'] invalidation (an activity, a stage move, a lost deal) refreshes
   // the boards too.
-  salesBoardMyWork: () => ['tickets', 'salesBoard', 'myWork'],
+  // spec 0035: the board of one quarter keys on it; with no quarter the key is the old one, so invalidation by prefix still hits.
+  salesBoardMyWork: (quarter) => (quarter ? ['tickets', 'salesBoard', 'myWork', quarter] : ['tickets', 'salesBoard', 'myWork']),
   salesBoardTeam: () => ['tickets', 'salesBoard', 'team'],
-  salesBoardTeamBoard: () => ['tickets', 'salesBoard', 'teamBoard'],
+  salesBoardTeamBoard: (quarter) => (quarter ? ['tickets', 'salesBoard', 'teamBoard', quarter] : ['tickets', 'salesBoard', 'teamBoard']),
   salesBoardWeeklyReport: (week, ownerId) => ['tickets', 'salesBoard', 'weeklyReport', week ?? null, ownerId ?? null],
   // The Express upload's last summary + the owner switch; read by the account landing card, the page and the nav.
   receiptImportLatest: () => ['tickets', 'receiptImports', 'latest'],

@@ -165,13 +165,44 @@ public class SalesBoardService {
     }
 
     public MyWork myWork(UserPrincipal actor) {
+        return myWork(actor, null);
+    }
+
+    /** The quarter slice a board request names (spec 0035), or null when it names none. 400 on a bad value. */
+    static th.co.glr.hr.ticket.FinishedRule.Period quarterOf(String quarter) {
+        if (quarter == null || quarter.isBlank()) {
+            return null;
+        }
+        th.co.glr.hr.ticket.FinishedRule.Period slice = th.co.glr.hr.ticket.FinishedRule.Period.of(quarter.strip(), false);
+        if (slice == null) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "quarter ต้องอยู่ในรูป YYYY-Qn เช่น 2026-Q4");
+        }
+        return slice;
+    }
+
+    /** The board rows of one quarter: not finished, or finished inside it. A null slice keeps every row. */
+    static List<BoardDeal> inQuarter(List<BoardDeal> rows, th.co.glr.hr.ticket.FinishedRule.Period slice) {
+        return slice == null ? rows : rows.stream().filter(d -> slice.holds(d.finishedOn())).toList();
+    }
+
+    /** How many board rows finished before the quarter; null when no quarter was asked for. */
+    static Integer olderFinished(List<BoardDeal> rows, th.co.glr.hr.ticket.FinishedRule.Period slice) {
+        return slice == null ? null
+            : (int) rows.stream().filter(d -> d.finishedOn() != null && d.finishedOn().isBefore(slice.from())).count();
+    }
+
+    /** @param quarter optional {@code YYYY-Qn} (spec 0035): narrows {@code board} to that quarter; ควรตามต่อ, the
+     *                 visits and the cash are not narrowed. */
+    public MyWork myWork(UserPrincipal actor, String quarter) {
         if (!MY_WORK_ROLES.contains(actor.role())) {
             throw new ApiException(HttpStatus.FORBIDDEN, FORBIDDEN);
         }
-        List<BoardDeal> board = repository.activeDealsOwnedBy(actor.id());
+        th.co.glr.hr.ticket.FinishedRule.Period slice = quarterOf(quarter);
+        List<BoardDeal> everyOpen = repository.activeDealsOwnedBy(actor.id());
+        List<BoardDeal> board = inQuarter(everyOpen, slice);
         // ควรตามต่อ also takes the caller's OWN paused deals whose วันที่จะกลับมาดู has arrived (V220); the board does not.
         List<BoardDeal> returning = repository.returningPausedDealsOwnedBy(actor.id());
-        List<BoardDeal> followUp = rankFollowUp(board, returning, FOLLOW_UP_LIMIT);
+        List<BoardDeal> followUp = rankFollowUp(everyOpen, returning, FOLLOW_UP_LIMIT);
         // The due state goes on every row a screen shows as a DealBoard card (fix round 2, NEW-1): the board, and the
         // RETURNING rows of ควรตามต่อ, which งานของฉัน's "เฉพาะงานเงียบ" view renders as cards. One statement for both.
         // The ACTIVE followUp rows stay without it: they are shown only in the ควรตามต่อ list (the quiet view takes those
@@ -182,7 +213,7 @@ public class SalesBoardService {
             .map(d -> d.returning() ? SalesBoardRepository.withPaymentDue(d, due) : d).toList();
         return new MyWork(shownFollowUp, SalesBoardRepository.withPaymentDue(board, due), quietRule.quietDays(),
             visits.ownThisWeek(actor),
-            cashForMonth(actor.id(), thisMonth()));
+            cashForMonth(actor.id(), thisMonth()), olderFinished(everyOpen, slice));
     }
 
     public TeamOverview teamOverview(UserPrincipal actor) {
@@ -204,13 +235,20 @@ public class SalesBoardService {
      * team overview's payload stays as it is. Also open to an {@link th.co.glr.hr.auth.OversightReader} (a read-all
      * flag holder whose role is not import/account): the board is read-only, so the flag may see it. */
     public SalesBoardDtos.TeamBoard teamBoard(UserPrincipal actor) {
+        return teamBoard(actor, null);
+    }
+
+    /** @param quarter optional {@code YYYY-Qn} (spec 0035), as on {@link #myWork(UserPrincipal, String)}. */
+    public SalesBoardDtos.TeamBoard teamBoard(UserPrincipal actor, String quarter) {
         if (!TEAM_ROLES.contains(actor.role())
             && !th.co.glr.hr.auth.OversightReader.is(actor, employees::canReadAllSales)) {
             throw new ApiException(HttpStatus.FORBIDDEN, FORBIDDEN);
         }
+        th.co.glr.hr.ticket.FinishedRule.Period slice = quarterOf(quarter);
+        List<BoardDeal> everyOpen = repository.activeDealsAllReps();
         // DealBoard renders this list, so it — and only it among the team reads — carries the due state.
-        return new SalesBoardDtos.TeamBoard(repository.withPaymentDue(repository.activeDealsAllReps()),
-            quietRule.quietDays());
+        return new SalesBoardDtos.TeamBoard(repository.withPaymentDue(inQuarter(everyOpen, slice)),
+            quietRule.quietDays(), olderFinished(everyOpen, slice));
     }
 
     /**

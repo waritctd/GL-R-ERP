@@ -4,9 +4,9 @@
 /**
  * URL params only the TABLE understands. A deep link carrying one (e.g. ภาพรวมทีมขาย's `/tickets?owner=…`, or the
  * board's own พักไว้ / เสียงาน / ยกเลิก links' `life=`) opens the table, because the board would silently drop the
- * filter. `q` is not here: both views search.
+ * filter. `q` and `quarter` are not here: both views search and both step by quarter. `older` (งานเก่า) is the table's.
  */
-export const TABLE_ONLY_PARAMS = ['owner', 'phase', 'life', 'flag', 'week', 'from', 'to', 'inbox'];
+export const TABLE_ONLY_PARAMS = ['owner', 'phase', 'life', 'flag', 'week', 'from', 'to', 'inbox', 'older'];
 
 const VIEWS = new Set(['board', 'table']);
 
@@ -57,4 +57,17 @@ export function closedCounts(tickets) {
     if (Object.hasOwn(counts, ticket.lifecycle)) counts[ticket.lifecycle] += 1;
   }
   return counts;
+}
+
+/** The quarter a `?quarter=` names, or this quarter when it names none, a bad one, or one that has not come yet. */
+export function quarterFromParams(searchParams, current) {
+  const asked = searchParams.get('quarter');
+  return /^\d{4}-Q[1-4]$/.test(asked ?? '') && asked <= current ? asked : current;
+}
+
+/** `/tickets?…` for the table, carrying the quarter only when it is not the current one (the default). */
+export function tableHref(params, quarter, current) {
+  const query = new URLSearchParams({ view: 'table', ...params });
+  if (quarter && quarter !== current) query.set('quarter', quarter);
+  return `/tickets?${query}`;
 }
