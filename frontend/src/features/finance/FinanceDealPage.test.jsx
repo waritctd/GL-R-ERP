@@ -439,6 +439,28 @@ describe('FinanceDealPage', () => {
       expect(screen.queryByText(HINT_ONE)).toBeNull();
     });
 
+    it('a slip just recorded is not offered again while the slip list is still refetching', async () => {
+      arrange([40000, 30000]);
+      const after = makeFinanceDeal({ availableActions: both() });
+      after.money.amountOutstanding = 40000;
+      api.finance.recordPayment.mockResolvedValue({ deal: after });
+      renderPage();
+      await screen.findByText(HINT_MANY);
+      fireEvent.click(screen.getByRole('button', { name: 'บันทึกรับชำระ' }));
+      let dialog = await screen.findByRole('dialog');
+      fireEvent.click((await within(dialog).findAllByRole('radio'))[0]);
+      api.paymentSlips.list.mockReturnValue(new Promise(() => {}));
+      fireEvent.click(within(dialog).getByRole('button', { name: 'บันทึกรับชำระ' }));
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      fireEvent.click(screen.getByRole('button', { name: 'การดำเนินการเพิ่มเติม' }));
+      fireEvent.click(screen.queryByRole('menuitem', { name: 'รับชำระส่วนที่เหลือ' })
+        ?? screen.getByRole('button', { name: 'รับชำระส่วนที่เหลือ' }));
+      dialog = await screen.findByRole('dialog');
+      const offered = within(dialog).getAllByRole('radio').map((r) => r.closest('label').textContent);
+      expect(offered).toHaveLength(1);
+      expect(offered[0]).toContain('30,000.00');
+    });
+
     it('?slip= pointing at a partial slip opens บันทึกรับชำระ with that slip picked', async () => {
       arrange([40000]);
       renderPage(accountUser, '/finance/deals/501?slip=7');
