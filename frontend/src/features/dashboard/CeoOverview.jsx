@@ -4,6 +4,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { buttonVariants } from '../../components/common/Button.jsx';
 import { cn } from '../../utils/cn.js';
 import { api } from '../../api/index.js';
+import { listAllTickets } from '../../api/listAllTickets.js';
 import { queryKeys } from '../../api/queryKeys.js';
 import { Icon } from '../../components/common/Icon.jsx';
 import { PageHeader } from '../../components/common/PageHeader.jsx';
@@ -90,8 +91,7 @@ function CeoToday({ user, employee, dashboardSummary, switcher, panelProps }) {
   const teamRange = useMemo(() => defaultRange(), []);
   const ticketsQuery = useQuery({
     queryKey: queryKeys.ticketListByRange(teamRange.from, teamRange.to),
-    queryFn: () => api.tickets.list({ movementFrom: teamRange.from, movementTo: teamRange.to })
-      .then((r) => (Array.isArray(r) ? r : (r?.tickets ?? []))),
+    queryFn: () => listAllTickets({ movementFrom: teamRange.from, movementTo: teamRange.to }),
   });
   // The panel reads one row per project (like the list it links to); the close-verify worklist below stays per order.
   const projectTicketsQuery = useQuery({

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../../api/index.js';
+import { listAllTickets } from '../../api/listAllTickets.js';
 import { queryKeys } from '../../api/queryKeys.js';
 import { Button } from '../../components/common/Button.jsx';
 import { Icon } from '../../components/common/Icon.jsx';
@@ -215,9 +216,9 @@ export function TicketCreateModal({ user, onClose, onSubmit, initialStartStage =
   useEffect(() => {
     if (matchedProjectId == null) { setDuplicates(null); return undefined; }
     let cancelled = false;
-    api.tickets.list({}).then((res) => {
+    listAllTickets({}).then((tickets) => {
       if (cancelled) return;
-      const found = (res.tickets ?? []).filter((t) => t.projectId === matchedProjectId);
+      const found = tickets.filter((t) => t.projectId === matchedProjectId);
       setDuplicates(found.length ? found : null);
     }).catch(() => { if (!cancelled) setDuplicates(null); });
     return () => { cancelled = true; };

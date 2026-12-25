@@ -1,6 +1,7 @@
 import { useMemo, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../../api/index.js';
+import { listAllTickets } from '../../api/listAllTickets.js';
 import { queryKeys } from '../../api/queryKeys.js';
 import { FormField } from '../../components/common/FormField.jsx';
 import { addDaysIso, bangkokTodayIso } from '../../utils/format.js';
@@ -60,7 +61,7 @@ export function useJobChoice(user, { allowNone = true, linking = false, recipien
   const picking = mode === 'pick';
   const jobsQuery = useQuery({
     queryKey: queryKeys.ticketList(''),
-    queryFn: () => api.tickets.list({}).then((response) => response?.tickets ?? []),
+    queryFn: () => listAllTickets({}),
     enabled: picking,
   });
   const needle = search.trim().toLowerCase();

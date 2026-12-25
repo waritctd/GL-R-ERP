@@ -1,7 +1,7 @@
 import React from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes, useLocation, useParams } from 'react-router-dom';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { DealPicker } from './DealPicker.jsx';
 import { api } from '../../api/index.js';
@@ -87,6 +87,22 @@ describe('DealPicker — เลือกดีลที่มีอยู่ (sl
     expect(texts[1]).toContain('DL-2026-0012');
     expect(texts.join(' ')).not.toContain('DL-2026-0013');
     expect(texts.join(' ')).not.toContain('DL-2026-0014');
+  });
+
+  it('offers deals from every page, and shows the load error instead of a partial list when a later page fails', async () => {
+    const page = (tickets) => ({ tickets, size: tickets.length, total: DEALS.length });
+    api.tickets.list.mockResolvedValueOnce(page(DEALS.slice(2))).mockResolvedValueOnce(page(DEALS.slice(0, 2)));
+    renderPicker();
+    await openList();
+    await waitFor(() => expect(optionTexts()).toHaveLength(2));
+    expect(api.tickets.list).toHaveBeenLastCalledWith({ page: 1, size: DEALS.length - 2 });
+    cleanup();
+
+    api.tickets.list.mockReset().mockResolvedValueOnce(page(DEALS.slice(0, 2))).mockRejectedValueOnce(new Error('boom'));
+    renderPicker();
+    await openList();
+    await screen.findByText(/โหลดรายการงานไม่ได้/);
+    expect(screen.queryAllByRole('option')).toHaveLength(0);
   });
 
   it('sales_manager may quote on any rep\'s deal, so the other rep\'s deal is offered to them', async () => {

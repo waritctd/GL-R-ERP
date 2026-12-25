@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from 'react-router-dom';
 import { api } from '../../api/index.js';
+import { listAllTickets } from '../../api/listAllTickets.js';
 import { queryKeys } from '../../api/queryKeys.js';
 import { Button, buttonVariants } from '../../components/common/Button.jsx';
 import { DataTable } from '../../components/common/DataTable.jsx';
@@ -89,7 +90,7 @@ export function ImportFulfilmentPage({ user, showToast, readOnly = false, embedd
   // ticket ids come from the rounds response itself.
   const ticketsQuery = useQuery({
     queryKey: queryKeys.ticketList(''),
-    queryFn: () => api.tickets.list({}).then((r) => r?.tickets ?? []),
+    queryFn: () => listAllTickets({}),
     enabled: !readOnly && !(runsImportSteps(user) && !['import', 'ceo'].includes(user.role)), // the old chain's links open pages only import and the CEO have
   });
   const rounds = useMemo(() => listQuery.data?.rounds ?? [], [listQuery.data]);
