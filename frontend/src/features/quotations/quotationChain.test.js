@@ -57,6 +57,19 @@ describe('quotationChainView — which quotation carries the chain, and the one 
 
 const stateOf = (steps) => steps.map((s) => s.state);
 
+describe('quotationChainSteps — no remaining invoice is needed', () => {
+  it.each([
+    [true, 'ไม่ต้องออก — ชำระครบแล้ว'],
+    [false, 'ไม่ต้องออก — ชำระครบจากมัดจำ'],
+    [undefined, 'ไม่ต้องออก — ชำระครบจากมัดจำ'],
+  ])('deposit.noneTaken %s: the last step reads %s', (noneTaken, words) => {
+    const step = quotationChainSteps(q(), confirmedHere({
+      deposit: { state: 'NOT_REQUIRED', noneTaken }, remaining: { state: 'NOT_NEEDED', blockedReason: null },
+    }))[3];
+    expect(step).toMatchObject({ state: 'skipped', detail: words, meta: words });
+  });
+});
+
 describe('quotationChainSteps — the four steps, the ONE current step, and who a waiting step waits on', () => {
   it('not yet confirmed, the viewer may confirm: step 2 is current, 3 and 4 locked', () => {
     const steps = quotationChainSteps(q(), chain());

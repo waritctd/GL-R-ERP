@@ -6716,6 +6716,8 @@ function mockDocumentChainFor(ticket, user) {
     deposit: {
       policy: ticket.depositPolicy ?? 'REQUIRED',
       required: !['NOT_REQUIRED', 'WAIVED', 'CREDIT_CUSTOMER'].includes(ticket.depositPolicy),
+      noneTaken: ['NOT_REQUIRED', 'WAIVED', 'CREDIT_CUSTOMER'].includes(ticket.depositPolicy) && !mockDepositTakenOutside(ticket)
+        && !receiptsForTicket(ticket.id).some((r) => r.kind === 'DEPOSIT'),
       percent, state: depositState, blockedReason: chainDepositBlockedReason(f),
       noticeId: picked?.id ?? null, issuedNoticeId: issuedNotice?.id ?? null,
       docNumber: issuedNotice?.docNumber ?? null, issueDate: issuedNotice?.issueDate ?? null,

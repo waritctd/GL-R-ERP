@@ -103,4 +103,34 @@ class FinanceDealIntegrationTest extends FinanceDealTestBase {
         assertThat(dto.documents().acceptedQuotation()).isNotNull();
         assertThat(dto.documents().acceptedQuotation().number()).isEqualTo("QT-FIN-0001");
     }
+
+    /** The document chain's {@code deposit.noneTaken}: only a deal that truly had no deposit. */
+    @Test
+    void documentChain_noneTaken_onlyWhenNoDepositWasEverTaken() {
+        var chain = new th.co.glr.hr.documentchain.DocumentChainService(
+            new th.co.glr.hr.documentchain.DocumentChainRepository(jdbc), tickets,
+            org.mockito.Mockito.mock(th.co.glr.hr.deposit.DepositNoticeService.class), depositNotices, remainingInvoices,
+            org.mockito.Mockito.mock(th.co.glr.hr.dealquotation.DealQuotationService.class),
+            org.mockito.Mockito.mock(th.co.glr.hr.dealparty.DealPartyService.class));
+        java.util.function.LongPredicate noneTaken = id -> chain.forTicket(id, accountUser).deposit().noneTaken();
+        long ticketId = createTicket(DealStage.PROCUREMENT);
+        insertPayment(ticketId, "BALANCE", new BigDecimal("1000.00"));
+        assertThat(noneTaken.test(ticketId)).as("the policy asks for a deposit").isFalse();
+
+        for (String policy : List.of(DepositPolicy.NOT_REQUIRED, DepositPolicy.WAIVED, DepositPolicy.CREDIT_CUSTOMER)) {
+            tickets.updateDepositPolicy(ticketId, policy, "ตามใบเสนอราคา", accountUser.id());
+            assertThat(noneTaken.test(ticketId)).as(policy).isTrue();
+        }
+        tickets.updateDepositPolicy(ticketId, DepositPolicy.NOT_REQUIRED, TicketRepository.PRE_PORTAL_POLICY_REASON,
+            accountUser.id());
+        assertThat(noneTaken.test(ticketId)).as("pre-portal reason").isFalse();
+
+        tickets.updateDepositPolicy(ticketId, DepositPolicy.NOT_REQUIRED, null, accountUser.id());
+        sql("UPDATE sales.ticket SET pre_portal = TRUE WHERE ticket_id = :id", ticketId);
+        assertThat(noneTaken.test(ticketId)).as("pre-portal mark").isFalse();
+
+        sql("UPDATE sales.ticket SET pre_portal = FALSE WHERE ticket_id = :id", ticketId);
+        insertPayment(ticketId, "DEPOSIT", new BigDecimal("500.00"));
+        assertThat(noneTaken.test(ticketId)).as("a deposit receipt on a no-deposit policy").isFalse();
+    }
 }
