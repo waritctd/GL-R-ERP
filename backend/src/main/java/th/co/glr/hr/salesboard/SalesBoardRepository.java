@@ -167,7 +167,17 @@ public class SalesBoardRepository {
      */
     public List<FinishedOrder> finishedAllReps(java.time.LocalDate from, java.time.LocalDate to) {
         String finished = th.co.glr.hr.ticket.FinishedRule.finishedOnSql("t");
-        return jdbc.query(ROW_SELECT + " WHERE " + finished + " >= :finishedFrom AND " + finished + " < :finishedTo",
+        // A project (a root order and its add-on orders) is not ended while one of its ACTIVE orders is still work to
+        // do, the same as FinishedRule.ofProject on the board, so such an order is left out of the figures.
+        String projectOpen = """
+             AND NOT EXISTS (
+               SELECT 1 FROM sales.ticket o
+                WHERE o.ticket_id <> t.ticket_id AND o.lifecycle = 'ACTIVE' AND %s IS NULL
+                  AND ((o.child_kind = 'ADD_ON' AND o.parent_ticket_id =
+                          CASE WHEN t.child_kind = 'ADD_ON' THEN t.parent_ticket_id ELSE t.ticket_id END)
+                       OR (t.child_kind = 'ADD_ON' AND o.ticket_id = t.parent_ticket_id)))
+            """.formatted(th.co.glr.hr.ticket.FinishedRule.finishedOnSql("o"));
+        return jdbc.query(ROW_SELECT + " WHERE " + finished + " >= :finishedFrom AND " + finished + " < :finishedTo" + projectOpen,
             params().addValue("finishedFrom", from, java.sql.Types.DATE).addValue("finishedTo", to, java.sql.Types.DATE),
             (rs, n) -> {
                 Row row = map(rs, n);

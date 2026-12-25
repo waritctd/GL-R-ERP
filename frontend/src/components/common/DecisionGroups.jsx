@@ -3,7 +3,7 @@ import { Icon } from './Icon.jsx';
 
 // spec 0036 (AC-12): a request list opens on รอตัดสิน. The decided requests fold to one line per month, newest month
 // first. Shared by the four HR request lists.
-const DATE_FIELDS = ['ceoApprovedAt', 'reviewedAt', 'decidedAt', 'approvedAt', 'rejectedAt', 'cancelledAt',
+const DATE_FIELDS = ['cancelledAt', 'ceoApprovedAt', 'reviewedAt', 'decidedAt', 'approvedAt', 'rejectedAt',
   'managerApprovedAt', 'updatedAt', 'requestedAt', 'createdAt', 'workDate'];
 
 /** "2026-12": the Bangkok month a request was decided in (its newest decision date, else when it was asked). */
