@@ -50,13 +50,18 @@ record IrSupportNotice(String title, String bell, String mail) {
         } else if (ir.expectedArrivalFrom() != null) {
             facts.add("คาดว่าของถึง: " + ThaiText.dateRange(ir.expectedArrivalFrom(), ir.expectedArrivalTo()));
         }
-        List<String> numbered = new ArrayList<>();
-        for (int i = 0; i < items.size(); i++) {
-            numbered.add((i + 1) + ". " + items.get(i));
-        }
         return new IrSupportNotice(title("IR ใหม่", ir, who),
             bell(ir, "IR ใหม่", count(items, "รายการ") + " · ส่งโดย " + actorName, items, who),
-            mail(actorName + " ส่ง IR ใหม่ให้ฝ่ายจัดซื้อต่างประเทศแล้ว", facts, "รายการสินค้า", numbered));
+            mail(actorName + " ส่ง IR ใหม่ให้ฝ่ายจัดซื้อต่างประเทศแล้ว", facts, "รายการสินค้า", numbered(items)));
+    }
+
+    /** An order without a งาน taken back before any round: nothing arrives on this IR, so it comes out of the stock Excel. */
+    static IrSupportNotice cancelled(ImportRequestDto ir, For who, LocalDate today, String actorName) {
+        List<String> items = ir.items().stream().map(i -> name(i) + " · " + qty(i.qty(), i.unit())).toList();
+        return new IrSupportNotice(title("ยกเลิก IR", ir, who),
+            bell(ir, "ยกเลิก IR", count(items, "รายการ") + " · ยกเลิกโดย " + actorName, items, who),
+            mail(actorName + " ยกเลิก IR แล้ว ไม่มีของเข้าตามใบนี้", facts(ir, "วันที่ยกเลิก: ", today, who), "รายการที่ยกเลิก",
+                numbered(items)));
     }
 
     /** A new version always has its own IR number, so both say which one it replaces: that is the one already keyed. */
@@ -124,6 +129,14 @@ record IrSupportNotice(String title, String bell, String mail) {
             }
         }
         gone.forEach(o -> out.add("ตัดออก: " + name(o) + " · " + qty(o.qty(), o.unit())));
+        return out;
+    }
+
+    private static List<String> numbered(List<String> items) {
+        List<String> out = new ArrayList<>();
+        for (int i = 0; i < items.size(); i++) {
+            out.add((i + 1) + ". " + items.get(i));
+        }
         return out;
     }
 
