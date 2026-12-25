@@ -33,7 +33,7 @@ export function makeFinanceDeal(overrides = {}) {
     ],
     money: {
       amountPayable: 120000, amountPaid: 40000, amountOutstanding: 80000,
-      depositPolicy: 'REQUIRED', paymentStatus: 'AWAITING_FINAL_PAYMENT', paymentStage: 'BALANCE_PENDING',
+      depositPolicy: 'REQUIRED', depositTakenOutsidePortal: false, paymentStatus: 'AWAITING_FINAL_PAYMENT', paymentStage: 'BALANCE_PENDING',
       fulfillmentStatus: 'GOODS_RECEIVED', paymentDueDate: '2026-10-15', paymentDueBasis: 'CREDIT_FROM_DELIVERY', paymentDueCreditDays: 30, overdue: false, closeConfirmedAt: null,
       invoiceOnFile: false, commissionRecorded: false, amountVatBasis: 'INCLUDING_VAT',
       payments: [

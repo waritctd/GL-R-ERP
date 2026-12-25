@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { FinanceDealPage } from './FinanceDealPage.jsx';
 import { makeFinanceDeal, makeTrack } from '../../test/fixtures/financeDeal.js';
 import { api } from '../../api/index.js';
+import { PhonePayments } from './FinanceDealPhone.jsx';
 
 globalThis.React = React;
 
@@ -322,12 +323,38 @@ describe('FinanceDealPage', () => {
       expect(within(dialog).getByTestId('payment-prefill-doc').textContent).toContain('ใบแจ้งหนี้ส่วนที่เหลือ RI-2026-0012 · คงค้าง ฿85,600.00');
     });
 
-    it('payment kind defaults to BALANCE for a skipped-deposit deal (CREDIT_CUSTOMER at S12-S17) with nothing paid', async () => {
-      const dialog = await openPaymentDialog(payDeal(
-        { salesStage: 'PROCUREMENT', milestoneTrack: makeTrack(3, { skipDeposit: true }) },
-        { amountPaid: 0, depositPolicy: 'CREDIT_CUSTOMER' },
-      ));
-      expect(within(dialog).getByLabelText('ประเภท').value).toBe('BALANCE');
+    it.each([
+      ['CREDIT_CUSTOMER', 'PROCUREMENT', 3, true, 'BALANCE'],
+      // The backend never marks the CURRENT step skipped, so only the policy says no deposit is due (S11).
+      ['NOT_REQUIRED', 'DEPOSIT_RECEIVED', 2, false, 'BALANCE'],
+      ['REQUIRED', 'DEPOSIT_RECEIVED', 2, false, 'DEPOSIT'],
+    ])('payment kind for a %s deal at %s with nothing billed or paid (step %i, skipped %s) defaults to %s', async (depositPolicy, salesStage, step, skipDeposit, kind) => {
+      const deal = payDeal(
+        { salesStage, milestoneTrack: makeTrack(step, { skipDeposit }) },
+        { amountPaid: 0, depositPolicy, payments: [] },
+      );
+      Object.assign(deal.documents, { depositNotices: [], remainingInvoices: [] });
+      const dialog = await openPaymentDialog(deal);
+      expect(within(dialog).getByLabelText('ประเภท').value).toBe(kind);
+    });
+
+    // Owner ruling on board WP1: with no deposit, a BALANCE payment is the goods money, not "the remainder".
+    const receipt = (id, kind) => ({ id, kind, amount: 1000, receivedAt: '2026-09-01T03:00:00Z' });
+    it.each([
+      ['a no-deposit', 'CREDIT_CUSTOMER', ['BALANCE'], 'รับชำระค่าสินค้า', 'ค่าสินค้า'],
+      ['an outside-deposit', 'NOT_REQUIRED', ['BALANCE'], 'รับส่วนที่เหลือ', 'ส่วนที่เหลือ', true],
+      ['an outside-deposit unknown', 'NOT_REQUIRED', ['BALANCE'], 'รับส่วนที่เหลือ', 'ส่วนที่เหลือ', null],
+      ['a deposit', 'REQUIRED', ['BALANCE'], 'รับส่วนที่เหลือ', 'ส่วนที่เหลือ'],
+      ['a deposit-received', 'REQUIRED', ['DEPOSIT', 'BALANCE'], 'รับส่วนที่เหลือ', 'ส่วนที่เหลือ'],
+      ['a bypass-policy, deposit-received', 'WAIVED', ['DEPOSIT', 'BALANCE'], 'รับส่วนที่เหลือ', 'ส่วนที่เหลือ'],
+    ])('names the BALANCE payment on %s งาน (%s, receipts %j): row %s, option %s', async (_, depositPolicy, kinds, rowTitle, option, depositTakenOutsidePortal = false) => {
+      const deal = payDeal({}, { depositPolicy, depositTakenOutsidePortal, payments: kinds.map((kind, i) => receipt(i + 1, kind)) });
+      const dialog = await openPaymentDialog(deal);
+      expect(within(dialog).getByLabelText('ประเภท').querySelector('option[value="BALANCE"]').textContent).toBe(option);
+      expect(screen.getByText(rowTitle)).not.toBeNull();
+      cleanup();
+      render(<PhonePayments deal={deal} />);
+      expect(screen.getByText(rowTitle)).not.toBeNull();
     });
 
     // QA-19 (owner ruling 2026-10-29): account only ever moves a money stage FORWARD.

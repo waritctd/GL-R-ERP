@@ -2,6 +2,8 @@
 // from `salesStage`. This exists ONLY for the /finance list, whose rows (TicketSummaryDto) carry salesStage
 // but no milestone.
 
+import { PAYMENT_KIND_LABEL } from '../../utils/format.js';
+
 export const MONEY_TRACK = Object.freeze([
   { key: 'ORDER_RECEIVED', index: 1, label: 'ได้รับคำสั่งซื้อ' },
   { key: 'DEPOSIT_RECEIVED', index: 2, label: 'ได้รับมัดจำ' },
@@ -30,10 +32,48 @@ export function moneyMilestoneOf(salesStage) {
   return Object.hasOwn(BY_STAGE, salesStage) ? BY_STAGE[salesStage] : null;
 }
 
+export function bypassesDepositNotice(depositPolicy) {
+  return DEPOSIT_BYPASS_POLICIES.has(depositPolicy);
+}
+
+// TicketRepository#PRE_PORTAL_POLICY_REASON.
+export const PRE_PORTAL_POLICY_REASON = 'งานที่เดินมาก่อนใช้ระบบ: มัดจำรับแล้วนอกระบบ';
+
+/**
+ * The job page's reading of TicketRepository#depositTakenOutsidePortal (the finance view is served the answer): the
+ * policy reason, else the delivery rounds' pre-portal mark. undefined while the rounds cannot say.
+ */
+export function depositOutsidePortalOf(summary, roundsData) {
+  if (summary?.depositPolicy === 'NOT_REQUIRED'
+    && String(summary.depositPolicyReason ?? '').startsWith(PRE_PORTAL_POLICY_REASON)) return true;
+  const prePortal = roundsData?.order?.prePortal;
+  return typeof prePortal === 'boolean' ? prePortal : undefined;
+}
+
+/**
+ * No deposit on this งาน: the policy asks for none, none was taken outside the portal AND none was received in it. Its
+ * BALANCE is just the goods money. Anything not known (still loading, or not readable by this viewer) → false, so the
+ * usual words stay.
+ */
+export function hasNoDeposit(money) {
+  return bypassesDepositNotice(money?.depositPolicy) && money.depositTakenOutsidePortal === false && Array.isArray(money.payments)
+    && !money.payments.some((p) => p.kind === 'DEPOSIT');
+}
+
+/** A receipt's kind in words, on the sales job page and its history. */
+export function paymentKindLabel(kind, noDeposit) {
+  return kind === 'BALANCE' && noDeposit ? 'ค่าสินค้า' : PAYMENT_KIND_LABEL[kind];
+}
+
+/** A received payment's row title, desktop and phone. */
+export function paymentRowTitle(payment, money) {
+  if (payment.kind === 'BALANCE' && hasNoDeposit(money)) return 'รับชำระค่าสินค้า';
+  return `รับ${PAYMENT_KIND_LABEL[payment.kind] ?? payment.kind ?? 'ชำระ'}`;
+}
+
 /** Only the deposit milestone can be skipped, and only when the policy bypasses the deposit notice. */
 export function isMilestoneSkipped(step, depositPolicy) {
-  return step != null && step.index === DEPOSIT_RECEIVED.index
-    && depositPolicy != null && DEPOSIT_BYPASS_POLICIES.has(depositPolicy);
+  return step != null && step.index === DEPOSIT_RECEIVED.index && bypassesDepositNotice(depositPolicy);
 }
 
 /** The final-payment gate (owner ruling 2026-11-07): open once the deal is past PROCUREMENT, i.e. milestone 4+. Unknown/null = closed. */

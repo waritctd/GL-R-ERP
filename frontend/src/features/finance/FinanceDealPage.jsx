@@ -28,6 +28,7 @@ import { ExpressDocuments } from './ExpressDocuments.jsx';
 import { round2 } from '../quotations/quotationMeta.js';
 import { orderActions, pickPrimaryAction } from './financeDealActions.js';
 import { PhoneDealHero, PhoneMoneyBand, PhonePayments, PhoneSteps } from './FinanceDealPhone.jsx';
+import { hasNoDeposit } from './moneyMilestone.js';
 import { paymentPrefill } from './paymentPrefill.js';
 import { paymentDueBasisText } from './paymentDueText.js';
 import { CreditNotes } from '../creditNotes/CreditNotes.jsx';
@@ -659,7 +660,7 @@ export function FinanceDealPage({ user, showToast }) {
       {activeAction?.action === 'RECORD_PAYMENT' ? (
         <RecordPaymentModal
           prefill={recordPaymentPrefill} expressUploadEnabled={expressUploadEnabled} busy={busy} error={flowError}
-          slip={slip} slipPicker={slipPicker(recordPaymentPrefill.amount)}
+          slip={slip} slipPicker={slipPicker(recordPaymentPrefill.amount)} noDeposit={hasNoDeposit(deal.money)}
           onSubmit={(body) => run((options) => api.finance.recordPayment(deal.id, options ? { ...body, ...options } : body))}
           onClose={() => setFlow(null)}
         />

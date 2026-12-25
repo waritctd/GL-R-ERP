@@ -39,8 +39,8 @@ function Footer({ onClose, busy, submitLabel, onSubmit, tone = 'primary' }) {
 }
 
 // `prefill` is paymentPrefill(deal): { kind, amount, docLabel, basisHint } — the open notice/invoice the form starts
-// from (design m-payment). Every field stays editable.
-export function RecordPaymentModal({ prefill, expressUploadEnabled = false, busy, error, onSubmit, onClose, slip = null, slipPicker = null }) {
+// from (design m-payment). Every field stays editable. `noDeposit` is hasNoDeposit(deal.money): BALANCE reads ค่าสินค้า.
+export function RecordPaymentModal({ prefill, expressUploadEnabled = false, busy, error, onSubmit, onClose, slip = null, slipPicker = null, noDeposit = false }) {
   const [kind, setKind] = useState(prefill.kind);
   const [typedAmount, setAmount] = useState(null);
   // The picked slip's figure is the starting point (spec 0006); anything account types wins.
@@ -122,7 +122,7 @@ export function RecordPaymentModal({ prefill, expressUploadEnabled = false, busy
         {kind !== 'ADJUSTMENT' ? slipPicker : null}
         <FormField label="ประเภท" htmlFor="fin-pay-kind">
           <select id="fin-pay-kind" value={kind} onChange={(e) => setKind(e.target.value)}>
-            {PAYMENT_KINDS.map((k) => <option key={k.value} value={k.value}>{k.label}</option>)}
+            {PAYMENT_KINDS.map((k) => <option key={k.value} value={k.value}>{noDeposit && k.value === 'BALANCE' ? 'ค่าสินค้า' : k.label}</option>)}
           </select>
         </FormField>
         <div className={cn('grid gap-3', phone ? 'grid-cols-1' : 'grid-cols-[repeat(auto-fit,minmax(160px,1fr))]')}>

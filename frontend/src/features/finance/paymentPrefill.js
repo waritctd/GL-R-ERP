@@ -16,6 +16,8 @@
 // A live document is the highest ISSUED version (DRAFTs never reach the finance DTO; SUPERSEDED is history).
 // The amount is a starting point — account can still type a part payment over it.
 
+import { bypassesDepositNotice } from './moneyMilestone.js';
+
 const WHT_HINT = 'ถ้าลูกค้าหัก ณ ที่จ่าย ให้แก้ยอด';
 
 const liveIssued = (docs) => (docs ?? [])
@@ -29,8 +31,9 @@ const sumOf = (payments, kind) => (payments ?? [])
   .reduce((sum, p) => sum + (Number(p.amount) || 0), 0);
 
 function legacyDefaultKind(deal) {
-  // Something already paid -> BALANCE, plus a skipped deposit (nothing to collect up front).
-  return (Number(deal.money?.amountPaid) > 0 || (deal.milestoneTrack ?? []).some((step) => step.skipped))
+  // Something already paid -> BALANCE, as is a policy with no deposit (nothing to collect up front). Asked of the
+  // policy, not milestoneTrack's `skipped`: the backend never marks the CURRENT step skipped.
+  return (Number(deal.money?.amountPaid) > 0 || bypassesDepositNotice(deal.money?.depositPolicy))
     ? 'BALANCE' : 'DEPOSIT';
 }
 

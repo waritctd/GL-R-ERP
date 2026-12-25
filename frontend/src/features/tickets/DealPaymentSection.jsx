@@ -12,7 +12,7 @@ import { useIsMobile } from '../../hooks/useIsMobile.js';
 import { cn } from '../../utils/cn.js';
 import { downloadBlob } from '../../utils/download.js';
 import {
-  formatMoney, formatThaiDate, overdueBadgeLabel, paymentStageLabel, PAYMENT_KIND_LABEL,
+  formatMoney, formatThaiDate, overdueBadgeLabel, paymentStageLabel,
 } from '../../utils/format.js';
 import {
   dealQuotationsWithConfirmedQueryOptions, depositNoticeFileName, depositNoticesQueryOptions, pickDepositNotice,
@@ -28,6 +28,7 @@ import { isSalesOwner } from './dealOwnership.js';
 import { ReceiptSourceChip } from '../finance/ReceiptSourceChip.jsx';
 import { deliveryRoundsQueryOptions } from './delivery/deliveryRoundsQuery.js';
 import { SlipActions, unresolvedReturns, useSlips } from '../paymentSlips/PaymentSlips.jsx';
+import { depositOutsidePortalOf, hasNoDeposit, paymentKindLabel } from '../finance/moneyMilestone.js';
 import { ExpressDoneTick, NoticeAiLine } from './NoticeAi.jsx';
 
 /** `Date.parse`-safe timestamp, or `null`: an unparseable row sorts last rather than floating to the top as `NaN` would. */
@@ -270,6 +271,10 @@ export function DealPaymentSection({
   const roundSlip = (r) => slipForReceipt(receiptOfRound(r)) ?? newest((x) => x.sourceInvoiceNumber === r.invoice.number)
     ?? newest((x) => x.note === roundNote(r));
   const usedReceiptIds = new Set([depositReceipt?.receiptId, ...invoicedRounds.map((r) => receiptOfRound(r)?.receiptId)].filter(Boolean));
+  const noDeposit = hasNoDeposit({
+    depositPolicy: summary.depositPolicy, payments: paymentReceipts,
+    depositTakenOutsidePortal: depositOutsidePortalOf(summary, roundsQuery.data),
+  });
   const otherReceipts = paymentReceipts.filter((r) => !usedReceiptIds.has(r.receiptId));
   const roundNotes = new Set(invoicedRounds.map(roundNote));
   const rowSlipIds = new Set([slipForReceipt(depositReceipt), ...invoicedRounds.map(roundSlip), ...otherReceipts.map(slipForReceipt)]
@@ -462,7 +467,7 @@ export function DealPaymentSection({
       ) : null}
 
       {otherReceipts.map((rc) => (
-        <MoneyRow key={`receipt-${rc.receiptId}`} testId="money-receipt" title={`${PAYMENT_KIND_LABEL[rc.kind] ?? rc.kind} · ${formatMoney(rc.amount)}`}
+        <MoneyRow key={`receipt-${rc.receiptId}`} testId="money-receipt" title={`${paymentKindLabel(rc.kind, noDeposit) ?? rc.kind} · ${formatMoney(rc.amount)}`}
           badge={ROW_BADGE.CONFIRMED}
           lines={[`${rc.recordedByName || '-'}${rc.note ? ` · ${rc.note}` : ''} · ${formatThaiDate(rc.receivedAt)}`]}
           extra={(

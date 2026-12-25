@@ -71,7 +71,9 @@ public record FinanceDealDto(
         // CREDIT_FROM_DELIVERY (with paymentDueCreditDays) or ON_DELIVERY.
         LocalDate paymentDueDate, String paymentDueBasis, Integer paymentDueCreditDays,
         boolean overdue, Instant closeConfirmedAt,
-        boolean invoiceOnFile, boolean commissionRecorded, String amountVatBasis, List<Payment> payments) {}
+        boolean invoiceOnFile, boolean commissionRecorded, String amountVatBasis,
+        // TicketRepository#depositTakenOutsidePortal: a pre-portal deal whose deposit may have no DEPOSIT receipt here.
+        boolean depositTakenOutsidePortal, List<Payment> payments) {}
 
     /** The invoice the account recorded for the deal's commission, as finance may see it: the invoice fields and
      * the approval status only -- never a commission amount, weight, tier or payroll month. downloadPath is
