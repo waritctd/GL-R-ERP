@@ -1,0 +1,126 @@
+# 0035. Long lists open on what needs you (boards RQ1 and RQ2)
+
+**Date**: 2026-12-26
+**Status**: In Progress
+
+## Summary
+
+About 1,000 งาน and several other long lists overload users. Every list now opens on what still needs the user. Finished items leave the list and fold into one line, opened by quarter or by month. A search always covers every period. Chips are almost gone: status and type become groups inside the list or one line links.
+
+The look is on the design canvas "GL&R Portal Prototype", boards `RQ1-RecentByQuarter-DesktopAndPhone` and `RQ2-LongLists-DesktopAndPhone`, desktop and phone. The owner approved both and asked for the build on 2026-12-26.
+
+This reverses the ruling of 2026-11-16 that งานทั้งหมด always opens on ทั้งหมด. The owner approved that by asking for this build.
+
+The repository is public. This spec holds no งาน numbers, names or amounts.
+
+## Context
+
+Read only checks on production, 2026-12-26:
+
+- `sales.ticket.expected_quarter` is empty on every row, and `created_at` is an import artefact (nearly every row falls in one quarter). Neither can say which quarter a งาน belongs to.
+- Every imported delivered งาน has a `sales.delivery_request.invoice_date`.
+- `GET /api/tickets` with `fold=project` silently cuts the list at the newest 500 orders by `created_at`, so counts built on it are wrong once there are more.
+- The board reads (`SalesBoardRepository`) treat stage `DELIVERED` as open, so hundreds of delivered งาน sit in the last board column.
+
+## Requirements
+
+**The five rules** (both boards):
+
+1. Every list opens on what needs the user.
+2. Finished items leave the list and fold into one line, opened by quarter or by month.
+3. One row per thing: the latest quotation version (older versions folded), notifications grouped per งาน.
+4. About 20 rows, then "ดูอีก". Search covers every period.
+5. Almost no chips.
+
+**Acceptance criteria**:
+
+- **AC-1**: The server gives every งาน a finished date (`finishedOn`, a Bangkok calendar date, or null when not finished). One SQL rule, used by the board reads and by the ticket list.
+- **AC-2**: A shared quarter stepper shows a label like `Q4/69` and the month range, steps one quarter back or forward, never past the current quarter, and has no whole year view. Phone and desktop.
+- **AC-3**: งานทั้งหมด (board, table, phone list) opens on the current calendar quarter, Bangkok time. "This quarter" is every งาน that is not finished (any age) plus every งาน finished in that quarter.
+- **AC-4**: งานเก่า is one link with a true count. It lists งาน finished before the selected quarter, grouped by the quarter they finished, newest quarter first, a few rows per group and "ดูอีก".
+- **AC-5**: A search covers every period. Results outside the selected quarter show in their own group, "นอกไตรมาสนี้".
+- **AC-6**: The ticket list no longer cuts at 500 for the project view. Counts are true.
+- **AC-7**: The board keeps one toggle, เฉพาะงานเงียบ. The period chips are gone. พักไว้, พักยาว, เสียงาน and ยกเลิก stay as one line links.
+- **AC-8**: ภาพรวมทีมขาย counts only the selected quarter and compares with the quarter before.
+- **AC-9**: ใบเสนอราคา shows the latest version per row with older versions folded, opens on this quarter, groups ยังไม่เสร็จ and อนุมัติแล้ว, and keeps cancelled ones as one line at the bottom.
+- **AC-10**: ส่งของออก opens on what is not delivered, grouped เลยคิวส่ง, สัปดาห์นี้, ถัดไป, รอใบกำกับ. Delivered rows are one line, opened by quarter.
+- **AC-11**: แจ้งเตือน splits ต้องทำ and แจ้งให้ทราบ, groups แจ้งให้ทราบ per งาน, and the bell counts only ต้องทำ.
+- **AC-12**: The four HR request lists split รอตัดสิน and ตัดสินแล้ว. Decided ones are grouped by month.
+- **AC-13**: No access rule changes. Every new field and filter rides on rows the caller could already read.
+
+## Decision
+
+### Finished date (AC-1)
+
+One SQL expression, `ticket.FinishedRule.finishedOnSql(alias)`:
+
+| The งาน is | `finishedOn` |
+|---|---|
+| lifecycle `CLOSED_LOST` | Bangkok date of `lost_at`, else of `stage_updated_at` |
+| lifecycle `CANCELLED` | Bangkok date of `cancelled_at`, else of `stage_updated_at` |
+| lifecycle `COMPLETED`, or stage `DELIVERED` or `CLOSED_PAID` | the latest `delivery_request.invoice_date` of that งาน, else the Bangkok date of `closed_at`, else of `stage_updated_at` |
+| anything else (paused ones too) | null, not finished |
+
+Decisions made here, for the owner to confirm:
+
+- **Delivered but not yet paid counts as finished.** The board says so ("ส่งของครบ / ปิดงาน"). The cost: a งาน delivered in an older quarter and still unpaid leaves the board and sits in งานเก่า. Collecting the money stays visible in the finance lists, and such a งาน delivered in the selected quarter still shows on the board with its payment chip.
+- **The invoice date wins over the closing date.** The imported closed งาน all carry an import day as closing date, so the closing date would pull them all into the current quarter. A งาน delivered in one quarter and paid in the next therefore stays in the quarter it was delivered.
+- A งาน that is reopened, or moved back from delivered, stops being finished by itself, because the rule reads the current lifecycle and stage.
+
+### Quarter (AC-2, AC-3)
+
+Calendar quarters on the Asia/Bangkok clock, written `YYYY-Qn` in the API and `Qn/yy` (Buddhist era, two digits) on screen. `frontend/src/utils/quarter.js` holds the arithmetic, `components/common/QuarterStepper.jsx` the control. `boardFormat.js` keeps `quarterLabel` and `currentQuarter` as re exports so nothing else changes.
+
+### API surface
+
+| Endpoint | Change |
+|---|---|
+| `GET /api/tickets` | New optional `period=YYYY-Qn` with `periodScope=current` (default: not finished, or finished inside that quarter) or `older` (finished before that quarter). Without `period` nothing is filtered, which is what a search uses. Every row carries `finishedOn`. The response carries `olderCount` when `period` is given: the งาน finished before that quarter that the caller may read, add on orders not counted. With `fold=project` the list is served whole, no 500 cut. |
+| `GET /api/sales/team-board`, `GET /api/sales/my-work` | New optional `quarter=YYYY-Qn`. When given, `board` holds the open งาน that are not finished plus those finished inside that quarter, and the response carries `olderFinished` (the board rows left out because they finished earlier). Without it the response is as before, so งานของฉัน does not change. Every `BoardDeal` carries `finishedOn`. |
+| `GET /api/sales/team-overview` | New optional `quarter=YYYY-Qn`, default the current quarter. The per rep rows and the quiet list count only that quarter's board rows. New `quarterStats`: for the selected quarter and the one before, the counts and THB value of งาน finished as delivered or closed, and of งาน lost or cancelled. |
+
+A bad `period`, `periodScope` or `quarter` answers 400 with a Thai message. A quarter after the current one is allowed and simply holds only the unfinished งาน.
+
+### Value sourcing
+
+| Value on screen | Source |
+|---|---|
+| Quarter label, month range | `utils/quarter.js` from the `YYYY-Qn` key |
+| "ไตรมาสนี้ n งาน · กำลังดำเนินการ a · จบแล้ว b" | the rows of the period list: b = rows with `finishedOn`, a = the rest |
+| "งานเก่า n งาน" | `olderCount` of the ticket list |
+| Group header of งานเก่า (count, value) | the `periodScope=older` rows grouped by the quarter of `finishedOn`; value is the sum of `amountPayable` in THB |
+| "ส่งของครบก่อนไตรมาสนี้ n งาน" on the board | `olderFinished` of the board read |
+| พักไว้, พักยาว, เสียงาน, ยกเลิก counts | the period list rows by lifecycle (lost and cancelled therefore count the selected quarter) |
+| ภาพรวมทีมขาย tiles | งานที่ถืออยู่ and งานเงียบ from the quarter's board rows; ส่งของครบ / ปิดงาน and เสียงาน / ยกเลิก from `quarterStats` |
+
+### Left out on purpose
+
+- **"งานใหม่ในไตรมาสนี้" and "ได้รับใบสั่งซื้อ" on ภาพรวมทีมขาย are not built.** The only source for "new" is `created_at`, which is an import artefact today and would show almost every งาน as new in one quarter. There is no stored date for "order received". Both tiles can be added once a trustworthy date exists.
+- The table keeps its phase, movement, lifecycle and signal filters, because other screens link to them. They move behind the existing ตัวกรอง button, so the table opens with the quarter stepper, the งานเก่า link and the search only.
+- งานของฉัน (the rep's home board) is not changed here.
+
+### RQ2 decisions
+
+Recorded as each slice is built, in "RQ2 notes" below.
+
+## Build plan
+
+- [x] 1. `FinishedRule` SQL, `finishedOn` on `BoardDeal` and `TicketSummaryDto`, `utils/quarter.js`, `QuarterStepper` → AC-1, AC-2
+- [ ] 2. Ticket list `period`, `periodScope`, `olderCount`, no 500 cut; board `quarter` and `olderFinished`; งานทั้งหมด board, table and phone list on the quarter; งานเก่า; search groups → AC-3 to AC-7
+- [ ] 3. Team overview `quarter` and `quarterStats`; ภาพรวมทีมขาย by quarter → AC-8
+- [ ] 4. ใบเสนอราคา → AC-9
+- [ ] 5. ส่งของออก → AC-10
+- [ ] 6. แจ้งเตือน → AC-11
+- [ ] 7. HR request lists → AC-12
+
+Each slice: mock API twin, API digests, lint, targeted tests, a check in the running app on desktop and phone width, a code review at medium effort, then one commit.
+
+## Consequences
+
+- No migration for RQ1. The finished date is derived, never stored.
+- The project view of the ticket list is no longer bounded by 500 rows. The period filter keeps the default read to the open work plus one quarter.
+- A deep link to the table with a filter still works and still opens the table.
+
+## RQ2 notes
+
+(filled in as slices 4 to 7 are built)

@@ -68,6 +68,8 @@ public class TicketRepository {
                t.parent_ticket_id, t.child_kind,
                """ + AWARDED_BUYER_SQL + """
  AS awarded_buyer,
+               """ + FinishedRule.finishedOnSql("t") + """
+ AS finished_on,
                (SELECT pt.code FROM sales.ticket pt WHERE pt.ticket_id = t.parent_ticket_id) AS parent_code,
                (SELECT COUNT(*) FROM sales.ticket ao
                  WHERE ao.child_kind = 'ADD_ON'
@@ -1518,7 +1520,8 @@ public class TicketRepository {
             .withExpectedQuarter(rs.getString("expected_quarter"))
             .withParent(rs.getObject("parent_ticket_id", Long.class), rs.getString("parent_code"),
                 rs.getString("child_kind"), rs.getInt("add_on_count"))
-            .withAwardedBuyerName(rs.getString("awarded_buyer"));
+            .withAwardedBuyerName(rs.getString("awarded_buyer"))
+            .withFinishedOn(rs.getObject("finished_on", LocalDate.class));
     }
 
     /** One row's worth of the enrichment facts {@link SummaryFactsSql#SELECT} computes for a page of deals. */
@@ -1650,7 +1653,8 @@ public class TicketRepository {
             s.estimatedValue(), s.expectedQuarter(), f.receiptSource(),
             s.parentTicketId(), s.parentCode(), s.childKind(), s.addOnCount())
             .withAwardedBuyerName(s.awardedBuyerName())
-            .withNoDeposit(f.noDeposit());
+            .withNoDeposit(f.noDeposit())
+            .withFinishedOn(s.finishedOn());
     }
 
     /** An INVOICE document is on file. The invoice is produced by an external system and uploaded here, so its
