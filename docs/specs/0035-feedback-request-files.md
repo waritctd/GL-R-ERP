@@ -262,4 +262,8 @@ Tracer Bullet: one thin thread through database, API and screen first, then thic
 - Files added later from ที่ฉันแจ้ง get the same browser checks and the same shrink as the form, and each failed file is listed by name under the request.
 - The send button reads `ส่งเรื่อง`, as board FB1 draws it. While files upload it reads `กำลังแนบไฟล์ <k>/<n>`, and each picked file shows แนบแล้ว, กำลังแนบ or รอคิว.
 - The mock API takes the file type from the browser, since it has no need to read bytes. The Java service reads the first bytes.
+- A photo preview is released one minute after its card leaves the screen, not at once. Released at once, the same photo was fetched again on every scroll past it.
+- A picked file cannot be removed once ส่งเรื่อง is tapped. The files are already on their way by then, so the row shows รอคิว in place of the remove button.
+- A picture too long or wide for a phone's canvas (above 16 million pixels after the resize) is sent as it is, not shrunk. A phone would otherwise hand back a blank picture.
+- The code review flagged that adding and removing a file in a loop rings the admins' bells without limit. No guard was added: this spec already accepts that under Consequences and rules out an extra rate limit. The grouping follow-up above is the fix if it happens.
 - The stored display name is the last path segment of the name the browser sent, so a name with folders in it keeps only the file part.

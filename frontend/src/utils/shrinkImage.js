@@ -3,6 +3,8 @@
 export const SHRINK_ABOVE_BYTES = 1024 * 1024;
 const MAX_SHORT_SIDE = 1600;
 const JPEG_QUALITY = 0.85;
+// Past this many pixels a phone browser may hand back a blank canvas (iOS Safari stops near 16.7 million).
+const MAX_CANVAS_PIXELS = 16_000_000;
 
 /** The size to draw at: the short side at most 1600 px, never enlarged. */
 export function shrunkSize(width, height) {
@@ -28,14 +30,15 @@ async function decode(file) {
 
 /**
  * A JPEG or PNG above 1 MB becomes a JPEG whose short side is at most 1600 px, with white behind transparent areas.
- * Anything else, a photo the browser cannot read, and a result that is not smaller all come back as the original
- * file, so the reporter is never stuck: the server rules decide.
+ * Anything else, a photo the browser cannot read, one too long or wide for a phone's canvas, and a result that is
+ * not smaller all come back as the original file, so the reporter is never stuck: the server rules decide.
  */
 export async function shrinkImage(file) {
   if (!['image/jpeg', 'image/png'].includes(file.type) || file.size <= SHRINK_ABOVE_BYTES) return file;
   try {
     const image = await decode(file);
     const { width, height } = shrunkSize(image.width, image.height);
+    if (width * height > MAX_CANVAS_PIXELS) return file;
     const canvas = document.createElement('canvas');
     canvas.width = width;
     canvas.height = height;
