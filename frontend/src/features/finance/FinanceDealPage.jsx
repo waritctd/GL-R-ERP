@@ -26,7 +26,7 @@ import {
 import { MilestoneSections, money, vatCaption } from './FinanceMilestoneSections.jsx';
 import { ExpressDocuments } from './ExpressDocuments.jsx';
 import { round2 } from '../quotations/quotationMeta.js';
-import { orderActions, pickPrimaryAction } from './financeDealActions.js';
+import { orderActions, pickPrimaryAction, recordPaymentForShortSlips } from './financeDealActions.js';
 import { PhoneDealHero, PhoneMoneyBand, PhonePayments, PhoneSteps } from './FinanceDealPhone.jsx';
 import { paymentPrefill } from './paymentPrefill.js';
 import { paymentDueBasisText } from './paymentDueText.js';
@@ -98,8 +98,8 @@ function BackLink({ children, to = '/finance' }) {
 }
 
 // ?slip=<id> from เอกสารขาย › การเงิน: choose that waiting slip and open the leading incoming money action, once, then
-// drop the param so a reload does not reopen it.
-function OpenSlipOnce({ ticketId, slipId, actions, onOpen }) {
+// drop the param so a reload does not reopen it. A slip too small to close the job opens บันทึกรับชำระ instead.
+function OpenSlipOnce({ ticketId, slipId, actions, outstanding, onOpen }) {
   const [, setSearch] = useSearchParams();
   const slips = useSlips({ ticketId, status: 'PENDING' });
   const done = useRef(false);
@@ -107,7 +107,8 @@ function OpenSlipOnce({ ticketId, slipId, actions, onOpen }) {
     if (done.current || slips.isLoading) return;
     done.current = true;
     const slip = (slips.data ?? []).find((s) => String(s.id) === slipId);
-    const action = ['DEPOSIT_PAID', 'FINAL_PAYMENT', 'RECORD_PAYMENT'].map((k) => actions.find((a) => a.action === k)).find(Boolean);
+    const action = (slip && recordPaymentForShortSlips(actions, [slip], outstanding))
+      ?? ['DEPOSIT_PAID', 'FINAL_PAYMENT', 'RECORD_PAYMENT'].map((k) => actions.find((a) => a.action === k)).find(Boolean);
     if (slip && action) onOpen(slip, action);
     setSearch((prev) => { const next = new URLSearchParams(prev); next.delete('slip'); return next; }, { replace: true });
   });
@@ -380,6 +381,14 @@ export function FinanceDealPage({ user, showToast }) {
   });
   const busy = actionMutation.isPending;
 
+  // The waiting slips decide which money action leads; only worth reading when both are on offer. Number(id): the same
+  // cache entry SlipPicker reads with deal.id.
+  const loadedActions = dealQuery.data?.deal?.availableActions ?? [];
+  const waitingSlips = useSlips(
+    { ticketId: Number(id), status: 'PENDING' },
+    ['FINAL_PAYMENT', 'RECORD_PAYMENT'].every((k) => loadedActions.some((a) => a.action === k)),
+  );
+
   if (dealQuery.isLoading) return <PageSkeleton />;
 
   if (dealQuery.error) {
@@ -410,7 +419,12 @@ export function FinanceDealPage({ user, showToast }) {
   // Billing (ตั้งค่าการวางบิล) is out of scope for the finance page: never offered, whatever the server lists.
   const offered = (deal.availableActions ?? []).filter((a) => a.action !== 'SET_BILLING');
   const actions = orderActions(offered);
-  const primary = pickPrimaryAction(offered);
+  const pendingSlips = waitingSlips.isError ? [] : waitingSlips.data ?? [];
+  const shortSlipLead = recordPaymentForShortSlips(offered, pendingSlips, deal.money.amountOutstanding);
+  const primary = shortSlipLead ?? pickPrimaryAction(offered);
+  const shortSlipHint = !shortSlipLead ? null : pendingSlips.length > 1
+    ? 'สลิปแต่ละใบไม่พอกับยอดคงค้าง ให้บันทึกทีละใบ'
+    : 'ยอดในสลิปไม่พอกับยอดคงค้าง ให้บันทึกตามยอดในสลิป';
 
   function actionLabel(a) {
     if (a.action === 'ADVANCE_STAGE') {
@@ -627,7 +641,7 @@ export function FinanceDealPage({ user, showToast }) {
 
   const modals = (
     <>
-      {slipParam ? <OpenSlipOnce ticketId={deal.id} slipId={slipParam} actions={offered} onOpen={openWithSlip} /> : null}
+      {slipParam ? <OpenSlipOnce ticketId={deal.id} slipId={slipParam} actions={offered} outstanding={deal.money.amountOutstanding} onOpen={openWithSlip} /> : null}
       {confirm ? (
         <ConfirmDialog
           open
@@ -792,6 +806,7 @@ export function FinanceDealPage({ user, showToast }) {
         </details>
         {primary || revoke ? (
           <PhoneActionBar>
+            {shortSlipHint ? <p className="m-0 text-sm text-text-secondary">{shortSlipHint}</p> : null}
             {primary ? <Button type="button" className={PHONE_BTN} onClick={() => startAction(primary)}>{actionLabel(primary)}</Button> : null}
             {revoke ? <Button type="button" variant="text" className="min-h-11 !w-auto self-center text-danger-dark" onClick={() => startAction(revoke)}>{actionLabel(revoke)}</Button> : null}
           </PhoneActionBar>
@@ -827,6 +842,7 @@ export function FinanceDealPage({ user, showToast }) {
 
         {primary || overflowItems.length ? (
           <div className="flex flex-wrap items-center gap-2 border-t border-border pt-4">
+            {shortSlipHint ? <p className="m-0 basis-full text-sm text-text-secondary">{shortSlipHint}</p> : null}
             {primary ? (
               <Button type="button" className="min-w-0 flex-1 whitespace-nowrap pointer-coarse:min-h-11" onClick={() => startAction(primary)}>
                 {actionLabel(primary)}

@@ -30,3 +30,17 @@ export function orderActions(actions) {
 export function pickPrimaryAction(actions) {
   return orderActions(actions).find((a) => !NEVER_PRIMARY.has(a.action)) ?? null;
 }
+
+const satang = (value) => Math.round(Number(value) * 100);
+
+/**
+ * RECORD_PAYMENT when it must lead instead of FINAL_PAYMENT, else null. FINAL_PAYMENT is refused (409) for a slip more
+ * than 1 baht short of the outstanding amount (FinanceDealService#confirmFinalPayment), so when none of `slips` covers
+ * it each one has to be recorded on its own. A deposit still to confirm keeps the lead.
+ */
+export function recordPaymentForShortSlips(actions, slips, outstanding) {
+  const offered = (name) => (actions ?? []).find((a) => a.action === name);
+  const record = offered('RECORD_PAYMENT');
+  if (!record || !offered('FINAL_PAYMENT') || offered('DEPOSIT_PAID') || !slips?.length) return null;
+  return slips.some((s) => satang(s.amount) + 100 >= satang(outstanding)) ? null : record;
+}
