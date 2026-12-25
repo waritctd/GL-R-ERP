@@ -129,7 +129,7 @@ Recorded as each slice is built, in "RQ2 notes" below.
 - [x] 1. `FinishedRule` SQL, `finishedOn` on `BoardDeal` and `TicketSummaryDto`, `utils/quarter.js`, `QuarterStepper` → AC-1, AC-2
 - [x] 2. Ticket list `period`, `periodScope`, `olderCount`, no 500 cut; board `quarter` and `olderFinished`; งานทั้งหมด board, table and phone list on the quarter; งานเก่า; search groups → AC-3 to AC-7
 - [x] 3. Team overview `quarter` and `quarterStats`; ภาพรวมทีมขาย by quarter → AC-8
-- [ ] 4. ใบเสนอราคา → AC-9
+- [x] 4. ใบเสนอราคา → AC-9
 - [ ] 5. ส่งของออก → AC-10
 - [ ] 6. แจ้งเตือน → AC-11
 - [ ] 7. HR request lists → AC-12
@@ -145,3 +145,16 @@ Each slice: mock API twin, API digests, lint, targeted tests, a check in the run
 ## RQ2 notes
 
 (filled in as slices 4 to 7 are built)
+
+### Slice 4, ใบเสนอราคา (AC-9)
+
+Screen only. No API or database change.
+
+- **One row per document.** In the default view (by number) the revisions of one number fold under the latest one. "เวอร์ชันก่อนหน้า n" opens them. They are closed by default, in both views. Before this they were open by default in the grouped view and separate rows in the flat one.
+- **The row is the latest version, not the one in force.** A new draft revision of an approved quotation is the thing that needs you, so it is the row, and the approved one is one tap away. The grouped view keeps its old rule (the version in force on top).
+- **Opens on this quarter.** "ไตรมาสนี้" is a new first choice in the ช่วงเวลา filter and the default. A quotation still being worked on (draft, or waiting for approval) shows whatever its date. A finished one shows when it was approved in this quarter, or dated in it when it was never approved. The cut is by document, so an older version always stays with its row.
+- **What the quarter leaves out is one line**, "จบก่อนไตรมาสนี้ n ใบ · ดูทุกช่วงเวลา", under the list.
+- **Cancelled quotations are one line** under ทั้งหมด, "ยกเลิกแล้ว n ใบ", which opens the ยกเลิก list. The ยกเลิก chip shows only while that list is open.
+- **A search reads every period** and finds cancelled ones too.
+- **Tab numbers on the quarter default.** รออนุมัติ and ฉบับแก้ keep the server's number, which is right because work to do is never cut by date. The open tab counts its own documents. อนุมัติแล้ว shows no number until it is opened, because the server count covers every period and would not match the list.
+- **Not built: the two headed groups ยังไม่เสร็จ and อนุมัติแล้ว.** Sales asked on 2026-11-16 for this list to run by number, and a grouped order would undo that. The chips รออนุมัติ, ฉบับแก้ and อนุมัติแล้ว already split the list the same way. Please confirm, or say that the groups should win over the number order.
