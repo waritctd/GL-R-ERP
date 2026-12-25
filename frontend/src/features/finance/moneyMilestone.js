@@ -30,10 +30,13 @@ export function moneyMilestoneOf(salesStage) {
   return Object.hasOwn(BY_STAGE, salesStage) ? BY_STAGE[salesStage] : null;
 }
 
+export function bypassesDepositNotice(depositPolicy) {
+  return DEPOSIT_BYPASS_POLICIES.has(depositPolicy);
+}
+
 /** Only the deposit milestone can be skipped, and only when the policy bypasses the deposit notice. */
 export function isMilestoneSkipped(step, depositPolicy) {
-  return step != null && step.index === DEPOSIT_RECEIVED.index
-    && depositPolicy != null && DEPOSIT_BYPASS_POLICIES.has(depositPolicy);
+  return step != null && step.index === DEPOSIT_RECEIVED.index && bypassesDepositNotice(depositPolicy);
 }
 
 /** The final-payment gate (owner ruling 2026-11-07): open once the deal is past PROCUREMENT, i.e. milestone 4+. Unknown/null = closed. */
