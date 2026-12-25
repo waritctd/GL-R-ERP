@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { FinanceDealPage } from './FinanceDealPage.jsx';
 import { makeFinanceDeal, makeTrack } from '../../test/fixtures/financeDeal.js';
 import { api } from '../../api/index.js';
+import { PhonePayments } from './FinanceDealPhone.jsx';
 
 globalThis.React = React;
 
@@ -335,6 +336,23 @@ describe('FinanceDealPage', () => {
       Object.assign(deal.documents, { depositNotices: [], remainingInvoices: [] });
       const dialog = await openPaymentDialog(deal);
       expect(within(dialog).getByLabelText('ประเภท').value).toBe(kind);
+    });
+
+    // Owner ruling on board WP1: with no deposit, a BALANCE payment is the goods money, not "the remainder".
+    const receipt = (id, kind) => ({ id, kind, amount: 1000, receivedAt: '2026-09-01T03:00:00Z' });
+    it.each([
+      ['a no-deposit', 'CREDIT_CUSTOMER', ['BALANCE'], 'รับชำระค่าสินค้า', 'ค่าสินค้า'],
+      ['a deposit', 'REQUIRED', ['BALANCE'], 'รับส่วนที่เหลือ', 'ส่วนที่เหลือ'],
+      ['a deposit-received', 'REQUIRED', ['DEPOSIT', 'BALANCE'], 'รับส่วนที่เหลือ', 'ส่วนที่เหลือ'],
+      ['a bypass-policy, deposit-received', 'WAIVED', ['DEPOSIT', 'BALANCE'], 'รับส่วนที่เหลือ', 'ส่วนที่เหลือ'],
+    ])('names the BALANCE payment on %s งาน (%s, receipts %j): row %s, option %s', async (_, depositPolicy, kinds, rowTitle, option) => {
+      const deal = payDeal({}, { depositPolicy, payments: kinds.map((kind, i) => receipt(i + 1, kind)) });
+      const dialog = await openPaymentDialog(deal);
+      expect(within(dialog).getByLabelText('ประเภท').querySelector('option[value="BALANCE"]').textContent).toBe(option);
+      expect(screen.getByText(rowTitle)).not.toBeNull();
+      cleanup();
+      render(<PhonePayments deal={deal} />);
+      expect(screen.getByText(rowTitle)).not.toBeNull();
     });
 
     // QA-19 (owner ruling 2026-10-29): account only ever moves a money stage FORWARD.
