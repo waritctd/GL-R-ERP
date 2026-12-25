@@ -426,7 +426,7 @@ export function AccountFinancePage({ user, showToast }) {
       .map((ticket) => ({
         ticket,
         action: nextAccountAction(ticket, user?.role),
-        milestone: moneyMilestoneOf(ticket.salesStage),
+        milestone: moneyMilestoneOf(ticket.salesStage, ticket.noDeposit),
       }))
       .sort((a, b) => {
         const ua = a.action?.urgent === true;
@@ -469,7 +469,7 @@ export function AccountFinancePage({ user, showToast }) {
   const searchRows = useMemo(() => search.tickets.map((ticket) => ({
     ticket,
     action: nextAccountAction(ticket, user?.role),
-    milestone: moneyMilestoneOf(ticket.salesStage),
+    milestone: moneyMilestoneOf(ticket.salesStage, ticket.noDeposit),
   })), [search.tickets, user?.role]);
   const searchField = (
     <SearchField

@@ -1524,10 +1524,10 @@ public class TicketRepository {
     /** One row's worth of the enrichment facts {@link SummaryFactsSql#SELECT} computes for a page of deals. */
     private record SummaryFacts(BigDecimal payable, BigDecimal paid, boolean balanceReceipt, boolean stale,
                                 PaymentDue due, boolean hasInvoice, CommissionAndLiveQuotation extras,
-                                String receiptSource, String paymentStatus) {
+                                String receiptSource, String paymentStatus, boolean noDeposit) {
         /** A deal with no facts row (deleted between the two statements): nothing owed, nothing flagged. */
         static final SummaryFacts NONE = new SummaryFacts(BigDecimal.ZERO, BigDecimal.ZERO, false, false, null, false,
-            new CommissionAndLiveQuotation(false, null, Set.of(), null), null, null);
+            new CommissionAndLiveQuotation(false, null, Set.of(), null), null, null, false);
     }
 
     private Map<Long, SummaryFacts> summaryFacts(List<Long> ids) {
@@ -1556,7 +1556,7 @@ public class TicketRepository {
                 rs.getBoolean("has_invoice"),
                 new CommissionAndLiveQuotation(rs.getBoolean("commission_recorded"), live,
                     readTextArray(rs, "quoted_recipients"), rs.getBigDecimal("deposit_due")),
-                rs.getString("receipt_source"), rs.getString("payment_status")));
+                rs.getString("receipt_source"), rs.getString("payment_status"), rs.getBoolean("no_deposit")));
         });
         return byId;
     }
@@ -1649,7 +1649,8 @@ public class TicketRepository {
             s.keyedById(), s.stageChangedInRange(), s.activityInRange(), s.lastActivityAt(), s.pauseReturnOn(),
             s.estimatedValue(), s.expectedQuarter(), f.receiptSource(),
             s.parentTicketId(), s.parentCode(), s.childKind(), s.addOnCount())
-            .withAwardedBuyerName(s.awardedBuyerName());
+            .withAwardedBuyerName(s.awardedBuyerName())
+            .withNoDeposit(f.noDeposit());
     }
 
     /** An INVOICE document is on file. The invoice is produced by an external system and uploaded here, so its
@@ -4239,6 +4240,12 @@ public class TicketRepository {
                FROM sales.payment_receipt pr
               WHERE pr.ticket_id = t.ticket_id AND pr.kind <> 'ADJUSTMENT' AND pr.amount > 0)""";
 
+        /** TicketSummaryDto#noDeposit for the deal at {@code t}: all three conditions. */
+        static final String NO_DEPOSIT_SQL = "(t.deposit_policy IN ('" + String.join("','", DepositPolicy.NON_REQUIRED)
+            + "') AND NOT " + outsideDepositSql("t")
+            + " AND NOT EXISTS (SELECT 1 FROM sales.payment_receipt dr"
+            + " WHERE dr.ticket_id = t.ticket_id AND dr.kind = 'DEPOSIT'))";
+
         static final String SELECT = "SELECT t.ticket_id, ("
             + payableAmountSelect("t.ticket_id") + ") AS payable, ("
             + paidAmountSelect("t.ticket_id") + ") AS paid, "
@@ -4258,6 +4265,8 @@ public class TicketRepository {
               ORDER BY d.version DESC, d.deposit_notice_id DESC LIMIT 1) AS deposit_due,
             """ + RECEIPT_SOURCE_SQL + """
              AS receipt_source,
+            """ + NO_DEPOSIT_SQL + """
+             AS no_deposit,
             t.payment_status
               FROM sales.ticket t
               LEFT JOIN LATERAL (

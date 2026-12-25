@@ -32,7 +32,8 @@ const sumOf = (payments, kind) => (payments ?? [])
 
 function legacyDefaultKind(deal) {
   // Something already paid -> BALANCE, as is a policy with no deposit (nothing to collect up front). Asked of the
-  // policy, not milestoneTrack's `skipped`: the backend never marks the CURRENT step skipped.
+  // policy, not milestoneTrack's `skipped`: a bypass งาน still on the deposit step (deposit taken outside the portal)
+  // is current there, not skipped.
   return (Number(deal.money?.amountPaid) > 0 || bypassesDepositNotice(deal.money?.depositPolicy))
     ? 'BALANCE' : 'DEPOSIT';
 }

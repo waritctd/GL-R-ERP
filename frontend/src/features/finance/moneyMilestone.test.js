@@ -29,6 +29,12 @@ describe('moneyMilestone (mirrors MoneyMilestone.java)', () => {
     else expect(step?.index).toBe(index);
   });
 
+  it('a งาน with no deposit is already on goods at DEPOSIT_RECEIVED, and nowhere else changes', () => {
+    for (const [stage, index] of Object.entries(EXPECTED)) {
+      expect(moneyMilestoneOf(stage, true)?.index ?? null).toBe(stage === 'DEPOSIT_RECEIVED' ? 3 : index);
+    }
+  });
+
   it('only the deposit milestone can be skipped, and only for a bypassing policy', () => {
     const deposit = MONEY_TRACK[1];
     for (const policy of ['NOT_REQUIRED', 'WAIVED', 'CREDIT_CUSTOMER']) {

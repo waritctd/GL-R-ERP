@@ -4,7 +4,7 @@ import { cn } from '../../utils/cn.js';
 import { StatusBadge } from '../../components/common/StatusBadge.jsx';
 import { formatThaiDate, fulfilmentStatusLabel } from '../../utils/format.js';
 import { money } from './FinanceMilestoneSections.jsx';
-import { paymentRowTitle } from './moneyMilestone.js';
+import { hasNoDeposit, paymentRowTitle } from './moneyMilestone.js';
 import { paymentDueBasisText } from './paymentDueText.js';
 
 // The finance deal page on a phone (board M73): a hero, the money summary, five compact steps, the receipts and the
@@ -74,7 +74,10 @@ export function PhoneSteps({ deal, waiting }) {
     <PhoneSection title="ขั้นการเงิน" meta={currentIndex ? `ขั้น ${currentIndex} จาก ${track.length}` : null}>
       <PhoneCard>
         {track.map((step) => {
-          const done = currentIndex > 0 && step.index < currentIndex;
+          const past = currentIndex > 0 && step.index < currentIndex;
+          // Passed without a deposit: nothing was done there. Not step.skipped alone, which a pre-portal deposit sets too.
+          const passedOver = past && step.index === 2 && hasNoDeposit(deal.money);
+          const done = past && !passedOver;
           const now = step.current;
           const detail = stepDetail(step, deal);
           return (
@@ -87,6 +90,7 @@ export function PhoneSteps({ deal, waiting }) {
                 {detail ? <small className="text-sm text-text-muted">{detail}</small> : null}
               </span>
               {now && waiting ? <span className="self-start"><PhonePill tone="warn">รอดำเนินการ</PhonePill></span> : null}
+              {passedOver ? <span className="self-start"><PhonePill>ข้าม</PhonePill></span> : null}
             </div>
           );
         })}

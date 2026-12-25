@@ -110,15 +110,12 @@ public class DocumentChainService {
         }
         String depositState = DocumentChainRules.depositState(facts);
         boolean bypass = DepositPolicy.bypassesDepositNotice(s.depositPolicy());
-        // The job and finance pages count every receipt row (a removed one is deleted), so this reads the same list.
-        boolean noneTaken = bypass && !tickets.depositTakenOutsidePortal(ticketId)
-            && tickets.findReceiptsByTicket(ticketId).stream().noneMatch(r -> "DEPOSIT".equals(r.kind()));
         DocumentChainDto.Deposit deposit = new DocumentChainDto.Deposit(s.depositPolicy(),
             !bypass, percent, depositState,
             DocumentChainRules.depositBlockedReason(facts),
             picked == null ? null : picked.id(), issuedNotice == null ? null : issuedNotice.id(),
             issuedNotice == null ? null : issuedNotice.docNumber(), issuedNotice == null ? null : issuedNotice.issueDate(),
-            draftNotice != null, DocumentChainRules.PAID.equals(depositState), noneTaken);
+            draftNotice != null, DocumentChainRules.PAID.equals(depositState), s.noDeposit());
 
         // ── remaining invoice: the deal page's pick — the ISSUED, else the DRAFT ──
         // several partial notices may stand at once (spec 0029): a whole-balance one leads, else the first partial
