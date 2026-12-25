@@ -567,7 +567,7 @@ describe('buildQuotationChecklist', () => {
     // the editor says so before the click. (A blank one is fine: the field is optional.)
     expect([...meta.QUOTATION_BLOCKING_CHECKS].sort()).toEqual(
       ['creditDaysInvalid', 'customer', 'deal', 'entryChannel', 'items', 'liveDirectQuotation', 'livePricingRequest',
-        'locationLabels', 'orderedByEmail', 'priceModeLanguage', 'project', 'recipient', 'recipientOffRoute'],
+        'locationLabels', 'orderedByEmail', 'plainNotesTooMany', 'priceModeLanguage', 'project', 'recipient', 'recipientOffRoute'],
     );
     // The submit-only set: บันทึกร่าง still works, ส่งขออนุมัติ is disabled (QuotationEditorPage guards).
     expect([...meta.QUOTATION_SUBMIT_BLOCKING_CHECKS].sort()).toEqual(['creditDays', 'leadTime']);

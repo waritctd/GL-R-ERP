@@ -941,7 +941,10 @@ public final class DealQuotationDtos {
         /** V232 — the approved quotation item this line reuses at its approved price (add-on orders only); null otherwise. */
         Long sourceQuotationItemId,
         /** V251 -- optional free-text note printed in parentheses after this item's import lead time; null when blank. */
-        String leadTimeNote
+        String leadTimeNote,
+        /** #155 -- PLAIN rows only: "FREIGHT" | "CUTTING" | "OTHER", which decides the หมายเหตุ a Thai document with no
+         * tile row prints (PlainKindNotes). Null on every older row: notes print as before. */
+        String plainKind
     ) {
         /** The pre-V251 canonical shape (no #leadTimeNote) -- kept so every existing construction site compiles unchanged. */
         public DealQuotationItemDto(
@@ -970,13 +973,13 @@ public final class DealQuotationDtos {
                 specialPriceSqm, adjustmentPct, adjustmentDeadline, specialPriceLine, adjustmentAmount,
                 hasPicture, picturePlacement, pictureUrl, sqmPerBox, roundToFullBox, priceChangedFromCeo,
                 ceoListUnitPrice, ceoDiscountPct, ceoSpecialPriceSqm, ceoDirectNetPrice, ceoNetUnitPrice,
-                listPriceSqm, directNetPriceSqm, priceMode, stockSource, sourceQuotationItemId, null);
+                listPriceSqm, directNetPriceSqm, priceMode, stockSource, sourceQuotationItemId, null, null);
         }
 
 
         /** The account view -- net unit price and line amount stay; every list-price / discount / CEO pricing field is emptied. */
         public DealQuotationItemDto withoutPriceInternals() {
-            return new DealQuotationItemDto(id, seq, locationLabel, null, productCode, brand, model, color, texture, sizeText, thicknessMm, sqmPerPiece, quantityMode, areaSqm, piecesInput, wastageMode, wastageValue, piecesPerBox, null, null, originCountry, leadTimeMinDays, leadTimeMaxDays, itemNotes, piecesPerSqm, piecesBeforeWastage, piecesAfterWastage, piecesFinal, boxes, netUnitPrice, lineAmount, descriptionLine, sizeLine, null, lineType, quantity, unit, null, null, adjustmentDeadline, null, null, hasPicture, picturePlacement, pictureUrl, sqmPerBox, roundToFullBox, false, null, null, null, null, null, null, directNetPriceSqm, null, stockSource, sourceQuotationItemId, leadTimeNote);
+            return new DealQuotationItemDto(id, seq, locationLabel, null, productCode, brand, model, color, texture, sizeText, thicknessMm, sqmPerPiece, quantityMode, areaSqm, piecesInput, wastageMode, wastageValue, piecesPerBox, null, null, originCountry, leadTimeMinDays, leadTimeMaxDays, itemNotes, piecesPerSqm, piecesBeforeWastage, piecesAfterWastage, piecesFinal, boxes, netUnitPrice, lineAmount, descriptionLine, sizeLine, null, lineType, quantity, unit, null, null, adjustmentDeadline, null, null, hasPicture, picturePlacement, pictureUrl, sqmPerBox, roundToFullBox, false, null, null, null, null, null, null, directNetPriceSqm, null, stockSource, sourceQuotationItemId, leadTimeNote, plainKind);
         }
 
         /** This item carrying value as its own #priceMode — the same appended-field device as #withSqmPerBox. Every
@@ -990,7 +993,7 @@ public final class DealQuotationDtos {
                 unit, specialPriceSqm, adjustmentPct, adjustmentDeadline, specialPriceLine, adjustmentAmount,
                 hasPicture, picturePlacement, pictureUrl, sqmPerBox, roundToFullBox,
                 priceChangedFromCeo, ceoListUnitPrice, ceoDiscountPct, ceoSpecialPriceSqm, ceoDirectNetPrice,
-                ceoNetUnitPrice, listPriceSqm, directNetPriceSqm, value, stockSource, sourceQuotationItemId, leadTimeNote);
+                ceoNetUnitPrice, listPriceSqm, directNetPriceSqm, value, stockSource, sourceQuotationItemId, leadTimeNote, plainKind);
         }
 
                 /** The pre-V232 canonical shape (with #stockSource, no #sourceQuotationItemId) -- kept so every existing construction site compiles unchanged. */
@@ -1062,7 +1065,7 @@ public final class DealQuotationDtos {
                 unit, specialPriceSqm, adjustmentPct, adjustmentDeadline, specialPriceLine, adjustmentAmount,
                 hasPicture, picturePlacement, pictureUrl, sqmPerBox, roundToFullBox,
                 priceChangedFromCeo, ceoListUnitPrice, ceoDiscountPct, ceoSpecialPriceSqm, ceoDirectNetPrice,
-                ceoNetUnitPrice, listPriceSqm, directNetPriceSqm, priceMode, value, sourceQuotationItemId, leadTimeNote);
+                ceoNetUnitPrice, listPriceSqm, directNetPriceSqm, priceMode, value, sourceQuotationItemId, leadTimeNote, plainKind);
         }
 
         /** This row carrying {@code value} as its {@link #leadTimeNote}, everything else unchanged. */
@@ -1075,7 +1078,20 @@ public final class DealQuotationDtos {
                 unit, specialPriceSqm, adjustmentPct, adjustmentDeadline, specialPriceLine, adjustmentAmount,
                 hasPicture, picturePlacement, pictureUrl, sqmPerBox, roundToFullBox,
                 priceChangedFromCeo, ceoListUnitPrice, ceoDiscountPct, ceoSpecialPriceSqm, ceoDirectNetPrice,
-                ceoNetUnitPrice, listPriceSqm, directNetPriceSqm, priceMode, stockSource, sourceQuotationItemId, value);
+                ceoNetUnitPrice, listPriceSqm, directNetPriceSqm, priceMode, stockSource, sourceQuotationItemId, value, plainKind);
+        }
+
+        /** This row carrying {@code value} as its {@link #plainKind}, everything else unchanged. */
+        public DealQuotationItemDto withPlainKind(String value) {
+            return new DealQuotationItemDto(id, seq, locationLabel, catalogPriceId, productCode, brand, model,
+                color, texture, sizeText, thicknessMm, sqmPerPiece, quantityMode, areaSqm, piecesInput,
+                wastageMode, wastageValue, piecesPerBox, unitPrice, discountPct, originCountry, leadTimeMinDays,
+                leadTimeMaxDays, itemNotes, piecesPerSqm, piecesBeforeWastage, piecesAfterWastage, piecesFinal,
+                boxes, netUnitPrice, lineAmount, descriptionLine, sizeLine, calculationLine, lineType, quantity,
+                unit, specialPriceSqm, adjustmentPct, adjustmentDeadline, specialPriceLine, adjustmentAmount,
+                hasPicture, picturePlacement, pictureUrl, sqmPerBox, roundToFullBox,
+                priceChangedFromCeo, ceoListUnitPrice, ceoDiscountPct, ceoSpecialPriceSqm, ceoDirectNetPrice,
+                ceoNetUnitPrice, listPriceSqm, directNetPriceSqm, priceMode, stockSource, sourceQuotationItemId, leadTimeNote, value);
         }
 
         /** This row carrying {@code value} as its {@link #sourceQuotationItemId}, everything else unchanged. */
@@ -1088,7 +1104,7 @@ public final class DealQuotationDtos {
                 unit, specialPriceSqm, adjustmentPct, adjustmentDeadline, specialPriceLine, adjustmentAmount,
                 hasPicture, picturePlacement, pictureUrl, sqmPerBox, roundToFullBox,
                 priceChangedFromCeo, ceoListUnitPrice, ceoDiscountPct, ceoSpecialPriceSqm, ceoDirectNetPrice,
-                ceoNetUnitPrice, listPriceSqm, directNetPriceSqm, priceMode, stockSource, value, leadTimeNote);
+                ceoNetUnitPrice, listPriceSqm, directNetPriceSqm, priceMode, stockSource, value, leadTimeNote, plainKind);
         }
 
         /** The canonical shape without the CEO-original/changed-flag fields — kept so every
@@ -1177,7 +1193,7 @@ public final class DealQuotationDtos {
                 unit, specialPriceSqm, adjustmentPct, adjustmentDeadline, specialPriceLine, adjustmentAmount,
                 hasPicture, picturePlacement, pictureUrl, value, roundToFullBox,
                 priceChangedFromCeo, ceoListUnitPrice, ceoDiscountPct, ceoSpecialPriceSqm, ceoDirectNetPrice,
-                ceoNetUnitPrice, listPriceSqm, directNetPriceSqm, priceMode, stockSource, sourceQuotationItemId, leadTimeNote);
+                ceoNetUnitPrice, listPriceSqm, directNetPriceSqm, priceMode, stockSource, sourceQuotationItemId, leadTimeNote, plainKind);
         }
 
         /** This item carrying value as its #roundToFullBox — same device as #withSqmPerBox, for the same reason (both
@@ -1191,7 +1207,7 @@ public final class DealQuotationDtos {
                 unit, specialPriceSqm, adjustmentPct, adjustmentDeadline, specialPriceLine, adjustmentAmount,
                 hasPicture, picturePlacement, pictureUrl, sqmPerBox, value,
                 priceChangedFromCeo, ceoListUnitPrice, ceoDiscountPct, ceoSpecialPriceSqm, ceoDirectNetPrice,
-                ceoNetUnitPrice, listPriceSqm, directNetPriceSqm, priceMode, stockSource, sourceQuotationItemId, leadTimeNote);
+                ceoNetUnitPrice, listPriceSqm, directNetPriceSqm, priceMode, stockSource, sourceQuotationItemId, leadTimeNote, plainKind);
         }
 
         /** This item carrying the CEO-comparison fields — same device as
@@ -1207,7 +1223,7 @@ public final class DealQuotationDtos {
                 unit, specialPriceSqm, adjustmentPct, adjustmentDeadline, specialPriceLine, adjustmentAmount,
                 hasPicture, picturePlacement, pictureUrl, sqmPerBox, roundToFullBox,
                 changed, listUnitPrice, discountPct2, specialPriceSqm2, directNetPrice, netUnitPrice2,
-                listPriceSqm, directNetPriceSqm, priceMode, stockSource, sourceQuotationItemId, leadTimeNote);
+                listPriceSqm, directNetPriceSqm, priceMode, stockSource, sourceQuotationItemId, leadTimeNote, plainKind);
         }
 
         /** This item carrying the per-ตร.ม. prices as the rep typed them (V192.2) — the same
@@ -1223,7 +1239,7 @@ public final class DealQuotationDtos {
                 unit, specialPriceSqm, adjustmentPct, adjustmentDeadline, specialPriceLine, adjustmentAmount,
                 hasPicture, picturePlacement, pictureUrl, sqmPerBox, roundToFullBox,
                 priceChangedFromCeo, ceoListUnitPrice, ceoDiscountPct, ceoSpecialPriceSqm, ceoDirectNetPrice,
-                ceoNetUnitPrice, list, directNet, priceMode, stockSource, sourceQuotationItemId, leadTimeNote);
+                ceoNetUnitPrice, list, directNet, priceMode, stockSource, sourceQuotationItemId, leadTimeNote, plainKind);
         }
 
         /** This item with its picture fields set from the stored link (repository read path). */
@@ -1239,7 +1255,7 @@ public final class DealQuotationDtos {
                 has ? "/api/deal-quotations/" + quotationId + "/items/" + id + "/picture" : null, sqmPerBox,
                 roundToFullBox,
                 priceChangedFromCeo, ceoListUnitPrice, ceoDiscountPct, ceoSpecialPriceSqm, ceoDirectNetPrice,
-                ceoNetUnitPrice, listPriceSqm, directNetPriceSqm, priceMode, stockSource, sourceQuotationItemId, leadTimeNote);
+                ceoNetUnitPrice, listPriceSqm, directNetPriceSqm, priceMode, stockSource, sourceQuotationItemId, leadTimeNote, plainKind);
         }
     }
 

@@ -9396,7 +9396,7 @@ function mockReusesApprovedPricesOnly(row, ticket) {
       && (a.leadTimeMinDays ?? null) === (b.leadTimeMinDays ?? null)
       && (a.leadTimeMaxDays ?? null) === (b.leadTimeMaxDays ?? null) && sameMockText(a.stockSource, b.stockSource)
       && sameMockText(a.locationLabel, b.locationLabel) && sameMockText(a.itemNotes, b.itemNotes)
-      && sameMockText(a.leadTimeNote, b.leadTimeNote);
+      && sameMockText(a.leadTimeNote, b.leadTimeNote) && sameMockText(a.plainKind, b.plainKind);
   });
 }
 
@@ -10165,6 +10165,8 @@ function buildDealQuotationItems(inputs, priceMode, existingItems = null, docume
       sourceQuotationItemId: item.sourceQuotationItemId ?? null,
       // V251 (DealQuotationService#buildItem): trimmed, blank = null; an ADJUSTMENT row has no lead time.
       leadTimeNote: dealQuotationLineType(item) === 'ADJUSTMENT' ? null : (item.leadTimeNote?.trim() || null),
+      // V305: a PLAIN row's type; it decides the printed notes.
+      plainKind: dealQuotationLineType(item) === 'PLAIN' ? (item.plainKind || null) : null,
     };
   });
   const known = items.every((it) => it.lineAmount != null);

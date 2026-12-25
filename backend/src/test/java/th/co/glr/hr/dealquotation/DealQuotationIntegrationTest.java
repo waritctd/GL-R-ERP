@@ -533,6 +533,75 @@ class DealQuotationIntegrationTest extends AbstractPostgresIntegrationTest {
             .contains("2.บริษัทขอรับเงินค่าสินค้า 100% เมื่อสั่งซื้อสินค้า");
     }
 
+    /** A สินค้า/บริการอื่น row of the given type (#155); null = a row saved before types existed. */
+    private static ItemInput plainRow(String kind) {
+        return new ItemInput(null, null, null, null, null, null, null, null, null, null, null, null, null, null, null,
+            null, new BigDecimal("500.00"), BigDecimal.ZERO, null, null, null, null, WastageCalculator.LINE_TYPE_PLAIN,
+            "บริการทดสอบ", BigDecimal.ONE, "งาน", null, null, null, null, null, null, null, null, null, null, null, null,
+            null, null, kind);
+    }
+
+    private UpsertDealQuotationRequest withNotes(UpsertDealQuotationRequest base, String customerNotes) {
+        return new UpsertDealQuotationRequest(base.contactId(), base.deptCode(), base.unitCode(), base.offerDate(),
+            base.depositPercent(), base.remainderMode(), base.creditDays(), 45, base.validityMode(),
+            base.validityUntil(), customerNotes, base.priceMode(), base.documentLanguage(), base.currency(),
+            base.printedByDisplayId(), base.salesRepDisplayId(), base.projectName(), base.omitContactHonorific(),
+            base.fullPaymentTerm(), base.items()).withRecipientType("OWNER");
+    }
+
+    private static List<String> printedNotes(DealQuotationDto quotation) {
+        return DealQuotationRenderAdapter.toRenderModel(quotation, null, null).remarkLines();
+    }
+
+    /** #155: ค่าขนส่ง / ค่าตัด print their own numbered notes with the validity once, last, and are stored as 100% up front. */
+    @Test
+    void plainKinds_freightAndCutting_printTheirNotes_andFixThePaymentAt100Percent() throws Exception {
+        DealQuotationDto created = quotationService.create(ticketId,
+            withDepositAndTerm(withNotes(upsertRequest(List.of(plainRow("CUTTING"), plainRow("FREIGHT"))), "ไม่พิมพ์"),
+                50, "CREDIT", 30, null), salesActor);
+
+        assertThat(created.items()).extracting(i -> i.plainKind()).containsExactly("CUTTING", "FREIGHT");
+        assertThat(created.depositPercent()).isEqualTo(100);
+        assertThat(created.remainderMode()).isNull();
+        assertThat(created.creditDays()).isNull();
+        List<String> notes = printedNotes(created);
+        assertThat(notes).hasSize(7);
+        assertThat(notes.get(0)).isEqualTo("1.บริษัทขอรับเงินค่าบริการขนส่ง 100% ก่อนดำเนินการจัดส่ง");
+        assertThat(notes.get(3)).isEqualTo("4.บริษัทขอรับเงินค่าบริการตัด 100% ก่อนดำเนินการตัดสินค้า");
+        assertThat(notes.get(6)).isEqualTo("7.กำหนดยืนยันราคา : 45 วัน นับจากวันที่ในใบเสนอราคา");
+        assertThat(quotationService.renderXlsx(created.id(), salesActor)).isNotEmpty();
+    }
+
+    /** #155: อื่นๆ prints only what was typed, renumbered; blank prints nothing; a ninth note is refused, not dropped. */
+    @Test
+    void plainKinds_other_printsOnlyTheTypedNotes_upToEight() throws Exception {
+        UpsertDealQuotationRequest other = withDepositAndTerm(upsertRequest(List.of(plainRow("OTHER"))), 50, null, null, null);
+        DealQuotationDto created = quotationService.create(ticketId, withNotes(other, "1. ชำระก่อนส่ง\n\n2.5 ตันต่อเที่ยว\n50.- ต่อแผ่น"), salesActor);
+
+        assertThat(created.depositPercent()).isEqualTo(50);
+        assertThat(printedNotes(created)).containsExactly("1.ชำระก่อนส่ง", "2.2.5 ตันต่อเที่ยว", "3.50.- ต่อแผ่น");
+
+        DealQuotationDto blank = quotationService.update(created.id(), withNotes(other, " "), salesActor);
+        assertThat(printedNotes(blank)).containsExactly("");
+        assertThat(quotationService.renderXlsx(blank.id(), salesActor)).isNotEmpty();
+
+        assertThatThrownBy(() -> quotationService.update(created.id(), withNotes(other, "ข้อ\n".repeat(9)), salesActor))
+            .isInstanceOf(ApiException.class).hasMessageContaining("ไม่เกิน 8 ข้อ");
+    }
+
+    /** #155: a tile row, or a row with no type, keeps the notes and the payment terms the document always had. */
+    @Test
+    void plainKinds_withATileRowOrNoType_changeNothing() {
+        DealQuotationDto withTile = quotationService.create(ticketId, withDepositAndTerm(
+            upsertRequest(List.of(sampleItem("100.00", 10), plainRow("FREIGHT"))), 50, "CREDIT", 30, null), salesActor);
+        assertThat(withTile.depositPercent()).isEqualTo(50);
+        assertThat(printedNotes(withTile)).anyMatch(line -> line.startsWith("2.บริษัทฯ ขอรับมัดจำ 50%"));
+
+        DealQuotationDto untyped = quotationService.update(withTile.id(), withDepositAndTerm(
+            upsertRequest(List.of(plainRow(null))), 50, "CREDIT", 30, null), salesActor);
+        assertThat(printedNotes(untyped).get(0)).startsWith("1.ราคาข้างต้นรวมค่าขนส่งถึงชั้น 1");
+    }
+
     /** The English document's deposit line follows the kind too; ORDER keeps its sentence. */
     @Test
     void reserveDepositKind_printsTheEnglishReservationLine() {

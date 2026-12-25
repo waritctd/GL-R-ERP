@@ -255,6 +255,10 @@ public class DealQuotationService {
         requirePriceModeAllowed(priceMode, documentLanguage, false);
         String currency = resolveCurrency(documentLanguage, request.currency());
         List<NewItem> items = keepValidSources(ticket, party == null ? null : party.partyId(), buildItems(request.items(), priceMode, documentLanguage));
+        java.util.Set<PlainKindNotes.Kind> plainKinds = PlainKindNotes.kindsOf(documentLanguage, items);
+        PlainKindNotes.requireFits(plainKinds, request.customerNotes());
+        // #155: a document of ค่าขนส่ง / ค่าตัด alone prints "100% ก่อน...", so its stored terms must say the same.
+        Integer depositPercent = PlainKindNotes.paidInFull(plainKinds) ? Integer.valueOf(100) : request.depositPercent();
         BigDecimal subtotal = WastageCalculator.subtotal(items.stream().map(NewItem::lineAmount).toList());
         // A brand-new document's own date is today (Bangkok), the value #mapQuotation computes from issued_at = now().
         // Must run AFTER #buildItems: "has special pricing" is decided from the rows about to be written.
@@ -269,12 +273,12 @@ public class DealQuotationService {
         Long salesRepDisplayId = requireEligibleDisplayEmployeeId(request.salesRepDisplayId());
         // remainderMode/creditDays are irrelevant on a zero-deposit ("ไม่รับมัดจำ") document, whose whole-amount term is
         // fullPaymentTerm; see #noDeposit/#resolveFullPaymentTerm.
-        boolean noDeposit = isZeroDeposit(request.depositPercent());
-        String remainderMode = noDeposit ? null : blankToNull(request.remainderMode());
-        String fullPaymentTerm = resolveFullPaymentTerm(request.depositPercent(), request.fullPaymentTerm());
+        boolean noDeposit = isZeroDeposit(depositPercent);
+        String remainderMode = noDeposit || PlainKindNotes.paidInFull(plainKinds) ? null : blankToNull(request.remainderMode());
+        String fullPaymentTerm = resolveFullPaymentTerm(depositPercent, request.fullPaymentTerm());
         // The zero-deposit CREDIT term carries its own day count; every other zero-deposit term drops it.
         boolean creditTerm = WastageCalculator.FULL_PAYMENT_TERM_CREDIT.equals(fullPaymentTerm);
-        Integer creditDays = noDeposit && !creditTerm ? null : request.creditDays();
+        Integer creditDays = (noDeposit && !creditTerm) || PlainKindNotes.paidInFull(plainKinds) ? null : request.creditDays();
         requireValidCreditDays(creditTerm ? "CREDIT" : remainderMode, creditDays);
         // Refused here, before a quotation number is taken or anything is written.
         String orderedByPhone = resolveOrderedByPhone(request.orderedByPhone());
@@ -293,7 +297,7 @@ public class DealQuotationService {
             // A request-supplied projectName (even blank, to clear it) wins; null falls back to the deal's own project name.
             request.projectName() != null ? blankToNull(request.projectName()) : ticket.projectName(),
             blankToNull(request.deptCode()), blankToNull(request.unitCode()),
-            request.offerDate(), request.depositPercent(), remainderMode,
+            request.offerDate(), depositPercent, remainderMode,
             creditDays, request.validityDays(), validityMode, validityUntil,
             blankToNull(request.customerNotes()),
             priceMode, documentLanguage, currency,
@@ -619,7 +623,7 @@ public class DealQuotationService {
             // a rule rather than an accident of this constructor.
             item.priceMode(),
             // A revision copies the declaration; a PRICING_REQUEST row's INSERT re-reads it from its pricing-request line.
-            item.stockSource(), item.sourceQuotationItemId(), item.leadTimeNote());
+            item.stockSource(), item.sourceQuotationItemId(), item.leadTimeNote(), item.plainKind());
     }
 
     /** Refuses changing a CEO-linked line's TYPE (must stay TILE, the only type {@link #createFromPricingRequest}
@@ -929,6 +933,10 @@ public class DealQuotationService {
             ? resolveValidityMode(existing.validityMode())
             : resolveValidityMode(request.validityMode());
         List<NewItem> items = keepValidSources(ticket, existing.partyId(), buildItems(request.items(), priceMode, documentLanguage));
+        java.util.Set<PlainKindNotes.Kind> plainKinds = PlainKindNotes.kindsOf(documentLanguage, items);
+        PlainKindNotes.requireFits(plainKinds, request.customerNotes());
+        // #155: a document of ค่าขนส่ง / ค่าตัด alone prints "100% ก่อน...", so its stored terms must say the same.
+        Integer depositPercent = PlainKindNotes.paidInFull(plainKinds) ? Integer.valueOf(100) : request.depositPercent();
         BigDecimal subtotal = WastageCalculator.subtotal(items.stream().map(NewItem::lineAmount).toList());
         // Must run AFTER #buildItems, as in #create: "has special pricing" is decided from the rows about to be written,
         // so a discount cleared on THIS save already refuses DATE mode here, before anything is persisted.
@@ -941,12 +949,12 @@ public class DealQuotationService {
         Long salesRepDisplayId = requireEligibleDisplayEmployeeId(request.salesRepDisplayId());
         // Same rule as #create for a zero-deposit ("ไม่รับมัดจำ") document; a full PUT always carries the payload's own
         // depositPercent, so there is nothing stale to preserve.
-        boolean noDeposit = isZeroDeposit(request.depositPercent());
-        String remainderMode = noDeposit ? null : blankToNull(request.remainderMode());
-        String fullPaymentTerm = resolveFullPaymentTerm(request.depositPercent(), request.fullPaymentTerm());
+        boolean noDeposit = isZeroDeposit(depositPercent);
+        String remainderMode = noDeposit || PlainKindNotes.paidInFull(plainKinds) ? null : blankToNull(request.remainderMode());
+        String fullPaymentTerm = resolveFullPaymentTerm(depositPercent, request.fullPaymentTerm());
         // The zero-deposit CREDIT term carries its own day count; every other zero-deposit term drops it.
         boolean creditTerm = WastageCalculator.FULL_PAYMENT_TERM_CREDIT.equals(fullPaymentTerm);
-        Integer creditDays = noDeposit && !creditTerm ? null : request.creditDays();
+        Integer creditDays = (noDeposit && !creditTerm) || PlainKindNotes.paidInFull(plainKinds) ? null : request.creditDays();
         requireValidCreditDays(creditTerm ? "CREDIT" : remainderMode, creditDays);
         // The editor always sends its CURRENT value (the checkbox is always rendered), so there is no "missing keeps
         // stored" case: null on the wire means UNticked, as on create.
@@ -961,7 +969,7 @@ public class DealQuotationService {
         // frozen.
         int rows = quotations.updateHeader(id, contact, customerSnapshot(ticket, partyCustomerIdOf(existing.partyId())),
             blankToNull(request.deptCode()), blankToNull(request.unitCode()),
-            request.offerDate(), request.depositPercent(), remainderMode,
+            request.offerDate(), depositPercent, remainderMode,
             creditDays, request.validityDays(), validityMode, validityUntil,
             blankToNull(request.customerNotes()),
             priceMode, documentLanguage, currency, subtotal,
@@ -1529,6 +1537,8 @@ public class DealQuotationService {
             && java.util.Objects.equals(a.leadTimeMinDays(), b.leadTimeMinDays())
             && java.util.Objects.equals(a.leadTimeMaxDays(), b.leadTimeMaxDays())
             && sameText(a.leadTimeNote(), b.leadTimeNote())
+            // #155: the type decides the printed notes, so a changed type needs approval too.
+            && sameText(a.plainKind(), b.plainKind())
             && sameText(a.stockSource(), b.stockSource())
             // Free text nobody approved must not ride a rule-approved quotation: the printed ตำแหน่งติดตั้ง heading and the
             // line note (editor-only today, compared anyway) must equal the source line's.
@@ -1652,7 +1662,7 @@ public class DealQuotationService {
             i.wastageMode(), i.wastageValue(), i.piecesPerBox(), i.unitPrice(), i.discountPct(), i.originCountry(),
             i.leadTimeMinDays(), i.leadTimeMaxDays(), i.itemNotes(), i.lineType(), i.descriptionLine(), i.quantity(), i.unit(),
             i.specialPriceSqm(), null, null, null, null, null, i.sqmPerBox(), i.roundToFullBox(), i.listPriceSqm(),
-            i.directNetPriceSqm(), i.priceMode(), i.stockSource(), i.id(), i.leadTimeNote());
+            i.directNetPriceSqm(), i.priceMode(), i.stockSource(), i.id(), i.leadTimeNote(), i.plainKind());
     }
 
     /**
@@ -3558,7 +3568,8 @@ public class DealQuotationService {
         // rather than a 7% figure nothing on that document ever charges.
         BigDecimal vatRate = WastageCalculator.vatRateFor(documentLanguage);
         NewItem built = switch (lineType) {
-            case WastageCalculator.LINE_TYPE_PLAIN -> buildPlainItem(input, rowNumber, vatRate);
+            case WastageCalculator.LINE_TYPE_PLAIN ->
+                buildPlainItem(input, rowNumber, vatRate).withPlainKind(blankToNull(input.plainKind()));
             case WastageCalculator.LINE_TYPE_ADJUSTMENT ->
                 buildAdjustmentItem(input, rowNumber, adjustmentBase, vatRate);
             case WastageCalculator.LINE_TYPE_TILE -> buildTileItem(input, rowNumber, priceMode, documentLanguage, vatRate);
@@ -3930,7 +3941,7 @@ public class DealQuotationService {
             // every row as NET.
             item.priceMode(),
             // A revision copies the declaration; a PRICING_REQUEST row's INSERT re-reads it from its pricing-request line.
-            item.stockSource(), item.sourceQuotationItemId(), item.leadTimeNote());
+            item.stockSource(), item.sourceQuotationItemId(), item.leadTimeNote(), item.plainKind());
     }
 
     // price_catalog.product_prices' price_unit for a linear-metre trim (V153). Its sqm_per_piece is LINEAR METRES per
@@ -4271,7 +4282,8 @@ public class DealQuotationService {
             DealQuotationLines.flatAdjustmentAmount(item.lineType(), item.adjustmentPct(), item.unitPrice()))
             .withSqmPerBox(item.sqmPerBox()).withRoundToFullBox(item.roundToFullBox())
             // Echoed so the preview says which per-ตร.ม. figures its per-แผ่น unitPrice/netUnitPrice were derived from.
-            .withPerSqmPrices(item.listPriceSqm(), item.directNetPriceSqm()).withLeadTimeNote(item.leadTimeNote());
+            .withPerSqmPrices(item.listPriceSqm(), item.directNetPriceSqm()).withLeadTimeNote(item.leadTimeNote())
+            .withPlainKind(item.plainKind());
     }
 
     // Authz — every decision lives here (see class Javadoc).
