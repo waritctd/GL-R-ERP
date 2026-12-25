@@ -260,15 +260,13 @@ public class TicketService {
         // pipeline relevant to their own worklist — see TicketRepository.appendRoleScope.
         // ceo/sales_manager/sales are unaffected (the repository ignores any other role).
         if (fold != null && (reader || FOLD_ROLES.contains(actor.role()))) {
-            // Capped at PageRequest.MAX_SIZE orders; `total` then carries the real count so the client can see the cut.
+            // Every order in scope, never a page: folding a cut list drops older projects and undersums a split one.
             List<TicketSummaryDto> all = forRole(
-                tickets.findSummaries(status, salesStage, createdByFilter, actor.role(),
-                    new PageRequest(0, PageRequest.MAX_SIZE), movementFrom, movementTo, search),
+                tickets.findSummaries(status, salesStage, createdByFilter, actor.role(), null, movementFrom, movementTo,
+                    search),
                 actor.role(), reader);
             List<TicketSummaryDto> folded = foldProjects(all);
-            int total = all.size() < PageRequest.MAX_SIZE ? folded.size()
-                : Math.max(folded.size(), tickets.countSummaries(status, salesStage, createdByFilter, actor.role(), search));
-            return new Page<>(folded, 0, Math.max(folded.size(), 1), total);
+            return new Page<>(folded, 0, Math.max(folded.size(), 1), folded.size());
         }
         List<TicketSummaryDto> rows =
             forRole(tickets.findSummaries(status, salesStage, createdByFilter, actor.role(), page, movementFrom, movementTo, search),
