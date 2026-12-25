@@ -39,10 +39,16 @@ export function depositBadge(chain) {
   return DEPOSIT_BADGE[chain?.deposit?.state] ?? DEPOSIT_BADGE.NOT_YET;
 }
 
+/** The NOT_NEEDED words, for both pages. "From the deposit" is dropped only when the server says the deal had none. */
+export function remainingNotNeededText(chain) {
+  return chain?.deposit?.noneTaken === true ? 'ไม่ต้องออก — ชำระครบแล้ว' : REMAINING_BADGE.NOT_NEEDED.label;
+}
+
 export function remainingBadge(chain) {
   // Blocked on the ORDER (the deal is not quotation_issued): there is nothing — no deposit — to wait for yet (fix
   // round 1, F-4: an unconfirmed no-deposit deal used to read "รอรับมัดจำก่อน").
   if (chain?.remaining?.blockedReason === 'ORDER_NOT_CONFIRMED') return DEPOSIT_BADGE.NOT_YET;
+  if (chain?.remaining?.state === 'NOT_NEEDED') return { ...REMAINING_BADGE.NOT_NEEDED, label: remainingNotNeededText(chain) };
   return REMAINING_BADGE[chain?.remaining?.state] ?? REMAINING_BADGE.WAITING;
 }
 

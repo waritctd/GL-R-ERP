@@ -2,7 +2,7 @@
 // what each of its four steps says. Pure: the inputs are the quotation and the server's chain summary
 // (GET /tickets/{id}/document-chain); the states and reasons are the server's, the words documentChainText.js's.
 import { formatThaiDate } from '../../utils/format.js';
-import { blockedText, CHAIN_STEP_TITLES, chainNextStep } from '../documentChain/documentChainText.js';
+import { blockedText, CHAIN_STEP_TITLES, chainNextStep, remainingNotNeededText } from '../documentChain/documentChainText.js';
 
 const PAUSED = ['ON_HOLD', 'DORMANT'];
 
@@ -133,7 +133,8 @@ export function quotationChainSteps(quotation, chain) {
       edit: 'invoice',
     };
   } else if (remaining.state === 'NOT_NEEDED') {
-    remainingStep = { title: CHAIN_STEP_TITLES[3], state: 'skipped', detail: 'ไม่ต้องออก — ชำระครบจากมัดจำ', meta: 'ไม่ต้องออก — ชำระครบจากมัดจำ' };
+    const words = remainingNotNeededText(chain);
+    remainingStep = { title: CHAIN_STEP_TITLES[3], state: 'skipped', detail: words, meta: words };
   } else {
     const state = turn(3);
     remainingStep = {

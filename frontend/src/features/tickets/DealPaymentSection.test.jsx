@@ -74,13 +74,15 @@ function summaryOf(overrides = {}) {
 
 function renderSection({
   user = owner, summary = summaryOf(), depositNotices = [], remainingInvoices = [], pricingRequests = [],
-  availableActions = [], depositFails = false, remainingFails = false, ...props
+  availableActions = [], depositFails = false, remainingFails = false, noneTaken, ...props
 } = {}) {
   if (depositFails) api.depositNotices.listByTicket.mockRejectedValue(new Error('boom'));
   else api.depositNotices.listByTicket.mockResolvedValue({ depositNotices });
   if (remainingFails) api.storedRemainingInvoices.listForTicket.mockRejectedValue(new Error('boom'));
   else api.storedRemainingInvoices.listForTicket.mockResolvedValue({ remainingInvoices });
-  api.documentChain.get.mockResolvedValue({ documentChain: chainFor({ summary, depositNotices, remainingInvoices, user }) });
+  const chain = chainFor({ summary, depositNotices, remainingInvoices, user });
+  if (noneTaken !== undefined) chain.deposit.noneTaken = noneTaken;
+  api.documentChain.get.mockResolvedValue({ documentChain: chain });
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
   const showToast = vi.fn();
   const utils = render(
@@ -322,6 +324,18 @@ describe('DealPaymentSection — step 2 ใบแจ้งหนี้ส่ว�
     expect(remaining().getByText('ไม่ต้องออก — ชำระครบจากมัดจำ')).toBeTruthy();
     expect(remaining().queryByText('ยังไม่ออก')).toBeNull();
     expect(remaining().queryByRole('button')).toBeNull();
+  });
+
+  it('fully paid on a งาน that truly had no deposit: the "not needed" words drop the deposit', async () => {
+    renderSection({
+      summary: summaryOf({
+        depositPolicy: 'NOT_REQUIRED', paymentStatus: 'FULLY_PAID', paymentStage: 'FULLY_PAID', amountPaid: 1000, amountOutstanding: 0,
+        fulfillmentStatus: 'GOODS_RECEIVED',
+      }),
+      noneTaken: true,
+    });
+    await settled();
+    expect(remaining().getByText('ไม่ต้องออก — ชำระครบแล้ว')).toBeTruthy();
   });
 
   it('a deal that skips the deposit is ready for its invoice straight away', async () => {
