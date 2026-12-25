@@ -130,7 +130,7 @@ Recorded as each slice is built, in "RQ2 notes" below.
 - [x] 2. Ticket list `period`, `periodScope`, `olderCount`, no 500 cut; board `quarter` and `olderFinished`; งานทั้งหมด board, table and phone list on the quarter; งานเก่า; search groups → AC-3 to AC-7
 - [x] 3. Team overview `quarter` and `quarterStats`; ภาพรวมทีมขาย by quarter → AC-8
 - [x] 4. ใบเสนอราคา → AC-9
-- [ ] 5. ส่งของออก → AC-10
+- [x] 5. ส่งของออก → AC-10
 - [ ] 6. แจ้งเตือน → AC-11
 - [ ] 7. HR request lists → AC-12
 
@@ -158,3 +158,14 @@ Screen only. No API or database change.
 - **A search reads every period** and finds cancelled ones too.
 - **Tab numbers on the quarter default.** รออนุมัติ and ฉบับแก้ keep the server's number, which is right because work to do is never cut by date. The open tab counts its own documents. อนุมัติแล้ว shows no number until it is opened, because the server count covers every period and would not match the list.
 - **Not built: the two headed groups ยังไม่เสร็จ and อนุมัติแล้ว.** Sales asked on 2026-11-16 for this list to run by number, and a grouped order would undo that. The chips รออนุมัติ, ฉบับแก้ and อนุมัติแล้ว already split the list the same way. Please confirm, or say that the groups should win over the number order.
+
+### Slice 5, ส่งของออก (AC-10)
+
+Screen only. The list endpoint already takes a view and a date range, so nothing changed on the server.
+
+- **Opens on the queue.** With no view in the address the desk shows "รอออกใบกำกับภาษี / อยู่ในคิวรอส่ง". It used to open on ทั้งหมด. The three count cards and the chips stay, with the queue first. A link that carries a search and no view still reads every row, so the bell links keep working.
+- **The queue is grouped** เลยคิวส่ง, สัปดาห์นี้, ถัดไป, รอใบกำกับ, by the row's day against today (the week runs Monday to Sunday). A row with no tax invoice number is in รอใบกำกับ whatever its day. A row with no day is in ถัดไป. The groups show when the list is in its own order (by day) and there is no search. Sorting by another column or searching gives the plain list.
+- **The groups are made from the page on screen** (50 rows). With more than 50 rows in the queue a group can continue on the next page. The count beside a group name is the rows on this page.
+- **Delivered rows are one line** under the queue, "ส่งสินค้าแล้ว n รายการ · เปิดดูตามไตรมาส". It opens ส่งสินค้าแล้ว on this quarter, with the quarter stepper above the rows. The stepper writes the same วันที่ส่ง dates the date boxes hold, so the Excel export follows it. Leaving ส่งสินค้าแล้ว drops the quarter's dates.
+- **A search inside ส่งสินค้าแล้ว reads every period.**
+- Rows inside a group keep the order the server sent (latest day first). Say so if the nearest day should come first.
