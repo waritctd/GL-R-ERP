@@ -467,10 +467,21 @@ class ShipmentRoundIntegrationTest extends AbstractPostgresIntegrationTest {
 
     @Test
     void aLotReachingTheWarehouseRingsTheRepOnce_neverTogetherWithTheAllReceivedNotice_andTheDealReadGateHolds() {
+        long support = new RecordingSalesMailer(jdbc).seedSalesSupport("SA", false);
+        jdbc.update("INSERT INTO hr.employee_grant (employee_id, capability) VALUES (:id, 'MANAGE_ALL_SALES_DOCUMENTS')", Map.of("id", owner.id()));
+        jdbc.update("UPDATE hr.employee SET division_id = (SELECT division_id FROM hr.division WHERE source_code = 'SA') WHERE employee_id = :id",
+            Map.of("id", owner.id())); // the rep of both deals is Sales Support too: still one bell each
         long round = round("ORDERED");
         lot(round, irA, 25); // 15 of deal A are still unplanned: the deal is not complete
         lot(round, irB, 40); // deal B is complete with this advance
         rounds.advance(round, advanceTo(ImportRequestStep.ORDERED, ImportRequestStep.RECEIVED), importUser);
+
+        // request #154: Sales Support hears about each IR, also the one that completes its deal
+        assertThat(jdbc.queryForList("SELECT message FROM hr.notification WHERE employee_id = :e ORDER BY notification_id",
+            Map.of("e", support), String.class)).satisfiesExactlyInAnyOrder(
+            m -> assertThat(m).contains(" · ของถึงโกดังแล้ว · 25", "Round Factory", "RND-1"),
+            m -> assertThat(m).contains(" · ของถึงโกดังแล้ว · 40", "Round Factory", "RND-2"));
+        jdbc.update("DELETE FROM hr.notification WHERE employee_id = :e", Map.of("e", support));
 
         assertThat(bells(ticketA, "IMPORT_LOT_RECEIVED")).isEqualTo(1);
         assertThat(bells(ticketA, "IMPORT_GOODS_RECEIVED_ALL")).isZero();

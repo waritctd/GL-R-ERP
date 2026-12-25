@@ -28,6 +28,7 @@ import th.co.glr.hr.support.AbstractPostgresIntegrationTest;
 import th.co.glr.hr.support.RecordingSalesMailer;
 import th.co.glr.hr.ticket.DealStage;
 import th.co.glr.hr.ticket.QuotationRenderer;
+import th.co.glr.hr.ticket.TicketEventKind;
 import th.co.glr.hr.ticket.TicketRepository;
 import th.co.glr.hr.ticket.TicketService;
 
@@ -266,6 +267,40 @@ class StoredImportRequestIntegrationTest extends AbstractPostgresIntegrationTest
         ImportRequestDto superseded = service.get(v1, owner);
         assertThat(superseded.status()).isEqualTo(ImportRequestStatus.SUPERSEDED);
         assertThat(superseded.supersededById()).isEqualTo(v2.id());
+    }
+
+    /** Request #154: Sales Support key each IR into the stock Excel, so they hear every new IR in full and, for an edit, what changed. */
+    @Test
+    void salesSupportIsToldOfANewIrInFull_andOfAnEditOnlyWhatChanged_butNeverOfTheirOwn() {
+        long support = mailer.seedSalesSupport("SA", false);
+        long supportWhoEdits = mailer.seedSalesSupport("SA", false);
+        ImportRequestDto v1 = service.issue(byFactory(DraftSeed.seed(jdbc, ticketId, owner), padanaFactoryId).id(), null, owner);
+
+        mailer.assertBellRecipients(TicketEventKind.IMPORT_REQUEST_ISSUED, support, supportWhoEdits);
+        assertThat(bell(support, TicketEventKind.IMPORT_REQUEST_ISSUED)).startsWith(v1.docNumber() + " · IR ใหม่ · Padana Stored Test\n2 รายการ · ส่งโดย ")
+            .contains("\nLithos Nero Nat · 60x60 cm · 308 pcs\nTerrazzo White Nat · 30x60 cm · 2370 pcs\nงาน IRSTORE-1");
+        assertThat(mailer.ownAddressMails()).hasSize(2).allSatisfy(m -> {
+            assertThat(m.title()).isEqualTo("IR ใหม่ · " + v1.docNumber() + " · บริษัท ยู่ฮุย อินทีเรีย จำกัด");
+            assertThat(m.link()).isEqualTo("/tickets/" + ticketId + "?tab=ship");
+            assertThat(m.message()).contains("เลขที่ IR: " + v1.docNumber(), "โรงงาน: Padana Stored Test", "งาน: IRSTORE-1", "คาดว่าของถึง: ",
+                "1. Lithos Nero Nat · 60x60 cm · 308 pcs\n2. Terrazzo White Nat · 30x60 cm · 2370 pcs");
+        });
+
+        long v2 = service.revise(v1.id(), owner).id();
+        jdbc.update("UPDATE sales.import_request_item SET qty = 320 WHERE import_request_id = :id AND code = 'Lithos Nero Nat'", Map.of("id", v2));
+        ImportRequestDto edited = service.issue(v2, null, new UserPrincipal(supportWhoEdits, "sup@test.glr", "ซัพพอร์ต", "sales", supportWhoEdits,
+            true, LocalDate.of(2020, 1, 1), false, null, false));
+
+        mailer.assertBellRecipients(TicketEventKind.IMPORT_REQUEST_REVISED, support);
+        assertThat(edited.docNumber()).isNotEqualTo(v1.docNumber()); // so the notice names the number already keyed
+        assertThat(bell(support, TicketEventKind.IMPORT_REQUEST_REVISED)).startsWith(edited.docNumber() + " · แก้ไข IR · Padana Stored Test\nใช้แทน "
+            + v1.docNumber() + " · เปลี่ยน 1 จุด\nแก้จำนวน: Lithos Nero Nat · 60x60 cm · 308 → 320 pcs\nงาน IRSTORE-1");
+        assertThat(mailer.ownAddressMails()).hasSize(3).last().satisfies(m ->
+            assertThat(m.message()).contains("ใช้แทน: " + v1.docNumber()).doesNotContain("Terrazzo"));
+    }
+
+    private String bell(long employee, String type) {
+        return jdbc.queryForObject("SELECT message FROM hr.notification WHERE employee_id = :e AND type = :t", Map.of("e", employee, "t", type), String.class);
     }
 
     /** A revision cannot even be prepared once the predecessor has reached RECEIVED. */

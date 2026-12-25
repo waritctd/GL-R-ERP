@@ -779,6 +779,7 @@ public class ImportRequestService {
         String stepByName;
         String stepNote;
         LocalDate firstIssuedDate;
+        ImportRequestDto replaced = null;
         if (predecessor.isPresent()) {
             PredecessorStep p = predecessor.get();
             step = p.importStep();
@@ -789,6 +790,7 @@ public class ImportRequestService {
             // Carried forward UNCHANGED — a revision's
             // issue must never move the arrival anchor, even a same-day typo correction.
             firstIssuedDate = p.firstIssuedDate();
+            replaced = requireStored(p.id());
             stored.supersede(p.id(), id);
         } else {
             step = ImportRequestStep.CONTACTED;
@@ -855,7 +857,48 @@ public class ImportRequestService {
         if (predecessor.isPresent()) {
             ticketService.completeDeliveryAfterIrRevision(draft.ticketId(), actor);
         }
-        return withPageCount(requireStored(id));
+        ImportRequestDto result = withPageCount(requireStored(id));
+        IrSupportNotice.For who = supportNoticeFor(result);
+        tellSupport(replaced == null ? IrSupportNotice.issued(result, who, null, actor.name())
+            : IrSupportNotice.revised(result, replaced, who, actor.name()), replaced != null, who, actor);
+        return result;
+    }
+
+    /** Sales Support key each IR into the stock Excel (request #154): a code corrected on an issued IR is a change they must key too. */
+    void tellSupportCodeCorrected(ImportRequestDto ir, String oldCode, String newCode, String size, UserPrincipal actor) {
+        IrSupportNotice.For who = supportNoticeFor(ir);
+        tellSupport(IrSupportNotice.codeCorrected(ir, oldCode, newCode, size, who, LocalDate.now(BANGKOK), actor.name()), true, who, actor);
+    }
+
+    private void tellSupport(IrSupportNotice n, boolean revision, IrSupportNotice.For who, UserPrincipal actor) {
+        notifications.notifySalesSupport(revision ? TicketEventKind.IMPORT_REQUEST_REVISED : TicketEventKind.IMPORT_REQUEST_ISSUED,
+            n.title(), n.bell(), n.mail(), who.link(), List.of(actor.id()));
+    }
+
+    /**
+     * Goods of an IR at the warehouse: a bell naming the IR, for Sales Support, who must know which IR they belong to. Unlike the
+     * rep's bell it also rings when the deal is complete, paused or closed: the goods are in the warehouse all the same.
+     * {@code repTold}: the deal's rep (or the requester) has a notice of their own, so they are not told twice.
+     */
+    void tellSupportGoodsArrived(long irId, String qtyText, boolean repTold, UserPrincipal actor) {
+        ImportRequestDto ir = requireStored(irId);
+        IrSupportNotice.For who = supportNoticeFor(ir);
+        List<Long> alreadyTold = new ArrayList<>(List.of(actor.id()));
+        if (repTold) {
+            alreadyTold.add(ir.ticketId() == null ? stored.findNoProjectMeta(irId).orElseThrow().requesterId()
+                : requireTicketSummary(ir.ticketId()).createdById());
+        }
+        notifications.notifySalesSupport("IMPORT_LOT_RECEIVED", null, IrSupportNotice.arrived(ir.docNumber(), ir.factoryName(), qtyText, who),
+            null, who.link(), alreadyTold);
+    }
+
+    private IrSupportNotice.For supportNoticeFor(ImportRequestDto ir) {
+        if (ir.ticketId() == null) {
+            var meta = stored.findNoProjectMeta(ir.id()).orElseThrow();
+            return IrSupportNotice.For.noProject(meta.purpose(), meta.purposeNote(), ir.createdByName());
+        }
+        TicketSummaryDto deal = requireTicketSummary(ir.ticketId());
+        return IrSupportNotice.For.deal(deal.id(), deal.code(), deal.customerName(), deal.createdByName());
     }
 
     /** Hand-off: tell import a new IR is waiting (or that an issued one was revised). */
@@ -1275,8 +1318,11 @@ public class ImportRequestService {
             rounds.createPortalRound(id, existing.factoryId(), existing.factoryName(), target, eventDate,
                 existing.importStep(), existing.importStepAt(), actor.id(), actor.name(), request.note());
         }
-        afterStepChanges(existing.ticketId(), List.of(new StepChange(existing, existing.importStep(), target)),
+        boolean repTold = afterStepChanges(existing.ticketId(), List.of(new StepChange(existing, existing.importStep(), target)),
             actor, request.note());
+        if (ImportRequestStep.RECEIVED.equals(target)) {
+            tellSupportGoodsArrived(id, "", repTold, actor); // an IR on an imported round: this path rings no lot bell
+        }
         return withPageCount(requireStored(id));
     }
 
