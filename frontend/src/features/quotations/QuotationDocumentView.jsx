@@ -7,7 +7,7 @@ import { formatThaiDate } from '../../utils/format.js';
 import {
   currencyForLanguage, dealQuotationStatusLabel, documentDiscountLabel, formatQuotationMoney,
   DEPOSIT_KIND_OPTIONS, fullPaymentTermLabel, joinPresent, LINE_TYPE_ADJUSTMENT, LINE_TYPE_TILE, lineTypeOf, quotationRecipientOption,
-  remainderModeLabel, stripPhoneLabel,
+  plainNoteKinds, plainPaidInFull, plainPaymentText, remainderModeLabel, stripPhoneLabel,
 } from './quotationMeta.js';
 
 // The item table, totals and signature block follow the DOCUMENT's language, because this view's
@@ -125,7 +125,9 @@ export function QuotationDocumentView({ quotation }) {
   // depositPercent === 0 reads as "ไม่รับมัดจำ", not a phantom "0%" deposit demand (as
   // DealQuotationRenderAdapter#depositLine does for the printed document), and ส่วนที่เหลือ
   // becomes เงื่อนไขการชำระเงิน, since a remainder is meaningless once there is no deposit.
-  const depositText = quotation.depositPercent === 0 ? 'ไม่รับมัดจำ' : (quotation.depositPercent != null ? `${quotation.depositPercent}%` : '-');
+  // #155: a ค่าขนส่ง / ค่าตัด document says when its 100% is paid, as its printed note 1 does.
+  const noteKinds = plainNoteKinds(quotation.items, quotation.documentLanguage);
+  const depositText = quotation.depositPercent === 100 && plainPaidInFull(noteKinds) ? plainPaymentText(noteKinds) : quotation.depositPercent === 0 ? 'ไม่รับมัดจำ' : (quotation.depositPercent != null ? `${quotation.depositPercent}%` : '-');
   // "รับมัดจำ" (V278): which kind, only where a deposit is actually asked for (1-99%).
   const depositKindText = quotation.depositPercent > 0 && quotation.depositPercent < 100
     ? DEPOSIT_KIND_OPTIONS.find((o) => o.code === quotation.depositKind)?.label ?? DEPOSIT_KIND_OPTIONS[0].label : null;
@@ -411,7 +413,7 @@ export function QuotationDocumentView({ quotation }) {
           <div><span className="block text-2xs font-bold uppercase text-text-muted">สถานะ</span><StatusBadge tone={status.tone}>{status.label}</StatusBadge></div>
         </div>
         {quotation.customerNotes ? (
-          <p className="mt-3 text-sm text-text-muted">{quotation.customerNotes}</p>
+          <p className="mt-3 whitespace-pre-line text-sm text-text-muted">{quotation.customerNotes}</p>
         ) : null}
       </Panel>
 

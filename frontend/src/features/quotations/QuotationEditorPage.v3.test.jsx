@@ -237,7 +237,7 @@ describe('PLAIN and ส่วนลดพิเศษ rows', () => {
     await screen.findByRole('button', { name: 'เพิ่มส่วนลดพิเศษ' });
 
     fireEvent.click(screen.getByRole('button', { name: 'เพิ่มสินค้าหรือบริการอื่นในตำแหน่งนี้' }));
-    fireEvent.click(screen.getByRole('button', { name: 'ค่าขนส่ง' })); // one-click preset: description + unit + qty 1
+    fireEvent.change(document.getElementById('plain-kind-1'), { target: { value: 'FREIGHT' } }); // fills description + unit + qty 1
     fireEvent.change(document.getElementById('plain-price-1'), { target: { value: '3500' } });
 
     fireEvent.click(screen.getByRole('button', { name: 'เพิ่มส่วนลดพิเศษ' }));
@@ -249,9 +249,32 @@ describe('PLAIN and ส่วนลดพิเศษ rows', () => {
 
     const { items } = api.dealQuotations.update.mock.calls[0][1];
     expect(items.map((it) => it.lineType)).toEqual(['TILE', 'PLAIN', 'ADJUSTMENT']);
-    expect(items[1]).toMatchObject({ description: 'ค่าขนส่ง', quantity: 1, unit: 'งาน', unitPrice: 3500 });
+    expect(items[1]).toMatchObject({ plainKind: 'FREIGHT', description: 'ค่าขนส่ง', quantity: 1, unit: 'งาน', unitPrice: 3500 });
     expect(items[2]).toMatchObject({ adjustmentPct: 3, adjustmentAmount: null });
     expect('unitPrice' in items[2]).toBe(false);
+  });
+
+  it('ค่าขนส่ง alone fixes the payment at 100% and shows the printed notes; อื่นๆ brings the deposit back (#155)', async () => {
+    const plain = { id: 71, lineType: 'PLAIN', plainKind: 'FREIGHT', descriptionLine: 'ค่าขนส่ง', quantity: 1, unit: 'งาน', unitPrice: 3500, discountPct: 0 };
+    api.dealQuotations.get.mockResolvedValue({ quotation: draft({ priceMode: 'NET', depositPercent: 50, remainderMode: 'CREDIT', creditDays: 30, items: [plain] }) });
+    renderEditor('/quotations/5');
+
+    expect(await screen.findByText('ชำระ 100% ก่อนดำเนินการจัดส่ง')).toBeTruthy();
+    expect(screen.queryByRole('checkbox', { name: /ไม่รับมัดจำ/ })).toBeNull();
+    expect(screen.getByText('บริษัทขอรับเงินค่าบริการขนส่ง 100% ก่อนดำเนินการจัดส่ง')).toBeTruthy();
+    expect(screen.getByText('กำหนดยืนยันราคา : 30 วัน นับจากวันที่ในใบเสนอราคา')).toBeTruthy();
+
+    fireEvent.change(document.getElementById('plain-price-0'), { target: { value: '3600' } });
+    await waitFor(() => expect(screen.getByRole('button', { name: 'บันทึกร่าง' }).disabled).toBe(false));
+    fireEvent.click(screen.getByRole('button', { name: 'บันทึกร่าง' }));
+    await waitFor(() => expect(api.dealQuotations.update).toHaveBeenCalled());
+    expect(api.dealQuotations.update.mock.calls[0][1]).toMatchObject({ depositPercent: 100, remainderMode: null, creditDays: null });
+
+    fireEvent.change(document.getElementById('plain-kind-0'), { target: { value: 'OTHER' } });
+    expect(screen.getByRole('checkbox', { name: /ไม่รับมัดจำ/ })).toBeTruthy();
+    const notes = screen.getByLabelText('หมายเหตุในใบเสนอราคา');
+    fireEvent.change(notes, { target: { value: Array.from({ length: 9 }, (_, i) => `ข้อความ ${i}`).join('\n') } });
+    expect(screen.getByRole('button', { name: 'บันทึกร่าง' }).disabled).toBe(true);
   });
 });
 

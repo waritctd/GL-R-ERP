@@ -539,8 +539,10 @@ const FULL_PAYMENT_TERM_SHORT = {
  * up front; 0% names its full-payment term, falling back to the legacy remainderMode text when the
  * row predates the term; any other percent names CREDIT days or the before/on-delivery remainder.
  */
-export function depositTermsSummary({ depositPercent, fullPaymentTerm, remainderMode, creditDays } = {}) {
+export function depositTermsSummary({ depositPercent, fullPaymentTerm, remainderMode, creditDays, items, documentLanguage } = {}) {
   const pct = depositPercent ?? 30;
+  const noteKinds = plainNoteKinds(items, documentLanguage);
+  if (pct === 100 && plainPaidInFull(noteKinds)) return plainPaymentText(noteKinds);
   if (pct === 100) return 'ชำระเต็มจำนวน 100% เมื่อสั่งซื้อสินค้า';
   if (pct === 0) {
     if (fullPaymentTerm === 'CREDIT') return `เครดิต ${creditDays ?? 0} วัน (ไม่รับมัดจำ)`;
@@ -1257,7 +1259,7 @@ export function sizeTextDiffersFromCatalogFaceSize(sizeText, catalogSizeText) {
 // Only a SUBMIT-specific caller passes `true` (QuotationEditorPage's `submitItemErrorsByRow`).
 export function validateQuotationItem(item, priceMode = 'NET', documentLanguage = 'TH',
   { requireLeadTime = false, skipPricing = false, requireOriginCountry = false } = {}) {
-  if (lineTypeOf(item) === LINE_TYPE_PLAIN) return validatePlainItem(item);
+  if (lineTypeOf(item) === LINE_TYPE_PLAIN) return validatePlainItem(item, documentLanguage);
   // English per-sqm: the USD/ตร.ม. IS the unit price.
   const perSqm = isEnglishPerSqm(priceMode, documentLanguage);
   // ตร.ม./กล่อง is OPTIONAL for perSqm (mirrors DealQuotationService#requireItemComplete's hasBoxArea
@@ -1379,6 +1381,7 @@ export function validateQuotationItem(item, priceMode = 'NET', documentLanguage 
 
 // Short Thai field labels for the per-row "รายการที่ N: ขาด X, Y" summary.
 const QUOTATION_ITEM_FIELD_ORDER = [
+  'plainKind',
   'description', 'model', 'color', 'texture', 'sizeText', 'thicknessMm', 'sqmPerPiece', 'piecesPerBox',
   'sqmPerBox', 'unitPrice', 'specialPriceSqm', 'directNetPrice', 'quantity', 'unit', 'areaSqm', 'piecesInput',
   'wastageValue', 'adjustmentPct', 'adjustmentAmount', 'leadTimeMinDays',
@@ -1391,7 +1394,7 @@ const QUOTATION_ITEM_FIELD_LABELS = {
   sqmPerPiece: 'แผ่น/ตร.ม.', piecesPerBox: 'แผ่น/กล่อง', sqmPerBox: 'ตร.ม./กล่อง', unitPrice: 'ราคา',
   areaSqm: 'จำนวน (พื้นที่)', piecesInput: 'จำนวน (แผ่น)',
   // v3
-  description: 'รายละเอียด', quantity: 'จำนวน', unit: 'หน่วย',
+  plainKind: 'ประเภท', description: 'รายละเอียด', quantity: 'จำนวน', unit: 'หน่วย',
   specialPriceSqm: 'ราคาต่อ ตร.ม.', directNetPrice: 'ราคาสุทธิ',
   adjustmentPct: 'เปอร์เซ็นต์ส่วนลด', adjustmentAmount: 'จำนวนเงินส่วนลด',
   // Submit-only, see validateQuotationItem's `requireLeadTime`.
@@ -1701,20 +1704,83 @@ export const PLAIN_UNIT_OPTIONS = {
 };
 
 /**
- * One-click starting points for the PLAIN rows the owner's documents carry, so the commonest
+ * One-click starting points for an ENGLISH document's PLAIN rows (a Thai one picks a type, PLAIN_KIND_OPTIONS), so the commonest
  * non-tile lines take a click and a price rather than a typed sentence. Only offered on a blank row
  * (the component decides that); each fills description + unit (+ quantity 1 for a one-off service)
  * and nothing the rep has not seen.
  */
 export const PLAIN_ROW_PRESETS = {
-  TH: [
-    { label: 'ค่าขนส่ง', description: 'ค่าขนส่ง', unit: 'งาน', quantity: 1 },
-    { label: 'ค่าบริการตัดกระเบื้อง', description: 'ค่าบริการตัดกระเบื้องตามแบบ', unit: 'แผ่น' },
-  ],
   EN: [
     { label: 'Transportation', description: 'Transportation Charges', unit: 'JOB', quantity: 1 },
   ],
 };
+
+/** #155: what a สินค้า/บริการอื่น row on a Thai document is. Picking one fills the row; on a document with no tile row it
+ * also decides the printed หมายเหตุ (see plainNoteKinds). Codes mirror DealQuotationRequests.ItemInput#plainKind. */
+export const PLAIN_KIND_OPTIONS = [
+  { code: 'FREIGHT', label: 'ค่าขนส่ง', description: 'ค่าขนส่ง', unit: 'งาน', quantity: 1, before: 'จัดส่ง' },
+  { code: 'CUTTING', label: 'ค่าตัด', description: 'ค่าบริการตัดกระเบื้องตามแบบ', unit: 'แผ่น', before: 'ตัดสินค้า' },
+  { code: 'OTHER', label: 'อื่นๆ' },
+];
+
+/** The patch for picking `code`: fills what is blank or still holds another type's wording, never what the rep typed. */
+export function plainKindPatch(item, code) {
+  const next = PLAIN_KIND_OPTIONS.find((o) => o.code === code);
+  const previous = PLAIN_KIND_OPTIONS.find((o) => o.code === item.plainKind);
+  const patch = { plainKind: code };
+  ['description', 'unit', 'quantity'].forEach((field) => {
+    const untouched = blankValue(item[field]) || (previous?.[field] != null && item[field] === previous[field]);
+    if (untouched) patch[field] = next?.[field] ?? '';
+  });
+  return patch;
+}
+
+/** The types that decide a document's หมายเหตุ, in print order; [] when it keeps its older notes (English, a tile row, or
+ * a row with no type). Mirrors PlainKindNotes#kindsOf. */
+export function plainNoteKinds(items, documentLanguage = 'TH') {
+  const rows = (items ?? []).filter((it) => lineTypeOf(it) !== LINE_TYPE_ADJUSTMENT);
+  if (documentLanguage === 'EN' || rows.some((it) => lineTypeOf(it) !== LINE_TYPE_PLAIN || !it.plainKind)) return [];
+  return PLAIN_KIND_OPTIONS.map((o) => o.code).filter((code) => rows.some((it) => it.plainKind === code));
+}
+
+/** ค่าขนส่ง / ค่าตัด alone are paid 100% up front (the server stores that too, PlainKindNotes#paidInFull). */
+export function plainPaidInFull(kinds) {
+  return kinds.length > 0 && !kinds.includes('OTHER');
+}
+
+const plainKindsJoined = (kinds, field) => PLAIN_KIND_OPTIONS
+  .filter((o) => o[field] && o.code !== 'OTHER' && kinds.includes(o.code)).map((o) => o[field]).join('และ');
+
+/** "ชำระ 100% ก่อนดำเนินการจัดส่ง" */
+export const plainPaymentText = (kinds) => `ชำระ 100% ก่อนดำเนินการ${plainKindsJoined(kinds, 'before')}`;
+export const plainFixedKindsLabel = (kinds) => plainKindsJoined(kinds, 'label');
+
+// The printed wording, mirrored from PlainKindNotes.java so the editor shows what the document will say.
+const PLAIN_KIND_NOTES = {
+  FREIGHT: [
+    'บริษัทขอรับเงินค่าบริการขนส่ง 100% ก่อนดำเนินการจัดส่ง',
+    'กรุณาตรวจสอบสภาพและความถูกต้องของสินค้าทันทีขณะส่งมอบ หากลงชื่อรับสินค้าแล้ว บริษัทฯ ขอสงวนสิทธิ์ไม่รับเคลมความเสียหายจากการขนส่งในภายหลัง',
+    'ค่าขนส่งคิดตามรูปแบบและสถานที่จัดส่งที่ตกลงกันไว้ กรณีหน้างานไม่พร้อมรับสินค้าหรือมีการเปลี่ยนแปลงเงื่อนไขภายหลัง บริษัทฯ ขอสงวนสิทธิ์คิดค่าใช้จ่ายเพิ่มเติมตามจริง',
+  ],
+  CUTTING: [
+    'บริษัทขอรับเงินค่าบริการตัด 100% ก่อนดำเนินการตัดสินค้า',
+    'กรุณาตรวจสอบความถูกต้องของแบบและขนาดก่อนยืนยันสั่งตัด บริษัทฯ ขอสงวนสิทธิ์ไม่รับเปลี่ยนหรือคืนสินค้าที่ผ่านการตัดแล้ว',
+    'ค่าบริการตัดคิดตามรูปแบบและจำนวนที่ตกลงกันไว้ กรณีมีการแก้ไขแบบหรือเปลี่ยนแปลงเงื่อนไขภายหลัง บริษัทฯ ขอสงวนสิทธิ์คิดค่าใช้จ่ายเพิ่มเติมตามจริง',
+  ],
+};
+export const PLAIN_NOTES_MAX = 8;
+
+/** The notes as printed, without their numbers. Mirrors PlainKindNotes#lines. */
+export function plainNoteLines(kinds, { typedNotes = '', validityDays = 30, validityUntilText = null } = {}) {
+  const fixed = kinds.flatMap((code) => PLAIN_KIND_NOTES[code] ?? []);
+  const typed = kinds.includes('OTHER')
+    ? String(typedNotes ?? '').split(/\r\n|\r|\n/).map((line) => line.trim().replace(/^\d{1,2}[.)](?!\d)\s*/, '')).filter(Boolean)
+    : [];
+  const validity = validityUntilText
+    ? `กำหนดยืนยันราคา : ถึงวันที่ ${validityUntilText}`
+    : `กำหนดยืนยันราคา : ${validityDays || 30} วัน นับจากวันที่ในใบเสนอราคา`;
+  return [...fixed, ...typed, ...(fixed.length ? [validity] : [])];
+}
 
 /** `$` for USD rather than `US$`: the column heading already says "Amount (USD)", the settings block
  * names the currency, and the เป็นเงิน column floor (QuotationDocumentView's ITEM_GRID) was measured
@@ -1865,8 +1931,10 @@ function withinDecimals(value, places) {
 
 /** PLAIN row completeness — DealQuotationService#buildPlainItem's own list (รายละเอียด, จำนวน, หน่วย) plus the
  * positive price #requirePriceValidForType demands of every non-adjustment row. */
-export function validatePlainItem(item) {
+export function validatePlainItem(item, documentLanguage = 'TH') {
   const errors = {};
+  // '' = a row added here and not picked yet. A row saved before types existed (null) or an English one needs none.
+  if (item?.plainKind === '' && documentLanguage !== 'EN') errors.plainKind = 'กรุณาเลือกประเภท';
   if (!item?.description?.trim()) errors.description = 'กรุณาระบุรายละเอียด';
   if (!(Number(item?.quantity) > 0)) errors.quantity = 'กรุณาระบุจำนวน';
   else if (!withinDecimals(item.quantity, 2)) errors.quantity = 'จำนวนทศนิยมได้ไม่เกิน 2 ตำแหน่ง';
@@ -1958,6 +2026,10 @@ export const QUOTATION_CHECK = Object.freeze({
   // but malformed, which DealQuotationService refuses on every save. Blocking (see
   // QUOTATION_BLOCKING_CHECKS).
   ORDERED_BY_EMAIL: 'orderedByEmail',
+  // #155: the notes a สินค้า/บริการอื่น document prints. Too many is refused by the server on every save (blocking);
+  // none at all is only a reminder.
+  PLAIN_NOTES_TOO_MANY: 'plainNotesTooMany',
+  PLAIN_NOTES_BLANK: 'plainNotesBlank',
 });
 
 /** THE blocking set: the one place that decides which checklist entries disable บันทึกร่าง and
@@ -1980,6 +2052,7 @@ export const QUOTATION_BLOCKING_CHECKS = Object.freeze(new Set([
   // (DealQuotationService#resolveOrderedByEmail), so the editor says so before the click. A BLANK one
   // is not in question: the field is optional.
   QUOTATION_CHECK.ORDERED_BY_EMAIL,
+  QUOTATION_CHECK.PLAIN_NOTES_TOO_MANY,
 ]));
 
 /** Checks that keep บันทึกร่าง open but disable ส่งขออนุมัติ (not in the blocking set above) — mirrors
@@ -2033,7 +2106,7 @@ const ITEM_FIELD_ID_PREFIX = {
     wastageValue: 'waste',
   },
   PLAIN: {
-    description: 'plain-desc', quantity: 'plain-qty', unit: 'plain-unit', unitPrice: 'plain-price',
+    plainKind: 'plain-kind', description: 'plain-desc', quantity: 'plain-qty', unit: 'plain-unit', unitPrice: 'plain-price',
     // Matches QuotationPlainItemRow's `plain-lead-${index}` id.
     leadTimeMinDays: 'plain-lead',
   },
@@ -2154,6 +2227,8 @@ export function buildQuotationChecklist({
   // 1-based printed row numbers of TILE/PLAIN rows with no lead time (the editor's own
   // missingLeadTimeSeqs): submit-only, listed so the checklist never reads "complete" while ส่ง is blocked.
   missingLeadTimeSeqs = [],
+  // #155: how many notes a document whose types decide them prints; null = the notes are the older generated ones.
+  plainNoteCount = null,
 } = {}) {
   const entries = [];
   const push = (check, message, targetId = null) => {
@@ -2221,6 +2296,13 @@ export function buildQuotationChecklist({
     } else if (blankValue(creditDays)) {
       push(QUOTATION_CHECK.CREDIT_DAYS, 'กรุณาระบุจำนวนวันเครดิต อย่างน้อย 1 วัน', 'creditDays');
     }
+  }
+
+  if (plainNoteCount > PLAIN_NOTES_MAX) {
+    push(QUOTATION_CHECK.PLAIN_NOTES_TOO_MANY,
+      `หมายเหตุในใบเสนอราคาพิมพ์ได้ไม่เกิน ${PLAIN_NOTES_MAX} ข้อ ตอนนี้มี ${plainNoteCount} ข้อ`, 'customerNotes');
+  } else if (plainNoteCount === 0) {
+    push(QUOTATION_CHECK.PLAIN_NOTES_BLANK, 'ยังไม่ได้พิมพ์หมายเหตุ ใบเสนอราคาจะไม่มีหมายเหตุ', 'customerNotes');
   }
 
   if (missingLeadTimeSeqs.length) {
