@@ -110,6 +110,8 @@ export const queryKeys = {
   // different row's dialog re-fetches rather than reusing a stale ceiling.
   specialMoneyApprovalPreview: (id) => ['specialMoney', 'approvalPreview', id ?? ''],
   // ticketDetail/ticketAttachments: used by TicketDetailPage.
+  // Every reader holds every page (listAllTickets), so they share one entry. '' is the role-scoped list;
+  // 'CLOSED_PAID' is the second list AccountOverview and AccountFinancePage union in.
   ticketList: (status) => ['tickets', 'list', status ?? ''],
   // Deal list with the movement range (inclusive Bangkok days): rows carry stageChangedInRange / activityInRange.
   // `fold` = 'project': the one-row-per-project list (server-side ProjectFold); a different cache entry from the per-order one.
@@ -118,9 +120,6 @@ export const queryKeys = {
   ticketSearch: (q) => ['tickets', 'search', q],
   // The งานการเงิน page's search: `stage` is '' for the account-scoped list, 'CLOSED_PAID' for the second list the page unions in.
   financeSearch: (q, stage) => ['tickets', 'list', 'finance-search', q, stage ?? ''],
-  // AccountOverview and AccountFinancePage: every page of the list, so never shared with ticketList's first page.
-  // `salesStage` is '' for the role-scoped list, 'CLOSED_PAID' for the second list those screens union in.
-  accountTicketList: (salesStage) => ['tickets', 'list', 'account', salesStage ?? ''],
   // Coerced to Number: TicketDetailPage reaches this id via useParams() (a STRING), while
   // ImportFulfilmentPage/DealFulfilmentPanel pass the ticket's own numeric `id`/`ticketId`.
   // ['tickets','detail','7'] and ['tickets','detail',7] are DIFFERENT cache keys to react-query,

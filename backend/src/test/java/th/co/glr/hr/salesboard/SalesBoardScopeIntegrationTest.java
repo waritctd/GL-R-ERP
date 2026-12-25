@@ -169,6 +169,44 @@ class SalesBoardScopeIntegrationTest extends AbstractDealQuotationSlice2Integrat
             .get("openDeals").asInt()).isEqualTo(1);
     }
 
+    /** The project list folds EVERY order: with over 500, the old deals still show and a project with one order on
+     * each side of the 500th row sums both. The per-order list stays capped at 500 a page. */
+    @Test
+    void theProjectListIsNotCutAt500Orders() throws Exception {
+        long old = deal(salesActor);
+        long root = deal(salesActor);
+        backdate(old, 40);
+        backdate(root, 30);
+        jdbc.update("""
+            INSERT INTO sales.ticket (code, title, status, priority, created_by, customer_name, customer_id,
+                                      project_id, entry_channel, created_at)
+            SELECT 'BULK-' || n, t.title, t.status, t.priority, t.created_by, t.customer_name, t.customer_id,
+                   t.project_id, t.entry_channel, now() - interval '10 days'
+              FROM sales.ticket t, generate_series(1, 500) n
+             WHERE t.ticket_id = :id
+            """, Map.of("id", old));
+        long addOn = addOn(root, salesActor); // the newest order; its root is older than all 500 fillers
+        for (var paid : Map.of(root, 100, addOn, 25).entrySet()) {
+            jdbc.update("""
+                INSERT INTO sales.payment_receipt (ticket_id, kind, amount, recorded_by)
+                VALUES (:t, 'DEPOSIT', :a, :by)
+                """, Map.of("t", paid.getKey(), "a", paid.getValue(), "by", salesActor.id()));
+        }
+
+        JsonNode list = ok(get("/api/tickets").param("fold", "project"), salesActor);
+
+        assertThat(list.get("total").asInt()).isEqualTo(502);
+        assertThat(list.get("tickets")).hasSize(502);
+        assertThat(ids(list.get("tickets"), "id")).contains(old, root).doesNotContain(addOn);
+        JsonNode project = byId(list.get("tickets"), "id", root);
+        assertThat(project.get("orderCount").asInt()).isEqualTo(2);
+        assertThat(new BigDecimal(project.get("amountPaid").asText())).isEqualByComparingTo("125");
+
+        JsonNode perOrder = ok(get("/api/tickets"), salesActor);
+        assertThat(perOrder.get("tickets")).hasSize(500);
+        assertThat(perOrder.get("total").asInt()).isEqualTo(503);
+    }
+
     /** Owner rule #65: a two-buyer deal's list row and board card name the AWARDED buyer from the quotation, not the
      * headline party (QUOTED); a deal with no awarded party keeps the deal's customer (null awardedBuyerName). */
     @Test

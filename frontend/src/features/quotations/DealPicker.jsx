@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { api } from '../../api/index.js';
+import { listAllTickets } from '../../api/listAllTickets.js';
 import { queryKeys } from '../../api/queryKeys.js';
 import { Button, buttonVariants } from '../../components/common/Button.jsx';
 import { FormField } from '../../components/common/FormField.jsx';
@@ -105,7 +106,7 @@ export function DealPicker({
 
   const dealsQuery = useQuery({
     queryKey: queryKeys.ticketList(''),
-    queryFn: () => api.tickets.list({}).then((response) => response?.tickets ?? []),
+    queryFn: () => listAllTickets({}),
     // The picked deal renders from `selected`; the list is only needed while searching.
     enabled: !selected,
   });

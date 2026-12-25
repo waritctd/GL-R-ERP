@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from 'react-router-dom';
 import { api } from '../../api/index.js';
+import { listAllTickets } from '../../api/listAllTickets.js';
 import { queryKeys } from '../../api/queryKeys.js';
 import { Button } from '../../components/common/Button.jsx';
 import { Icon } from '../../components/common/Icon.jsx';
@@ -122,7 +123,7 @@ export function ImportOverview({ user, showToast }) {
   });
   const ticketsQuery = useQuery({
     queryKey: queryKeys.ticketList(''),
-    queryFn: () => api.tickets.list({}).then((r) => r?.tickets ?? []),
+    queryFn: () => listAllTickets({}),
   });
   // The same call and cache key /fulfilment reads; a failure here only hides the sea-time alert.
   const roundsQuery = useQuery({ queryKey: queryKeys.shipmentRounds(), queryFn: () => api.shipmentRounds.list() });

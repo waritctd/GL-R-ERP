@@ -6,6 +6,7 @@ import { useNavigate } from 'react-router-dom';
 import { useIsMobile } from '../../hooks/useIsMobile.js';
 import { PhoneToday } from './PhoneToday.jsx';
 import { api } from '../../api/index.js';
+import { listAllTickets } from '../../api/listAllTickets.js';
 import { queryKeys } from '../../api/queryKeys.js';
 import { Button } from '../../components/common/Button.jsx';
 import { Icon } from '../../components/common/Icon.jsx';
@@ -65,7 +66,7 @@ function SalesToday({ user, switcher, panelProps, ctx }) {
   const range = useMemo(() => defaultRange(todayIso), [todayIso]);
   const ticketsQuery = useQuery({
     queryKey: queryKeys.ticketListByRange(range.from, range.to),
-    queryFn: () => api.tickets.list({ movementFrom: range.from, movementTo: range.to }).then((response) => response.tickets ?? []),
+    queryFn: () => listAllTickets({ movementFrom: range.from, movementTo: range.to }),
   });
   const pricingRequestsQuery = useQuery({
     queryKey: queryKeys.pricingRequestQueue({}),

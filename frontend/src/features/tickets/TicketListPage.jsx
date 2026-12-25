@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { api, ROLE_PERMISSIONS } from '../../api/index.js';
+import { listAllTickets } from '../../api/listAllTickets.js';
 import { queryKeys } from '../../api/queryKeys.js';
 import { isOversightReader, isSalesSupport } from '../../app/permissions.js';
 import { Button } from '../../components/common/Button.jsx';
@@ -704,8 +705,10 @@ export function TicketListPage({ user, showToast, viewSwitch = null }) {
   const quietDays = teamOverviewQuery.data?.quietDays ?? null;
   const ticketsQuery = useQuery({
     queryKey: isSales ? queryKeys.ticketListByRange(range.from, range.to, 'project') : queryKeys.ticketList(''),
-    queryFn: () => api.tickets.list(isSales ? { movementFrom: range.from, movementTo: range.to, fold: 'project' } : {})
-      .then((response) => response.tickets || []),
+    // The project list is served whole; the per-order one (import, account) is paged by the server.
+    queryFn: () => (isSales
+      ? api.tickets.list({ movementFrom: range.from, movementTo: range.to, fold: 'project' }).then((response) => response.tickets || [])
+      : listAllTickets({})),
     // keep the previous rows on screen while a shifted range loads
     placeholderData: isSales ? keepPreviousData : undefined,
   });

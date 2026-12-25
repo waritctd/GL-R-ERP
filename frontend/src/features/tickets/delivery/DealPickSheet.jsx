@@ -5,7 +5,7 @@
 import { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
-import { api } from '../../../api/index.js';
+import { listAllTickets } from '../../../api/listAllTickets.js';
 import { Button } from '../../../components/common/Button.jsx';
 import { cn } from '../../../utils/cn.js';
 import { PhoneRow, PhoneSection } from '../../../components/common/phone.jsx';
@@ -27,7 +27,7 @@ export function DealPickSheet({ onClose, onCreateNew }) {
   // Unfolded: every order of a project is its own row. Same key family as the deal lists, so a new deal shows at once.
   const listQuery = useQuery({
     queryKey: ['tickets', 'list', 'pick-deal'],
-    queryFn: () => api.tickets.list({ size: 500 }).then((r) => r.tickets ?? []),
+    queryFn: () => listAllTickets({}),
   });
   const { rows, matched } = useMemo(() => {
     const q = search.trim().toLowerCase();

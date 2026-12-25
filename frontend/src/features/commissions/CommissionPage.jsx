@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router-dom';
 import { api, ROLE_PERMISSIONS } from '../../api/index.js';
+import { listAllTickets } from '../../api/listAllTickets.js';
 import { Button } from '../../components/common/Button.jsx';
 import { CompactStatRow } from '../../components/common/CompactStatRow.jsx';
 import { ConfirmDialog } from '../../components/common/ConfirmDialog.jsx';
@@ -287,10 +288,10 @@ export function CommissionPage({ user, showToast }) {
   useEffect(() => {
     if (!canCreateFromDeal) return;
     let cancelled = false;
-    api.tickets.list({ salesStage: 'CLOSED_PAID' })
-      .then((response) => {
+    listAllTickets({ salesStage: 'CLOSED_PAID' })
+      .then((tickets) => {
         if (cancelled) return;
-        setEligibleTickets((response.tickets ?? []).filter((ticket) => !ticket.commissionRecorded));
+        setEligibleTickets(tickets.filter((ticket) => !ticket.commissionRecorded));
       })
       .catch(() => { if (!cancelled) setEligibleTickets([]); });
     return () => { cancelled = true; };
