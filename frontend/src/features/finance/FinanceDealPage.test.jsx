@@ -322,12 +322,19 @@ describe('FinanceDealPage', () => {
       expect(within(dialog).getByTestId('payment-prefill-doc').textContent).toContain('ใบแจ้งหนี้ส่วนที่เหลือ RI-2026-0012 · คงค้าง ฿85,600.00');
     });
 
-    it('payment kind defaults to BALANCE for a skipped-deposit deal (CREDIT_CUSTOMER at S12-S17) with nothing paid', async () => {
-      const dialog = await openPaymentDialog(payDeal(
-        { salesStage: 'PROCUREMENT', milestoneTrack: makeTrack(3, { skipDeposit: true }) },
-        { amountPaid: 0, depositPolicy: 'CREDIT_CUSTOMER' },
-      ));
-      expect(within(dialog).getByLabelText('ประเภท').value).toBe('BALANCE');
+    it.each([
+      ['CREDIT_CUSTOMER', 'PROCUREMENT', 3, true, 'BALANCE'],
+      // The backend never marks the CURRENT step skipped, so only the policy says no deposit is due (S11).
+      ['NOT_REQUIRED', 'DEPOSIT_RECEIVED', 2, false, 'BALANCE'],
+      ['REQUIRED', 'DEPOSIT_RECEIVED', 2, false, 'DEPOSIT'],
+    ])('payment kind for a %s deal at %s with nothing billed or paid (step %i, skipped %s) defaults to %s', async (depositPolicy, salesStage, step, skipDeposit, kind) => {
+      const deal = payDeal(
+        { salesStage, milestoneTrack: makeTrack(step, { skipDeposit }) },
+        { amountPaid: 0, depositPolicy, payments: [] },
+      );
+      Object.assign(deal.documents, { depositNotices: [], remainingInvoices: [] });
+      const dialog = await openPaymentDialog(deal);
+      expect(within(dialog).getByLabelText('ประเภท').value).toBe(kind);
     });
 
     // QA-19 (owner ruling 2026-10-29): account only ever moves a money stage FORWARD.
