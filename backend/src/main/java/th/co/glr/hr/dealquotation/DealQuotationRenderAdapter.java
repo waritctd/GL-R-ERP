@@ -669,7 +669,7 @@ public final class DealQuotationRenderAdapter {
 
     /** {@code "3.ระยะเวลานำเข้า : รายการที่ 1-2 ประมาณ 75-90 วัน  รายการที่ 3 ประมาณ 30-45 วัน"} —
      * consecutive item numbers sharing the same (min, max) lead time are grouped, ALWAYS in this
-     * per-item form even for a single group; items with no lead
+     * per-item form even for a single group; in-Thailand stock rows read "สินค้าจากสต็อก", other rows with no lead
      * time are omitted; when nothing has one, this returns {@link #LINE3_FALLBACK} -- but the
      * ONLY caller ({@link #remarkLines}) then drops that whole line via
      * {@link #dropLeadTimeLineAndRenumber} rather than keeping the fallback (see
@@ -688,8 +688,8 @@ public final class DealQuotationRenderAdapter {
      * document with genuinely mixed lead times must use this SAME per-item grouping, not an
      * overall min-of-mins/max-of-maxes envelope that could misstate a customer's actual wait).
      * Consecutive item numbers sharing the same {@code (min, max)} are grouped, ALWAYS in this
-     * per-item form even for a single group; items with no lead
-     * time are omitted and only ever act as a group boundary. Returns one formatted string per
+     * per-item form even for a single group; in-Thailand stock rows are grouped as
+     * "from stock"; other items with no lead time are omitted and only ever act as a group boundary. Returns one formatted string per
      * group — {@code "รายการที่ {range} ประมาณ {days} วัน"} in Thai, {@code "item(s) {range}
      * approximately {days} days"} in English — for the caller to {@code String.join("  ", ...)}.
      */
@@ -702,29 +702,27 @@ public final class DealQuotationRenderAdapter {
         Integer groupFirstSeq = null;
         Integer groupLastSeq = null;
         String groupNote = null;
+        boolean groupStock = false;
         for (DealQuotationItemDto item : ordered) {
-            Integer min = item.leadTimeMinDays();
-            Integer max = item.leadTimeMaxDays();
-            boolean hasLeadTime = hasImportLeadTime(item);
-            boolean continuesGroup = hasLeadTime && groupMin != null
-                && min.equals(groupMin) && max.equals(groupMax) && item.seq() == groupLastSeq + 1
-                && java.util.Objects.equals(leadTimeNote(item), groupNote);
+            // A stock line carries no days (its group has min == null), but it is still named so no row looks forgotten.
+            boolean stock = isThaiStock(item);
+            boolean listed = stock || hasImportLeadTime(item);
+            Integer min = stock ? null : item.leadTimeMinDays();
+            Integer max = stock ? null : item.leadTimeMaxDays();
+            String note = stock ? null : leadTimeNote(item);
+            boolean continuesGroup = listed && groupFirstSeq != null && stock == groupStock
+                && java.util.Objects.equals(min, groupMin) && java.util.Objects.equals(max, groupMax)
+                && item.seq() == groupLastSeq + 1 && java.util.Objects.equals(note, groupNote);
             if (continuesGroup) {
                 groupLastSeq = item.seq();
             } else {
                 flushLeadTimeGroup(groups, groupMin, groupMax, groupFirstSeq, groupLastSeq, groupNote, english);
-                if (hasLeadTime) {
-                    groupNote = leadTimeNote(item);
-                    groupMin = min;
-                    groupMax = max;
-                    groupFirstSeq = item.seq();
-                    groupLastSeq = item.seq();
-                } else {
-                    groupMin = null;
-                    groupMax = null;
-                    groupFirstSeq = null;
-                    groupLastSeq = null;
-                }
+                groupStock = stock;
+                groupMin = listed ? min : null;
+                groupMax = listed ? max : null;
+                groupNote = listed ? note : null;
+                groupFirstSeq = listed ? item.seq() : null;
+                groupLastSeq = listed ? item.seq() : null;
             }
         }
         flushLeadTimeGroup(groups, groupMin, groupMax, groupFirstSeq, groupLastSeq, groupNote, english);
@@ -745,10 +743,14 @@ public final class DealQuotationRenderAdapter {
         return item.leadTimeNote() == null || item.leadTimeNote().isBlank() ? null : item.leadTimeNote().trim();
     }
 
+    private static boolean isThaiStock(DealQuotationItemDto item) {
+        return th.co.glr.hr.pricingrequest.PricingRequestService.STOCK_IN_THAILAND.equals(item.stockSource());
+    }
+
     /** A stock line (IN_THAILAND) is not imported, so its lead time (if any is stored) is never printed. */
     private static boolean hasImportLeadTime(DealQuotationItemDto item) {
         return item.leadTimeMinDays() != null && item.leadTimeMaxDays() != null
-            && !th.co.glr.hr.pricingrequest.PricingRequestService.STOCK_IN_THAILAND.equals(item.stockSource());
+            && !isThaiStock(item);
     }
 
     // Matches the leading "N." numbering convention every OTHER remark line carries as a literal prefix baked into
@@ -797,7 +799,16 @@ public final class DealQuotationRenderAdapter {
      * place either language's grouping traversal lives now. */
     private static void flushLeadTimeGroup(List<String> groups, Integer min, Integer max,
                                             Integer first, Integer last, String note, boolean english) {
+        if (first == null) {
+            return;
+        }
         if (min == null) {
+            if (english) {
+                groups.add((first.equals(last) ? "item " + first : "items " + first + "-" + last) + " from stock");
+            } else {
+                groups.add("รายการที่ " + (first.equals(last) ? String.valueOf(first) : first + "-" + last)
+                    + " สินค้าจากสต็อก");
+            }
             return;
         }
         // An exact lead time (min == max) reads "ประมาณ 30 วัน"/
