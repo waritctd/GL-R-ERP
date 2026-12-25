@@ -1,23 +1,7 @@
 // Pure helpers for the delivery-round screens (DeliveryRoundsPanel, DeliveryRequestSheet).
 import { useState } from 'react';
 import { formatThaiDate } from '../../../utils/format.js';
-
-/** Opens a file in a new tab. The tab is opened in the tap (a phone blocks a window opened after an await), then pointed at
- * the blob. Resolves 'ok', 'blocked' (the browser refused the tab) or 'failed' (the fetch failed: the blank tab is closed). */
-export async function openBlobInTab(getBlob) {
-  const tab = window.open('', '_blank');
-  if (!tab) return 'blocked';
-  try {
-    const blob = await getBlob();
-    const url = URL.createObjectURL(blob.type ? blob : new Blob([blob], { type: 'application/pdf' }));
-    tab.location.href = url;
-    setTimeout(() => URL.revokeObjectURL(url), 60000);
-    return 'ok';
-  } catch {
-    tab.close();
-    return 'failed';
-  }
-}
+import { openBlobInTab } from '../../../utils/openBlobInTab.js';
 
 export const OPEN_FILE_FAILED = 'เปิดไฟล์ไม่สำเร็จ ลองใหม่อีกครั้ง';
 

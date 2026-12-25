@@ -13,7 +13,8 @@ vi.mock('../../api/index.js', () => ({
   api: {
     notifications: { list: vi.fn(), markRead: vi.fn() },
     releaseNotes: { audience: vi.fn(), publish: vi.fn(), email: vi.fn() },
-    feedback: { submit: vi.fn(), listMine: vi.fn(), listAll: vi.fn(), decide: vi.fn(), update: vi.fn(), people: vi.fn(), setRequesters: vi.fn() },
+    feedback: { submit: vi.fn(), listMine: vi.fn(), listAll: vi.fn(), decide: vi.fn(), update: vi.fn(), people: vi.fn(), setRequesters: vi.fn(),
+      addFile: vi.fn(), fileBlob: vi.fn(), removeFile: vi.fn() },
   },
 }));
 
@@ -60,6 +61,40 @@ describe('feedback tab: staff', () => {
     expect(screen.getAllByRole('tab')).toHaveLength(3);
     expect(api.feedback.listAll).not.toHaveBeenCalled();
     expect(screen.queryByText(/เรื่องที่แจ้งเข้ามา/)).toBeNull();
+  });
+
+  // Spec 0035: files are checked at pick time, the text is sent first, then each file alone.
+  it('shows, counts and removes picked files, then reports the one that failed after the request is sent', async () => {
+    URL.createObjectURL = vi.fn(() => 'blob:preview');
+    URL.revokeObjectURL = vi.fn();
+    api.feedback.submit.mockResolvedValue(row({ id: 18, files: [] }));
+    api.feedback.addFile
+      .mockRejectedValueOnce(Object.assign(new Error('รองรับเฉพาะไฟล์ PDF, JPG หรือ PNG'), { status: 400 }))
+      .mockResolvedValueOnce({ id: 1 });
+    renderPage(ceo);
+    const form = (await screen.findByLabelText('เกิดอะไรขึ้น')).closest('form');
+    const pick = (files) => fireEvent.change(form.querySelector('input[type="file"]'), { target: { files } });
+    const png = new File(['x'], 'หน้าจอ.png', { type: 'image/png' });
+    const pdf = new File(['%PDF-'], 'ขั้นตอน.pdf', { type: 'application/pdf' });
+
+    pick([png, new File(['x'], 'รายงาน.xlsx', { type: 'application/vnd.ms-excel' }), pdf, new File(['x'], 'เกิน.png', { type: 'image/png' })]);
+
+    const picked = await within(form).findByRole('list', { name: 'ไฟล์ที่เลือก' });
+    expect(within(picked).getAllByRole('listitem')).toHaveLength(3);
+    expect(within(form).getByRole('alert').textContent).toContain('รายงาน.xlsx แนบไม่ได้ รองรับเฉพาะไฟล์ PDF, JPG หรือ PNG');
+    expect(within(form).getByText('แนบแล้ว 3 จาก 5 ไฟล์')).toBeTruthy();
+    fireEvent.click(within(picked).getByRole('button', { name: 'ลบ เกิน.png' }));
+    expect(within(form).getByText('แนบแล้ว 2 จาก 5 ไฟล์')).toBeTruthy();
+
+    fireEvent.change(within(form).getByLabelText('เกี่ยวกับหน้าไหน'), { target: { value: 'LEAVE' } });
+    fireEvent.change(within(form).getByLabelText('เกิดอะไรขึ้น'), { target: { value: 'กดส่งคำขอลาแล้วหน้าค้าง' } });
+    fireEvent.click(within(form).getByRole('button', { name: 'ส่งเรื่อง' }));
+
+    const status = await within(form).findByRole('status');
+    expect(status.textContent).toContain('ส่งเรื่อง #18 แล้ว แต่แนบไฟล์ไม่สำเร็จ 1 ไฟล์');
+    expect(status.textContent).toContain('หน้าจอ.png · รองรับเฉพาะไฟล์ PDF, JPG หรือ PNG');
+    expect(api.feedback.addFile.mock.calls).toEqual([[18, png, true], [18, pdf, true]]);
+    expect(within(form).queryByRole('list', { name: 'ไฟล์ที่เลือก' })).toBeNull();
   });
 });
 

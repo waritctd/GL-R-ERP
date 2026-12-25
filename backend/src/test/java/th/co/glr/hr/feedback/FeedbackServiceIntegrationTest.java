@@ -10,19 +10,26 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.mockito.ArgumentCaptor;
 import org.springframework.http.HttpStatus;
+import org.springframework.mock.web.MockMultipartFile;
+import th.co.glr.hr.attachment.FileStorageService;
 import th.co.glr.hr.auth.EmployeeAuthRepository;
 import th.co.glr.hr.auth.UserPrincipal;
 import th.co.glr.hr.brand.BrandAssets;
 import th.co.glr.hr.common.ApiException;
 import th.co.glr.hr.feedback.FeedbackDtos.DecisionRequest;
 import th.co.glr.hr.feedback.FeedbackDtos.FeedbackDto;
+import th.co.glr.hr.feedback.FeedbackDtos.FeedbackFile;
 import th.co.glr.hr.feedback.FeedbackDtos.SubmitRequest;
 import th.co.glr.hr.feedback.FeedbackDtos.UpdateRequest;
 import th.co.glr.hr.mail.Mailer;
@@ -45,6 +52,9 @@ class FeedbackServiceIntegrationTest extends AbstractPostgresIntegrationTest {
     private static final String LINK = "/whats-new?tab=feedback";
     private static final String DETAILS = "กดพิมพ์ใบเสนอราคาแล้ว PDF ตัดบรรทัดสุดท้าย";
 
+    @TempDir
+    Path uploads;
+
     private Mailer mailer;
     private FeedbackService service;
 
@@ -63,7 +73,8 @@ class FeedbackServiceIntegrationTest extends AbstractPostgresIntegrationTest {
         NotificationService notifications = new NotificationService(
             new NotificationRepository(jdbc, SalesNotificationMailer.NO_OP), emailService);
         service = transactional(new FeedbackService(
-            new FeedbackRepository(jdbc), new EmployeeAuthRepository(jdbc), notifications, ""));
+            new FeedbackRepository(jdbc), new EmployeeAuthRepository(jdbc), notifications,
+            new FileStorageService(uploads.toString()), ""));
 
         long sales = division("SA", "ฝ่ายขาย");
         long accounting = division("AC", "ฝ่ายบัญชี");
@@ -176,7 +187,7 @@ class FeedbackServiceIntegrationTest extends AbstractPostgresIntegrationTest {
             new FeedbackRepository(jdbc), new EmployeeAuthRepository(jdbc),
             new NotificationService(new NotificationRepository(jdbc, SalesNotificationMailer.NO_OP),
                 new NotificationEmailService(mailer, new BrandAssets(), "", "", "https://glr-hub.com")),
-            "dev@example.com, "));
+            new FileStorageService(uploads.toString()), "dev@example.com, "));
         clearInvocations(mailer);
 
         withBcc.submit(principal(rep, "sales"), submit("BUG", "QUOTATIONS", DETAILS, null, null));
@@ -240,7 +251,136 @@ class FeedbackServiceIntegrationTest extends AbstractPostgresIntegrationTest {
             .extracting(FeedbackDtos.Requester::employeeId).containsExactly(rep, otherRep, ceo);
     }
 
+    // ── Files (spec 0035) ───────────────────────────────────────────────────────────────────────────────────
+
+    @Test
+    void reporterAddsAPhotoAndAPdf_bothListedAndOpenable_andTheTypeComesFromTheBytes() throws Exception {
+        long id = pending();
+        UserPrincipal reporter = principal(rep, "sales");
+
+        // The browser says "text/plain" and the name says .txt: the first bytes decide.
+        FeedbackFile photo = service.addFile(reporter, id, upload("../../หน้าจอ\u0007.txt", "text/plain", JPEG), null);
+        FeedbackFile pdf = service.addFile(reporter, id, upload("ขั้นตอน.pdf", "application/pdf", PDF), null);
+
+        assertThat(photo.mimeType()).isEqualTo("image/jpeg");
+        assertThat(photo.fileName()).isEqualTo("หน้าจอ.txt");
+        assertThat(service.listMine(reporter).get(0).files()).extracting(FeedbackFile::id)
+            .containsExactly(photo.id(), pdf.id());
+        assertThat(service.listAll(principal(admin, "employee")).get(0).files()).hasSize(2);
+        FeedbackService.FileContent opened = service.openFile(principal(admin, "employee"), photo.id());
+        assertThat(opened.mimeType()).isEqualTo("image/jpeg");
+        assertThat(Files.readAllBytes(opened.path())).isEqualTo(JPEG);
+        // On disk the name comes from the detected type, never from the user's file name.
+        assertThat(opened.path().getFileName().toString()).endsWith(".jpg").doesNotContain("หน้าจอ");
+        // A request with no file still lists, with an empty list.
+        assertThat(service.submit(reporter, submit("BUG", "LEAVE", DETAILS, null, null)).files()).isEmpty();
+    }
+
+    @Test
+    void aSixthFile_aTextFileNamedPng_anEmptyFile_andAnUploadAfterTheDecisionAreRefused() {
+        long id = pending();
+        UserPrincipal reporter = principal(rep, "sales");
+
+        assertRefused(() -> service.addFile(reporter, id, upload("ปลอม.png", "image/png", "not a picture".getBytes()), null),
+            HttpStatus.BAD_REQUEST, "รองรับเฉพาะไฟล์ PDF, JPG หรือ PNG");
+        assertRefused(() -> service.addFile(reporter, id, upload("ว่าง.pdf", "application/pdf", new byte[0]), null),
+            HttpStatus.BAD_REQUEST, "ไฟล์ว่างเปล่า");
+        assertThat(uploadedFiles()).isEmpty();
+        for (int n = 0; n < 5; n++) {
+            service.addFile(reporter, id, upload("รูป-" + n + ".png", "image/png", PNG), null);
+        }
+        assertRefused(() -> service.addFile(reporter, id, upload("รูป-6.png", "image/png", PNG), null),
+            HttpStatus.CONFLICT, "แนบได้ไม่เกิน 5 ไฟล์ต่อเรื่อง");
+
+        long decided = pending();
+        FeedbackFile kept = service.addFile(reporter, decided, upload("รูป.png", "image/png", PNG), null);
+        service.decide(principal(admin, "employee"), decided, new DecisionRequest("DENY", null, "ซ้ำกับเรื่องอื่น", true));
+        assertRefused(() -> service.addFile(reporter, decided, upload("รูป-2.png", "image/png", PNG), null),
+            HttpStatus.CONFLICT, "เรื่องนี้พิจารณาแล้ว เพิ่มหรือลบไฟล์ไม่ได้");
+        assertRefused(() -> service.removeFile(reporter, kept.id()),
+            HttpStatus.CONFLICT, "เรื่องนี้พิจารณาแล้ว เพิ่มหรือลบไฟล์ไม่ได้");
+        assertThat(uploadedFiles()).hasSize(6);
+    }
+
+    @Test
+    void aCoRequesterOpensButCannotAddOrRemove_anAdminOnlyOpens_aStrangerGetsNothing() {
+        long id = pending();
+        FeedbackFile file = service.addFile(principal(rep, "sales"), id, upload("รูป.png", "image/png", PNG), null);
+        service.setRequesters(principal(admin, "employee"), id, new FeedbackDtos.RequestersRequest(List.of(otherRep)));
+
+        for (UserPrincipal reader : List.of(principal(otherRep, "account"), principal(admin, "employee"))) {
+            assertThat(service.openFile(reader, file.id()).fileName()).as(reader.role()).isEqualTo("รูป.png");
+            assertRefused(() -> service.addFile(reader, id, upload("อีกรูป.png", "image/png", PNG), null),
+                HttpStatus.FORBIDDEN, "ไม่มีสิทธิ์เข้าถึงรายการนี้");
+            assertRefused(() -> service.removeFile(reader, file.id()), HttpStatus.FORBIDDEN, "ไม่มีสิทธิ์เข้าถึงรายการนี้");
+        }
+        for (UserPrincipal stranger : List.of(principal(ceo, "ceo"), principal(hr, "hr"), principal(inactiveAdmin, "employee"))) {
+            assertRefused(() -> service.openFile(stranger, file.id()), HttpStatus.FORBIDDEN, "ไม่มีสิทธิ์เข้าถึงรายการนี้");
+        }
+        assertRefused(() -> service.openFile(principal(rep, "sales"), file.id() + 999), HttpStatus.NOT_FOUND, "ไม่พบไฟล์นี้");
+        assertThat(uploadedFiles()).hasSize(1);
+    }
+
+    @Test
+    void removalDeletesTheBytes_formUploadsRingNobody_laterUploadsRingEachAdminOnceWithNoEmail() {
+        long id = pending();
+        UserPrincipal reporter = principal(rep, "sales");
+        long bellsAfterSubmit = bellCount(admin);
+        clearInvocations(mailer);
+
+        FeedbackFile withForm = service.addFile(reporter, id, upload("พร้อมฟอร์ม.png", "image/png", PNG), true);
+        assertThat(bellCount(admin)).isEqualTo(bellsAfterSubmit);
+
+        service.addFile(reporter, id, upload("ทีหลัง.pdf", "application/pdf", PDF), null);
+        List<NotificationDto> bells = feedbackBells(admin);
+        assertThat(bells).hasSize((int) bellsAfterSubmit + 1);
+        assertThat(bells).filteredOn(b -> b.type().equals("FEEDBACK_FILE_ADDED")).singleElement().satisfies(bell -> {
+            assertThat(bell.title()).isEqualTo("เรื่อง #" + id + " มีไฟล์แนบเพิ่ม จาก ผู้ทดสอบ " + rep);
+            assertThat(bell.message()).isEqualTo("ทีหลัง.pdf");
+            assertThat(bell.link()).isEqualTo(LINK);
+        });
+        assertThat(bellCount(inactiveAdmin)).isZero();
+        assertThat(bellCount(rep)).isZero();
+
+        // "With the form" is believed only while the request is new: an old request rings.
+        jdbc.update("UPDATE hr.feedback_request SET created_at = now() - interval '11 minutes' WHERE feedback_id = :id",
+            Map.of("id", id));
+        service.addFile(reporter, id, upload("สาย.png", "image/png", PNG), true);
+        assertThat(bellCount(admin)).isEqualTo(bellsAfterSubmit + 2);
+        verify(mailer, never()).sendHtml(anyString(), anyString(), anyString(), anyString(), anyList());
+
+        assertThat(uploadedFiles()).hasSize(3);
+        service.removeFile(reporter, withForm.id());
+        assertThat(uploadedFiles()).hasSize(2);
+        assertThat(service.listMine(reporter).get(0).files()).extracting(FeedbackFile::fileName)
+            .containsExactly("ทีหลัง.pdf", "สาย.png");
+        assertRefused(() -> service.removeFile(reporter, withForm.id()), HttpStatus.NOT_FOUND, "ไม่พบไฟล์นี้");
+    }
+
     // ── helpers ─────────────────────────────────────────────────────────────────────────────────────────────
+
+    private static final byte[] JPEG = {(byte) 0xFF, (byte) 0xD8, (byte) 0xFF, (byte) 0xE0, 0, 16, 'J', 'F', 'I', 'F'};
+    private static final byte[] PNG = {(byte) 0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 13};
+    private static final byte[] PDF = "%PDF-1.4 made up".getBytes(StandardCharsets.US_ASCII);
+
+    private static MockMultipartFile upload(String name, String reportedType, byte[] bytes) {
+        return new MockMultipartFile("file", name, reportedType, bytes);
+    }
+
+    private static void assertRefused(org.assertj.core.api.ThrowableAssert.ThrowingCallable call, HttpStatus status,
+                                      String message) {
+        assertThatThrownBy(call).isInstanceOf(ApiException.class)
+            .hasFieldOrPropertyWithValue("status", status).hasMessage(message);
+    }
+
+    /** Every file under the uploads folder. */
+    private List<Path> uploadedFiles() {
+        try (var walk = Files.walk(uploads)) {
+            return walk.filter(Files::isRegularFile).toList();
+        } catch (java.io.IOException exception) {
+            throw new java.io.UncheckedIOException(exception);
+        }
+    }
 
     private long pending() {
         return service.submit(principal(rep, "sales"), submit("BUG", "QUOTATIONS", DETAILS, null, null)).id();

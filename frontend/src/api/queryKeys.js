@@ -42,6 +42,8 @@ export const queryKeys = {
   feedbackMine: () => ['feedback', 'mine'],
   feedbackAll: () => ['feedback', 'all'],
   feedbackPeople: () => ['feedback', 'people'],
+  // One stored photo's bytes, for its preview (spec 0035). Outside feedbackMine / feedbackAll on purpose.
+  feedbackFile: (id) => ['feedback-file', Number(id)],
   // มีอะไรใหม่ admin: who publish / email would still reach, and each person's email outcome
   // (POST /api/release-notes/audience). action = 'publish' | 'email' (a confirm) | 'status' (the result panel).
   releaseNoteAudience: (releaseId, action) => ['releaseNoteAudience', releaseId, action ?? ''],

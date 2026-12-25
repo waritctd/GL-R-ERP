@@ -9,6 +9,7 @@ import { ThaiDateInput } from '../../components/common/ThaiDateInput.jsx';
 import { FEEDBACK_AREAS, FEEDBACK_KINDS, PROGRESS_STEPS, statusView } from './feedbackMeta.js';
 import { ROLE_LABEL, withRole } from './audiences.js';
 import { Progress, charCount, isoDateLabel } from './FeedbackTab.jsx';
+import { FileStrip, useOpenFeedbackFile } from './FeedbackFiles.jsx';
 
 const areaLabel = (code) => FEEDBACK_AREAS.find(([id]) => id === code)?.[1] ?? code;
 
@@ -160,6 +161,8 @@ function InboxRow({ item, showToast }) {
   const view = statusView(item.status);
   const requesters = item.requesters?.length ? item.requesters : [{ employeeId: item.reporterEmployeeId, name: item.reporterName }];
   const accepted = !['PENDING', 'DENIED'].includes(item.status);
+  const files = item.files ?? [];
+  const openFile = useOpenFeedbackFile(showToast);
   const update = useMutation({
     mutationFn: (payload) => api.feedback.update(item.id, payload),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.feedbackAll() }),
@@ -183,6 +186,12 @@ function InboxRow({ item, showToast }) {
       </p>
       {requesters.length > 1 ? (
         <p className="m-0 break-words text-xs text-text-muted">ผู้ขอ ({requesters.length}): {requesters.map((r) => r.name).join(', ')}</p>
+      ) : null}
+      {files.length > 0 ? (
+        <>
+          <p className="m-0 text-xs font-bold text-text-secondary">ไฟล์แนบ {files.length} ไฟล์</p>
+          <FileStrip files={files} onOpen={openFile} />
+        </>
       ) : null}
       {editing ? <RequestersPanel item={item} onDone={() => setEditing(false)} showToast={showToast} /> : (
         <div><Button variant="secondary" onClick={() => setEditing(true)}>แก้ไขผู้ขอ</Button></div>
