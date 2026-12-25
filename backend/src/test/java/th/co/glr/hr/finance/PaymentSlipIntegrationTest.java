@@ -141,6 +141,37 @@ class PaymentSlipIntegrationTest extends FinanceDealTestBase {
         assertThat(ivMoneyState("IVT-C")).isEqualTo("PAID");
     }
 
+    /** Two tax invoices, one quotation: the first slip pays the job in full, the second must still be receivable. */
+    @Test
+    void aPaidUpDealStillReceivesItsWaitingSlipAsAnOverpayment() {
+        long deal = createS15Deal("DEPOSIT_PAID"); // payable 107,000.00
+        long first = send(deal, "107000", salesRep).id();
+        long second = send(deal, "5000", salesRep).id();
+        service.recordPayment(deal, payment("BALANCE", "107000", first), accountUser, false, first);
+        assertThat(paymentStatusOf(deal)).isEqualTo("FULLY_PAID");
+        var firstReceipt = tickets.findReceiptsByTicket(deal).get(0);
+
+        assertThat(actionNames(deal, accountUser)).contains("RECORD_PAYMENT");
+        assertThat(actionNames(deal, supportRecorder)).contains("RECORD_PAYMENT");
+
+        service.recordPayment(deal, new RecordPaymentRequest("BALANCE", new BigDecimal("5000"), null,
+            "ใบกำกับภาษีใบที่สอง", null, null, true, second), accountUser, false, second);
+        PaymentSlipDto confirmed = repository.find(second).orElseThrow();
+        assertThat(confirmed.status()).isEqualTo("CONFIRMED");
+        assertThat(confirmed.receiptId()).isNotNull().isNotEqualTo(firstReceipt.receiptId());
+        assertThat(confirmed.receiptAmount()).isEqualByComparingTo("5000");
+        assertThat(tickets.findReceiptsByTicket(deal)).hasSize(2).contains(firstReceipt);
+        assertThat(repository.find(first).orElseThrow().receiptId()).isEqualTo(firstReceipt.receiptId());
+
+        // no slip waiting any more: paid up offers nothing
+        assertThat(actionNames(deal, accountUser)).doesNotContain("RECORD_PAYMENT");
+        assertThat(actionNames(deal, supportRecorder)).doesNotContain("RECORD_PAYMENT");
+    }
+
+    private java.util.List<String> actionNames(long deal, UserPrincipal actor) {
+        return service.get(deal, actor).availableActions().stream().map(FinanceDealDto.Action::action).toList();
+    }
+
     @Test
     void finalPaymentRefusesASlipShortOfWhatIsOwed() {
         long deal = createS15Deal("AWAITING_FINAL_PAYMENT");

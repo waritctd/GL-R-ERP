@@ -1824,6 +1824,13 @@ public class TicketRepository {
         return Boolean.TRUE.equals(value);
     }
 
+    /** True when a payment slip still waits for account (PaymentSlipRepository#hasPending, read from the actions list). */
+    public boolean hasPendingPaymentSlip(long ticketId) {
+        return Boolean.TRUE.equals(jdbc.queryForObject(
+            "SELECT EXISTS (SELECT 1 FROM sales.payment_slip WHERE ticket_id = :ticketId AND status = 'PENDING')",
+            Map.of("ticketId", ticketId), Boolean.class));
+    }
+
     /** What reached (or is on its way to) the warehouse for one deal line, over the ISSUED IR lines that point at it. */
     public record LineArrival(int irLines, BigDecimal received, BigDecimal inProgress, int zeroReceivedLots) {}
 
