@@ -895,7 +895,7 @@ public class ImportRequestService {
     private IrSupportNotice.For supportNoticeFor(ImportRequestDto ir) {
         if (ir.ticketId() == null) {
             var meta = stored.findNoProjectMeta(ir.id()).orElseThrow();
-            return IrSupportNotice.For.noProject(meta.purpose(), meta.purposeNote(), ir.createdByName());
+            return IrSupportNotice.For.noProject(meta.purpose(), meta.purposeNote(), ir.createdByName(), ir.docNumber());
         }
         TicketSummaryDto deal = requireTicketSummary(ir.ticketId());
         return IrSupportNotice.For.deal(deal.id(), deal.code(), deal.customerName(), deal.createdByName());

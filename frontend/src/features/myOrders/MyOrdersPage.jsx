@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useSearchParams } from 'react-router-dom';
 import { api } from '../../api/index.js';
@@ -64,6 +64,19 @@ export function MyOrdersPage({ user, showToast, embedded = false }) {
   const [picked, setPicked] = useState(null);
   const [params, setParams] = useSearchParams();
   const deal = params.get('deal');
+  // ?ir=<IR number> (Sales Support's notice about an order with no งาน): applied once, then dropped, so the search and scope stay
+  // the user's to change and tapping the same notice again works.
+  const ir = params.get('ir');
+  useEffect(() => {
+    if (!ir) return;
+    setSearch(ir);
+    setPicked('all');
+    setChip('ALL');
+    setRep('');
+    setProject('');
+    setStatus('');
+    setParams((p) => { const next = new URLSearchParams(p); next.delete('ir'); return next; }, { replace: true });
+  }, [ir, setParams]);
   const [creating, setCreating] = useState(false);
   const [open, setOpen] = useState(null);
   const [withdrawing, setWithdrawing] = useState(null);

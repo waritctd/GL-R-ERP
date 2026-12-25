@@ -115,7 +115,7 @@ public class NoProjectOrderService {
             actor.name() + " ออกใบขอซื้อ (IR) " + doc + " สำหรับโรงงาน " + factory.factoryName() + " แล้ว\n" + label + " · " + note
                 + "\nสิ่งที่ต้องทำต่อ: จัดรอบนำเข้า แล้วสั่งซื้อกับโรงงาน", "/fulfilment");
         ImportRequestDto saved = stored.findById(id).orElseThrow();
-        var who = IrSupportNotice.For.noProject(request.purpose(), note, actor.name());
+        var who = IrSupportNotice.For.noProject(request.purpose(), note, actor.name(), doc);
         var support = IrSupportNotice.issued(saved, who, request.wantedBy(), actor.name());
         notifications.notifySalesSupport(TicketEventKind.IMPORT_REQUEST_ISSUED, support.title(), support.bell(), support.mail(), who.link(),
             List.of(actor.id()));
