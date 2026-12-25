@@ -467,10 +467,21 @@ class ShipmentRoundIntegrationTest extends AbstractPostgresIntegrationTest {
 
     @Test
     void aLotReachingTheWarehouseRingsTheRepOnce_neverTogetherWithTheAllReceivedNotice_andTheDealReadGateHolds() {
+        long support = new RecordingSalesMailer(jdbc).seedSalesSupport("SA", false);
+        jdbc.update("INSERT INTO hr.employee_grant (employee_id, capability) VALUES (:id, 'MANAGE_ALL_SALES_DOCUMENTS')", Map.of("id", owner.id()));
+        jdbc.update("UPDATE hr.employee SET division_id = (SELECT division_id FROM hr.division WHERE source_code = 'SA') WHERE employee_id = :id",
+            Map.of("id", owner.id())); // the rep of both deals is Sales Support too: still one bell each
         long round = round("ORDERED");
         lot(round, irA, 25); // 15 of deal A are still unplanned: the deal is not complete
         lot(round, irB, 40); // deal B is complete with this advance
         rounds.advance(round, advanceTo(ImportRequestStep.ORDERED, ImportRequestStep.RECEIVED), importUser);
+
+        // request #154: Sales Support hears about each IR, also the one that completes its deal
+        assertThat(jdbc.queryForList("SELECT message FROM hr.notification WHERE employee_id = :e ORDER BY notification_id",
+            Map.of("e", support), String.class)).satisfiesExactlyInAnyOrder(
+            m -> assertThat(m).contains(" · ของถึงโกดังแล้ว · 25", "Round Factory", "RND-1"),
+            m -> assertThat(m).contains(" · ของถึงโกดังแล้ว · 40", "Round Factory", "RND-2"));
+        jdbc.update("DELETE FROM hr.notification WHERE employee_id = :e", Map.of("e", support));
 
         assertThat(bells(ticketA, "IMPORT_LOT_RECEIVED")).isEqualTo(1);
         assertThat(bells(ticketA, "IMPORT_GOODS_RECEIVED_ALL")).isZero();
@@ -590,6 +601,27 @@ class ShipmentRoundIntegrationTest extends AbstractPostgresIntegrationTest {
         jdbc.update("INSERT INTO sales.shipment_lot (shipment_round_id, import_request_id, import_request_item_id, qty)"
             + " SELECT :r, :ir, import_request_item_id, 2 FROM sales.import_request_item WHERE import_request_id = :ir", Map.of("r", done, "ir", mine));
         assertThat(myIncoming.myIncoming(qc).rows()).isEmpty();
+
+        // Sales Support are told of a cancelled order (request #154), except the one who cancels it
+        var mailer = new RecordingSalesMailer(jdbc);
+        var orders = transactional(new NoProjectOrderService(new ImportRequestRepository(jdbc), new FactoryConfigRepository(jdbc),
+            new NotificationRepository(jdbc, mailer), new EmployeeAuthRepository(jdbc)));
+        long support = mailer.seedSalesSupport("SA", false);
+        UserPrincipal canceller = principal(mailer.seedSalesSupport("SA", false), "sales");
+        var cancelled = orders.create(orderRequest("SAMPLE", 7), canceller);
+        orders.withdraw(cancelled.id(), canceller);
+
+        String bells = "SELECT message FROM hr.notification WHERE type = 'IMPORT_ORDER_WITHDRAWN' AND employee_id = :e";
+        assertThat(jdbc.queryForList(bells, Map.of("e", support), String.class)).singleElement().asString()
+            .contains(cancelled.docNumber() + " · ยกเลิก IR · ", "1 รายการ · ยกเลิกโดย ", "Slate Grey · 60x60 · 7 แผ่น");
+        assertThat(jdbc.queryForList(bells, Map.of("e", canceller.id()), String.class)).isEmpty();
+        assertThat(mailer.ownAddressMails()).filteredOn(m -> m.title().startsWith("ยกเลิก IR")).singleElement().satisfies(m -> {
+            assertThat(m.employeeId()).isEqualTo(support);
+            assertThat(m.title()).startsWith("ยกเลิก IR · " + cancelled.docNumber() + " · ");
+            assertThat(m.message()).contains("เลขที่ IR: " + cancelled.docNumber(), "วันที่ยกเลิก: ",
+                "รายการที่ยกเลิก\n1. Slate Grey · 60x60 · 7 แผ่น");
+            assertThat(m.link()).isEqualTo("/my-orders");
+        });
     }
 
     @Test

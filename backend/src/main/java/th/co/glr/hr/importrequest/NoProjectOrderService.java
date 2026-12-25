@@ -114,7 +114,12 @@ public class NoProjectOrderService {
         notifications.notifyByRoleAtLink("import", TicketEventKind.IMPORT_REQUEST_ISSUED,
             actor.name() + " ออกใบขอซื้อ (IR) " + doc + " สำหรับโรงงาน " + factory.factoryName() + " แล้ว\n" + label + " · " + note
                 + "\nสิ่งที่ต้องทำต่อ: จัดรอบนำเข้า แล้วสั่งซื้อกับโรงงาน", "/fulfilment");
-        return stored.findById(id).orElseThrow();
+        ImportRequestDto saved = stored.findById(id).orElseThrow();
+        var who = IrSupportNotice.For.noProject(request.purpose(), note, actor.name(), doc);
+        var support = IrSupportNotice.issued(saved, who, request.wantedBy(), actor.name());
+        notifications.notifySalesSupport(TicketEventKind.IMPORT_REQUEST_ISSUED, support.title(), support.bell(), support.mail(), who.link(),
+            List.of(actor.id()));
+        return saved;
     }
 
     /**
@@ -139,6 +144,12 @@ public class NoProjectOrderService {
                 actor.name() + " ยกเลิกคำขอสั่งของ " + row.docNumber() + " (" + PURPOSE_LABELS.get(meta.purpose()) + " · "
                     + meta.purposeNote() + ")\nสิ่งที่ต้องทำต่อ: ไม่ต้องสั่งซื้อรายการนี้", "/fulfilment");
         }
+        var support = IrSupportNotice.cancelled(row,
+            IrSupportNotice.For.noProject(meta.purpose(), meta.purposeNote(), row.createdByName(), row.docNumber()),
+            LocalDate.now(BANGKOK), actor.name());
+        // Plain /my-orders: a cancelled order has left that list, so ?ir= would open an empty page.
+        notifications.notifySalesSupport("IMPORT_ORDER_WITHDRAWN", support.title(), support.bell(), support.mail(), "/my-orders",
+            List.of(actor.id()));
         return stored.findById(id).orElseThrow();
     }
 

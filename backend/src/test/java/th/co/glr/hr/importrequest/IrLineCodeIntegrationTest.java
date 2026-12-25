@@ -25,6 +25,7 @@ import th.co.glr.hr.ticket.TicketRepository;
 
 /** V293: no new IR without product codes, the "ask import" exit, and import correcting a code on an IR that is out. */
 class IrLineCodeIntegrationTest extends SplitFixtureSupport {
+    private RecordingSalesMailer mailer;
     private IrLineCodeService codes;
     private TicketRepository tickets;
     private long ticket;
@@ -34,8 +35,8 @@ class IrLineCodeIntegrationTest extends SplitFixtureSupport {
     @BeforeEach
     void deal() {
         tickets = new TicketRepository(jdbc);
-        codes = new IrLineCodeService(stored, new IrLineCodeRepository(jdbc), service, tickets,
-            new NotificationRepository(jdbc, new RecordingSalesMailer(jdbc)));
+        mailer = fixtureMailer;
+        codes = new IrLineCodeService(stored, new IrLineCodeRepository(jdbc), service, tickets, new NotificationRepository(jdbc, mailer));
         jdbc.update("WITH d AS (INSERT INTO hr.division (source_code, name_th) VALUES ('PCIM', 'นำเข้า') ON CONFLICT DO NOTHING RETURNING division_id) "
             + "UPDATE hr.employee SET division_id = (SELECT division_id FROM d) WHERE employee_id = :e", Map.of("e", importUser.id()));
         insertFactory("Pin Alpha", "IT");
@@ -121,6 +122,7 @@ class IrLineCodeIntegrationTest extends SplitFixtureSupport {
         for (var stranger : List.of(owner, otherSalesRep, salesManager, accountUser)) {
             assertRefused(() -> codes.correct(line, "PA-200", stranger), HttpStatus.FORBIDDEN, "");
         }
+        long support = mailer.seedSalesSupport("SA", false);
         long revision = service.revise(ir.id(), owner).id();
         jdbc.update("UPDATE sales.import_request SET import_step = 'RECEIVED' WHERE import_request_id = :i", Map.of("i", ir.id()));
 
@@ -140,6 +142,14 @@ class IrLineCodeIntegrationTest extends SplitFixtureSupport {
         assertThat(service.get(revision, owner).items().get(1).code()).isEqualTo("PA-200"); // the open revision follows
         assertThat(jdbc.queryForObject("SELECT count(*) FROM sales.ticket_event WHERE ticket_id = :t AND message LIKE 'แก้รหัสสินค้าในใบขอซื้อ%WRONG-1 → PA-200'",
             Map.of("t", ticket), Integer.class)).isEqualTo(1);
+
+        // request #154: Sales Support key the corrected code into their Excel too
+        mailer.assertBellRecipients("IMPORT_REQUEST_REVISED", support);
+        assertThat(mailer.ownAddressMails()).singleElement().satisfies(m -> {
+            assertThat(m.employeeId()).isEqualTo(support);
+            assertThat(m.title()).startsWith("แก้ไข IR · " + ir.docNumber() + " · ");
+            assertThat(m.message()).contains("แก้รหัสสินค้า: WRONG-1 → PA-200 · 60x120 cm");
+        });
 
         service.updateEmailDraft(ir.id(), new UpdateEmailDraftRequest(null, null, "typed by hand"), importUser);
         assertThat(codes.correct(line, "PA-201", ceoUser)).isFalse();
@@ -163,11 +173,21 @@ class IrLineCodeIntegrationTest extends SplitFixtureSupport {
     @Test
     void anOrderWithNoProjectIsCorrectableToo() {
         var orders = new NoProjectOrderService(stored, new FactoryConfigRepository(jdbc),
-            new NotificationRepository(jdbc, new RecordingSalesMailer(jdbc)), new EmployeeAuthRepository(jdbc));
+            new NotificationRepository(jdbc, mailer), new EmployeeAuthRepository(jdbc));
+        long support = mailer.seedSalesSupport("SA", false);
+        long supportInQc = mailer.seedSalesSupport("QC", true);
+        mailer.seedSalesSupport("QC", false); // the grant does nothing outside the sales roles
+        mailer.seedSalesSupport("PCIM", true); // import
+        long left = mailer.seedSalesSupport("SA", false);
+        jdbc.update("UPDATE hr.employee SET is_active = FALSE WHERE employee_id = :e", Map.of("e", left));
         long factory = jdbc.queryForObject("SELECT factory_id FROM price_catalog.factories WHERE name = 'Pin Alpha'", Map.of(), Long.class);
         long ir = orders.create(new NoProjectOrderService.CreateRequest("SAMPLE", "ให้ผู้ออกแบบ", factory, LocalDate.now().plusDays(3),
             List.of(new NoProjectOrderService.Line("Some Series", "60x60", new BigDecimal("2"), "แผ่น"),
                 new NoProjectOrderService.Line("Some Series", "60x60", new BigDecimal("5"), "แผ่น"))), owner).id();
+        assertThat(mailer.ownAddressMails()).extracting(RecordingSalesMailer.Mail::employeeId).containsExactlyInAnyOrder(support, supportInQc);
+        assertThat(mailer.ownAddressMails().get(0).link()).isEqualTo("/my-orders?ir=" + stored.findById(ir).orElseThrow().docNumber());
+        assertThat(mailer.ownAddressMails().get(0).message()).contains("สั่งเพื่อ: ", "ให้ผู้ออกแบบ", "ต้องการของ: ",
+            "1. Some Series · 60x60 · 2 แผ่น\n2. Some Series · 60x60 · 5 แผ่น");
         long line = stored.findById(ir).orElseThrow().items().get(0).id();
         assertRefused(() -> codes.correct(line, "PA-9", owner), HttpStatus.FORBIDDEN, "");
         assertThat(codes.correct(line, "PA-9", importUser)).isTrue();
@@ -175,7 +195,14 @@ class IrLineCodeIntegrationTest extends SplitFixtureSupport {
             assertThat(i.code()).isEqualTo("PA-9");
             assertThat(i.previousCode()).isEqualTo("Some Series");
         });
+        mailer.assertBellRecipients("IMPORT_REQUEST_REVISED", support, supportInQc); // told of the correction with no งาน too
         assertThat(stored.findById(ir).orElseThrow().items().get(1).code()).isEqualTo("Some Series"); // its look-alike is another product
+
+        // import confirms the second line's own text: nothing changed for the stock Excel, so no new bell
+        String revised = "SELECT count(*) FROM hr.notification WHERE type = 'IMPORT_REQUEST_REVISED'";
+        int before = jdbc.queryForObject(revised, Map.of(), Integer.class);
+        assertThat(codes.correct(stored.findById(ir).orElseThrow().items().get(1).id(), "Some Series", importUser)).isTrue();
+        assertThat(jdbc.queryForObject(revised, Map.of(), Integer.class)).isEqualTo(before);
     }
 
     private static List<DealLineCodeInput> input(long item, String code) {
