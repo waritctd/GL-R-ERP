@@ -217,17 +217,56 @@ public class SalesBoardService {
     }
 
     public TeamOverview teamOverview(UserPrincipal actor) {
+        return teamOverview(actor, null);
+    }
+
+    /**
+     * @param quarter optional {@code YYYY-Qn} (spec 0035). When given, the per rep rows and the quiet list count only
+     *                that quarter's board rows (not finished, or finished inside it) and {@code quarterStats} is
+     *                filled. The visits (this week) and the cash (this month) keep their own periods.
+     */
+    public TeamOverview teamOverview(UserPrincipal actor, String quarter) {
         if (!TEAM_ROLES.contains(actor.role())) {
             throw new ApiException(HttpStatus.FORBIDDEN, FORBIDDEN);
         }
-        List<BoardDeal> deals = repository.activeDealsAllReps();
+        th.co.glr.hr.ticket.FinishedRule.Period slice = quarterOf(quarter);
+        List<BoardDeal> deals = inQuarter(repository.activeDealsAllReps(), slice);
         // Returning paused deals (V220) count in the quiet figures — each rep's quietDeals and the stale list — the
         // way a quiet deal does, and nowhere else: they are not open deals and add no open value.
         List<BoardDeal> returning = repository.returningPausedDealsAllReps();
         List<VisitDtos.VisitDto> weekVisits = visits.teamThisWeek(actor);
         YearMonth month = thisMonth();
         return new TeamOverview(repRows(deals, returning, weekVisits, cashByOwner(month)),
-            rankFollowUp(deals, returning, STALE_LIMIT), quietRule.quietDays(), weekVisits, cashForMonth(null, month));
+            rankFollowUp(deals, returning, STALE_LIMIT), quietRule.quietDays(), weekVisits, cashForMonth(null, month),
+            slice == null ? null : quarterStats(slice));
+    }
+
+    private SalesBoardDtos.QuarterStats quarterStats(th.co.glr.hr.ticket.FinishedRule.Period slice) {
+        LocalDate previousFrom = slice.from().minusMonths(3);
+        List<SalesBoardRepository.FinishedOrder> ended = repository.finishedAllReps(previousFrom, slice.to());
+        List<SalesBoardRepository.FinishedOrder> now = ended.stream().filter(o -> !o.finishedOn().isBefore(slice.from())).toList();
+        List<SalesBoardRepository.FinishedOrder> before = ended.stream().filter(o -> o.finishedOn().isBefore(slice.from())).toList();
+        return new SalesBoardDtos.QuarterStats(quarterKey(slice.from()), quarterCount(now, false), quarterCount(now, true),
+            quarterKey(previousFrom), quarterCount(before, false), quarterCount(before, true));
+    }
+
+    private static String quarterKey(LocalDate firstDay) {
+        return firstDay.getYear() + "-Q" + ((firstDay.getMonthValue() - 1) / 3 + 1);
+    }
+
+    private static SalesBoardDtos.QuarterCount quarterCount(List<SalesBoardRepository.FinishedOrder> orders, boolean lost) {
+        int count = 0;
+        BigDecimal value = BigDecimal.ZERO;
+        for (SalesBoardRepository.FinishedOrder o : orders) {
+            if (o.lost() != lost) {
+                continue;
+            }
+            count += o.addOn() ? 0 : 1;
+            if (o.value() != null && (o.currency() == null || "THB".equals(o.currency()))) {
+                value = value.add(o.value());
+            }
+        }
+        return new SalesBoardDtos.QuarterCount(count, value);
     }
 
     /** Every rep's open deals for the sales_manager / ceo งานทั้งหมด board — the same

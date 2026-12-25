@@ -198,5 +198,17 @@ public final class SalesBoardDtos {
      * a {@link RepRow} (0 deals).
      */
     public record TeamOverview(List<RepRow> reps, List<BoardDeal> stale, int quietDays,
-                               List<VisitDtos.VisitDto> teamVisitsThisWeek, CashMonth cash) {}
+                               List<VisitDtos.VisitDto> teamVisitsThisWeek, CashMonth cash, QuarterStats quarterStats) {}
+
+    /** How many งาน ended one way in a quarter, and their ฿ value. An add-on order adds its value, not a count;
+     * a value in another currency is left out of {@code value}. */
+    public record QuarterCount(int count, BigDecimal value) {}
+
+    /**
+     * The quarter figures of ภาพรวมทีมขาย (spec 0035), by finished date ({@code FinishedRule}): งาน that ended
+     * delivered or closed, and งาน lost or cancelled, in {@code quarter} and in the quarter before it. Null when the
+     * overview was read without a quarter.
+     */
+    public record QuarterStats(String quarter, QuarterCount delivered, QuarterCount lost,
+                               String previousQuarter, QuarterCount previousDelivered, QuarterCount previousLost) {}
 }

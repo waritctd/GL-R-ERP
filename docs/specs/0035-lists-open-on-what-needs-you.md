@@ -77,7 +77,7 @@ Calendar quarters on the Asia/Bangkok clock, written `YYYY-Qn` in the API and `Q
 |---|---|
 | `GET /api/tickets` | New optional `period=YYYY-Qn` with `periodScope=current` (default: not finished, or finished inside that quarter) or `older` (finished before that quarter). Without `period` nothing is filtered, which is what a search uses. Every row carries `finishedOn`. The response carries `olderCount` when `period` is given: the งาน finished before that quarter that the caller may read, add on orders not counted. With `fold=project` the list is served whole, no 500 cut. |
 | `GET /api/sales/team-board`, `GET /api/sales/my-work` | New optional `quarter=YYYY-Qn`. When given, `board` holds the open งาน that are not finished plus those finished inside that quarter, and the response carries `olderFinished` (the board rows left out because they finished earlier). Without it the response is as before, so งานของฉัน does not change. Every `BoardDeal` carries `finishedOn`. |
-| `GET /api/sales/team-overview` | New optional `quarter=YYYY-Qn`, default the current quarter. The per rep rows and the quiet list count only that quarter's board rows. New `quarterStats`: for the selected quarter and the one before, the counts and THB value of งาน finished as delivered or closed, and of งาน lost or cancelled. |
+| `GET /api/sales/team-overview` | New optional `quarter=YYYY-Qn`. Without it the response is as before (the visits page and the table read it that way). With it the per rep rows and the quiet list count only that quarter's board rows. New `quarterStats`: for the selected quarter and the one before, the counts and THB value of งาน finished as delivered or closed, and of งาน lost or cancelled. |
 
 A bad `period`, `periodScope` or `quarter` answers 400 with a Thai message. A quarter after the current one is allowed and simply holds only the unfinished งาน.
 
@@ -112,6 +112,14 @@ A bad `period`, `periodScope` or `quarter` answers 400 with a Thai message. A qu
 - **งานเก่า table** swaps the "นัดติดตามถัดไป" column for "จบเมื่อ".
 - The mock seed has five made up งาน that finished in earlier quarters (`PR-OLD-…`), so mock mode can show งานเก่า.
 
+### Decided while building slice 3
+
+- **`quarterStats` counts by finished date**, the same rule as everywhere else. "ส่งของครบ / ปิดงาน" is every งาน that ended delivered or closed in the quarter, "เสียงาน / ยกเลิก" every งาน lost or cancelled in it. Each tile shows the count, the ฿ value when there is one, and the count of the quarter before.
+- An add on order adds its value to the tile but is not counted as a งาน. A value in another currency is left out of the ฿ figure.
+- **The cash tile stays on this month and the visits tile on this week.** Both already name their own period, and expected payments are planned by month.
+- The stepper stops at the current quarter. The quarter is not kept in the URL here, because the section sits inside the CEO home page.
+- ภาพรวมทีมขาย is shown on the CEO home only today. The sales manager's home does not render it. That was so before this change and is not changed here.
+
 ### RQ2 decisions
 
 Recorded as each slice is built, in "RQ2 notes" below.
@@ -120,7 +128,7 @@ Recorded as each slice is built, in "RQ2 notes" below.
 
 - [x] 1. `FinishedRule` SQL, `finishedOn` on `BoardDeal` and `TicketSummaryDto`, `utils/quarter.js`, `QuarterStepper` → AC-1, AC-2
 - [x] 2. Ticket list `period`, `periodScope`, `olderCount`, no 500 cut; board `quarter` and `olderFinished`; งานทั้งหมด board, table and phone list on the quarter; งานเก่า; search groups → AC-3 to AC-7
-- [ ] 3. Team overview `quarter` and `quarterStats`; ภาพรวมทีมขาย by quarter → AC-8
+- [x] 3. Team overview `quarter` and `quarterStats`; ภาพรวมทีมขาย by quarter → AC-8
 - [ ] 4. ใบเสนอราคา → AC-9
 - [ ] 5. ส่งของออก → AC-10
 - [ ] 6. แจ้งเตือน → AC-11

@@ -894,7 +894,7 @@ export const api = {
   // งานทั้งหมด board; sales_manager / ceo only (SalesBoardService.teamBoard).
   salesBoard: {
     myWork: ({ quarter } = {}) => apiRequest(withQuery(API_ROUTES.salesBoard.myWork, { quarter })),
-    teamOverview: () => apiRequest(API_ROUTES.salesBoard.teamOverview),
+    teamOverview: ({ quarter } = {}) => apiRequest(withQuery(API_ROUTES.salesBoard.teamOverview, { quarter })),
     teamBoard: ({ quarter } = {}) => apiRequest(withQuery(API_ROUTES.salesBoard.teamBoard, { quarter })),
     // The weekly report (WeeklyReportService): `week` = any date of the week, `ownerId` = one rep's report (sales_manager / ceo; a sales rep always gets their own).
     weeklyReport: ({ week, ownerId } = {}) => apiRequest(withQuery(API_ROUTES.salesBoard.weeklyReport, { week, ownerId })),

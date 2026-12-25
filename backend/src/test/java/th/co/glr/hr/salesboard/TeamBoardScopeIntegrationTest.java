@@ -177,6 +177,20 @@ class TeamBoardScopeIntegrationTest extends AbstractDealQuotationSlice2Integrati
         assertThat(okAt("/api/tickets", salesManagerActor).get("olderCount").isNull()).isTrue();
         assertThat(perform("/api/tickets?period=nope", salesManagerActor).getResponse().getStatus()).isEqualTo(400);
 
+        // ภาพรวมทีมขาย counts the same quarter, and compares with the one before
+        JsonNode overview = okAt("/api/sales/team-overview?quarter=2026-Q3", salesManagerActor);
+        int held = 0;
+        for (JsonNode rep : overview.get("reps")) {
+            held += rep.get("openDeals").asInt();
+        }
+        assertThat(held).isEqualTo(1);
+        JsonNode stats = overview.get("quarterStats");
+        assertThat(stats.get("delivered").get("count").asInt()).isZero();
+        assertThat(stats.get("previousQuarter").asText()).isEqualTo("2026-Q2");
+        assertThat(stats.get("previousDelivered").get("count").asInt()).isEqualTo(1);
+        assertThat(stats.get("previousLost").get("count").asInt()).isZero();
+        assertThat(okAt("/api/sales/team-overview", salesManagerActor).get("quarterStats").isNull()).isTrue();
+
         // a project is cut as ONE row: an open add-on order keeps its delivered root out of งานเก่า
         long addOn = deal(otherSalesActor);
         jdbc.update("UPDATE sales.ticket SET parent_ticket_id = :root, child_kind = 'ADD_ON' WHERE ticket_id = :id",

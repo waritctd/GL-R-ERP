@@ -27,6 +27,10 @@ const stale = (over) => ({
 
 const fixture = {
   quietDays: 14,
+  quarterStats: {
+    quarter: '2026-Q4', delivered: { count: 4, value: 2500000 }, lost: { count: 1, value: 0 },
+    previousQuarter: '2026-Q3', previousDelivered: { count: 6, value: 900000 }, previousLost: { count: 2, value: 10 },
+  },
   reps: [
     { employeeId: 7, name: 'คุณวิภา ใจดี', openDeals: 17, openValue: 31200000, quietDeals: 0, lastUpdateAt: now.toISOString() },
     { employeeId: 6, name: 'คุณสมหมาย ขายดี', openDeals: 14, openValue: 18600000, quietDeals: 3, lastUpdateAt: daysAgoIso(1) },
@@ -58,8 +62,15 @@ describe('TeamOverview', () => {
     renderTeam();
 
     expect(screen.getByRole('heading', { name: 'ภาพรวมทีมขาย' })).toBeTruthy();
+    // spec 0035: the read names a quarter, and the two quarter tiles compare with the quarter before
+    expect(api.salesBoard.teamOverview).toHaveBeenCalledWith({ quarter: expect.stringMatching(/^\d{4}-Q[1-4]$/) });
+    const delivered = await screen.findByTestId('tile-delivered');
+    expect(within(delivered).getByText('4 งาน')).toBeTruthy();
+    expect(within(delivered).getByText('฿2,500,000 · Q3/69 6 งาน')).toBeTruthy();
+    expect(within(screen.getByTestId('tile-lost')).getByText('Q3/69 2 งาน')).toBeTruthy();
+
     const held = await screen.findByTestId('tile-held');
-    expect(within(held).getByText('งานที่ถืออยู่')).toBeTruthy();
+    expect(within(held).getByText(/^งานที่ถืออยู่ Q\d\/\d\d$/)).toBeTruthy();
     expect(within(held).getByText('42 งาน')).toBeTruthy();
     expect(within(held).getByText('มูลค่า ฿49,800,000')).toBeTruthy();
     const quiet = screen.getByTestId('tile-quiet');
