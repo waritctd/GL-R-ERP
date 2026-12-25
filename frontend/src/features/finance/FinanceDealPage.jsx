@@ -26,7 +26,7 @@ import {
 import { MilestoneSections, money, vatCaption } from './FinanceMilestoneSections.jsx';
 import { ExpressDocuments } from './ExpressDocuments.jsx';
 import { round2 } from '../quotations/quotationMeta.js';
-import { orderActions, pickPrimaryAction } from './financeDealActions.js';
+import { orderActions, pickPrimaryAction, recordPaymentForShortSlips } from './financeDealActions.js';
 import { PhoneDealHero, PhoneMoneyBand, PhonePayments, PhoneSteps } from './FinanceDealPhone.jsx';
 import { hasNoDeposit } from './moneyMilestone.js';
 import { paymentPrefill } from './paymentPrefill.js';
@@ -99,8 +99,8 @@ function BackLink({ children, to = '/finance' }) {
 }
 
 // ?slip=<id> from เอกสารขาย › การเงิน: choose that waiting slip and open the leading incoming money action, once, then
-// drop the param so a reload does not reopen it.
-function OpenSlipOnce({ ticketId, slipId, actions, onOpen }) {
+// drop the param so a reload does not reopen it. A slip too small to close the job opens บันทึกรับชำระ instead.
+function OpenSlipOnce({ ticketId, slipId, actions, outstanding, onOpen }) {
   const [, setSearch] = useSearchParams();
   const slips = useSlips({ ticketId, status: 'PENDING' });
   const done = useRef(false);
@@ -108,7 +108,8 @@ function OpenSlipOnce({ ticketId, slipId, actions, onOpen }) {
     if (done.current || slips.isLoading) return;
     done.current = true;
     const slip = (slips.data ?? []).find((s) => String(s.id) === slipId);
-    const action = ['DEPOSIT_PAID', 'FINAL_PAYMENT', 'RECORD_PAYMENT'].map((k) => actions.find((a) => a.action === k)).find(Boolean);
+    const action = (slip && recordPaymentForShortSlips(actions, [slip], outstanding))
+      ?? ['DEPOSIT_PAID', 'FINAL_PAYMENT', 'RECORD_PAYMENT'].map((k) => actions.find((a) => a.action === k)).find(Boolean);
     if (slip && action) onOpen(slip, action);
     setSearch((prev) => { const next = new URLSearchParams(prev); next.delete('slip'); return next; }, { replace: true });
   });
@@ -336,19 +337,29 @@ export function FinanceDealPage({ user, showToast }) {
     if (deal?.id != null) invalidateDealDocuments(queryClient, deal.id);
   }
 
+  // The deal updates at once from the response, but the cached slip lists wait for the refetch: without this a slip
+  // just used is still offered in that gap, and the backend answers 409.
+  function markSlipUsed(ticketId, slipId) {
+    queryClient.setQueryData(queryKeys.paymentSlips({ ticketId, status: 'PENDING' }),
+      (slips) => slips?.filter((s) => s.id !== slipId));
+    queryClient.setQueryData(queryKeys.paymentSlips({ ticketId }),
+      (slips) => slips?.map((s) => (s.id === slipId ? { ...s, status: 'CONFIRMED' } : s)));
+  }
+
   const actionMutation = useMutation({
     mutationFn: ({ call, options }) => (options ? call(options) : call()),
-    onSuccess: (response, { done }) => {
+    onSuccess: (response, { done, usedSlipId }) => {
+      if (usedSlipId != null) markSlipUsed(response.deal.id, usedSlipId);
       applyDeal(response.deal);
       if (done) showToast?.('success', done);
       setFlow(null);
       setFlowError('');
       setPossibleDuplicate(null);
     },
-    onError: (err, { call, refetchOnConflict }) => {
+    onError: (err, { call, refetchOnConflict, usedSlipId }) => {
       if (err?.status === 409 && err?.details?.code === 'POSSIBLE_DUPLICATE') {
         setFlowError('');
-        setPossibleDuplicate({ call, expressDocNo: err.details.expressDocNo });
+        setPossibleDuplicate({ call, usedSlipId, expressDocNo: err.details.expressDocNo });
         return;
       }
       setFlowError(err.message || 'ดำเนินการไม่สำเร็จ');
@@ -381,6 +392,14 @@ export function FinanceDealPage({ user, showToast }) {
   });
   const busy = actionMutation.isPending;
 
+  // The waiting slips decide which money action leads; only worth reading when both are on offer. Number(id): the same
+  // cache entry SlipPicker reads with deal.id.
+  const loadedActions = dealQuery.data?.deal?.availableActions ?? [];
+  const waitingSlips = useSlips(
+    { ticketId: Number(id), status: 'PENDING' },
+    ['FINAL_PAYMENT', 'RECORD_PAYMENT'].every((k) => loadedActions.some((a) => a.action === k)),
+  );
+
   if (dealQuery.isLoading) return <PageSkeleton />;
 
   if (dealQuery.error) {
@@ -411,7 +430,12 @@ export function FinanceDealPage({ user, showToast }) {
   // Billing (ตั้งค่าการวางบิล) is out of scope for the finance page: never offered, whatever the server lists.
   const offered = (deal.availableActions ?? []).filter((a) => a.action !== 'SET_BILLING');
   const actions = orderActions(offered);
-  const primary = pickPrimaryAction(offered);
+  const pendingSlips = waitingSlips.isError ? [] : waitingSlips.data ?? [];
+  const shortSlipLead = recordPaymentForShortSlips(offered, pendingSlips, deal.money.amountOutstanding);
+  const primary = shortSlipLead ?? pickPrimaryAction(offered);
+  const shortSlipHint = !shortSlipLead ? null : pendingSlips.length > 1
+    ? 'สลิปแต่ละใบไม่พอกับยอดคงค้าง ให้บันทึกทีละใบ'
+    : 'ยอดในสลิปไม่พอกับยอดคงค้าง ให้บันทึกตามยอดในสลิป';
 
   function actionLabel(a) {
     if (a.action === 'ADVANCE_STAGE') {
@@ -566,6 +590,7 @@ export function FinanceDealPage({ user, showToast }) {
             const body = { slipId: slip?.id, amount: received };
             return api.finance.confirmDepositPaid(deal.id, options ?? {}, body);
           },
+          run: { usedSlipId: slip?.id },
           // A slip that disagrees with the notice (a full-price slip on a 50% notice) must not be confirmed unseen.
           extra: slipVsReceived(slip, received, receivedValid),
           field: receivedField(slip && noticeTotal != null
@@ -597,6 +622,8 @@ export function FinanceDealPage({ user, showToast }) {
           text: `ยืนยันว่าได้รับเงินส่วนที่เหลือของงาน ${deal.code} ครบแล้ว? ยอดคงค้างปัจจุบัน ${money(deal.money.amountOutstanding)}`,
           extra: slipVsReceived(slip, round2(Number(deal.money.amountOutstanding)), true),
           call: (options) => api.finance.confirmFinalPayment(deal.id, options ?? {}, { slipId: slip?.id }),
+          // With nothing left to receive the server uses no slip.
+          run: { usedSlipId: needsSlip ? slip?.id : undefined },
         };
       case 'CONFIRM_CLOSE':
         return {
@@ -628,7 +655,7 @@ export function FinanceDealPage({ user, showToast }) {
 
   const modals = (
     <>
-      {slipParam ? <OpenSlipOnce ticketId={deal.id} slipId={slipParam} actions={offered} onOpen={openWithSlip} /> : null}
+      {slipParam ? <OpenSlipOnce ticketId={deal.id} slipId={slipParam} actions={offered} outstanding={deal.money.amountOutstanding} onOpen={openWithSlip} /> : null}
       {confirm ? (
         <ConfirmDialog
           open
@@ -661,7 +688,9 @@ export function FinanceDealPage({ user, showToast }) {
         <RecordPaymentModal
           prefill={recordPaymentPrefill} expressUploadEnabled={expressUploadEnabled} busy={busy} error={flowError}
           slip={slip} slipPicker={slipPicker(recordPaymentPrefill.amount)} noDeposit={hasNoDeposit(deal.money)}
-          onSubmit={(body) => run((options) => api.finance.recordPayment(deal.id, options ? { ...body, ...options } : body))}
+          // body.slipId is absent for an ADJUSTMENT, which takes money out and uses no slip.
+          onSubmit={(body) => run((options) => api.finance.recordPayment(deal.id, options ? { ...body, ...options } : body),
+            { usedSlipId: body.slipId })}
           onClose={() => setFlow(null)}
         />
       ) : null}
@@ -679,7 +708,7 @@ export function FinanceDealPage({ user, showToast }) {
               {'อาจซ้ำกับ ' + possibleDuplicate.expressDocNo + ' ที่อัปโหลดแล้ว — ยอดเท่ากันและวันที่ใกล้กันบนงานนี้ บันทึกต่อเฉพาะเมื่อเป็นเงินคนละรายการ'}
             </p>
           )}
-          onConfirm={() => actionMutation.mutate({ call: possibleDuplicate.call, options: { confirmPossibleDuplicate: true } })}
+          onConfirm={() => actionMutation.mutate({ call: possibleDuplicate.call, usedSlipId: possibleDuplicate.usedSlipId, options: { confirmPossibleDuplicate: true } })}
           onCancel={() => { setPossibleDuplicate(null); setFlow(null); }}
         />
       ) : null}
@@ -793,6 +822,7 @@ export function FinanceDealPage({ user, showToast }) {
         </details>
         {primary || revoke ? (
           <PhoneActionBar>
+            {shortSlipHint ? <p className="m-0 text-sm text-text-secondary">{shortSlipHint}</p> : null}
             {primary ? <Button type="button" className={PHONE_BTN} onClick={() => startAction(primary)}>{actionLabel(primary)}</Button> : null}
             {revoke ? <Button type="button" variant="text" className="min-h-11 !w-auto self-center text-danger-dark" onClick={() => startAction(revoke)}>{actionLabel(revoke)}</Button> : null}
           </PhoneActionBar>
@@ -828,6 +858,7 @@ export function FinanceDealPage({ user, showToast }) {
 
         {primary || overflowItems.length ? (
           <div className="flex flex-wrap items-center gap-2 border-t border-border pt-4">
+            {shortSlipHint ? <p className="m-0 basis-full text-sm text-text-secondary">{shortSlipHint}</p> : null}
             {primary ? (
               <Button type="button" className="min-w-0 flex-1 whitespace-nowrap pointer-coarse:min-h-11" onClick={() => startAction(primary)}>
                 {actionLabel(primary)}
