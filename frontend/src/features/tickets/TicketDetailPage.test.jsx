@@ -1595,4 +1595,22 @@ describe('TicketDetailPage', () => {
       expect(document.querySelector('[data-action="record_bid_outcome"]')).toBeNull();
     });
   });
+
+  // ประวัติ sits on ภาพรวม, where only this needs the rounds' pre-portal mark.
+  it.each([
+    [false, 'ค่าสินค้า'],
+    [true, 'ส่วนที่เหลือ'],
+  ])('ประวัติ on a bypass-policy งาน with rounds saying prePortal %s words a BALANCE entry as %s', async (prePortal, word) => {
+    api.tickets.get.mockResolvedValue({
+      ticket: buildTicket({
+        summary: { status: 'quotation_issued', depositPolicy: 'CREDIT_CUSTOMER' },
+        events: [{ id: 1, kind: 'PAYMENT_RECORDED', actorName: 'บัญชี', createdAt: '2026-07-01T09:00:00.000Z', message: 'kind=BALANCE, amount=1000, paid=1000, payable=2000' }],
+      }),
+    });
+    api.tickets.listPayments.mockResolvedValue({ items: [{ receiptId: 1, kind: 'BALANCE', amount: 1000, receivedAt: '2026-07-01T09:00:00.000Z' }] });
+    api.deliveryRequests.list.mockResolvedValue({ ...NO_ROUNDS, order: { ...NO_ROUNDS.order, prePortal } });
+    renderTicketDetailPage();
+    await waitFor(() => expect(api.deliveryRequests.list).toHaveBeenCalled());
+    expect(await screen.findByText(new RegExp(`^${word} ฿`))).toBeTruthy();
+  });
 });

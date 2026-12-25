@@ -36,12 +36,27 @@ export function bypassesDepositNotice(depositPolicy) {
   return DEPOSIT_BYPASS_POLICIES.has(depositPolicy);
 }
 
+// TicketRepository#PRE_PORTAL_POLICY_REASON.
+export const PRE_PORTAL_POLICY_REASON = 'งานที่เดินมาก่อนใช้ระบบ: มัดจำรับแล้วนอกระบบ';
+
 /**
- * No deposit on this งาน: the policy asks for none AND none was ever received. Its BALANCE is just the goods money.
- * Receipts not known (still loading, or not readable by this viewer) → false, so the usual words stay.
+ * The job page's reading of TicketRepository#depositTakenOutsidePortal (the finance view is served the answer): the
+ * policy reason, else the delivery rounds' pre-portal mark. undefined while the rounds cannot say.
+ */
+export function depositOutsidePortalOf(summary, roundsData) {
+  if (summary?.depositPolicy === 'NOT_REQUIRED'
+    && String(summary.depositPolicyReason ?? '').startsWith(PRE_PORTAL_POLICY_REASON)) return true;
+  const prePortal = roundsData?.order?.prePortal;
+  return typeof prePortal === 'boolean' ? prePortal : undefined;
+}
+
+/**
+ * No deposit on this งาน: the policy asks for none, none was taken outside the portal AND none was received in it. Its
+ * BALANCE is just the goods money. Anything not known (still loading, or not readable by this viewer) → false, so the
+ * usual words stay.
  */
 export function hasNoDeposit(money) {
-  return bypassesDepositNotice(money?.depositPolicy) && Array.isArray(money.payments)
+  return bypassesDepositNotice(money?.depositPolicy) && money.depositTakenOutsidePortal === false && Array.isArray(money.payments)
     && !money.payments.some((p) => p.kind === 'DEPOSIT');
 }
 

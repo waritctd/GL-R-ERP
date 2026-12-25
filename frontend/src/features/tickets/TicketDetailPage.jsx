@@ -48,7 +48,7 @@ import { DeliveryRoundsPanel } from './delivery/DeliveryRoundsPanel.jsx';
 import { deliveryRoundsQueryOptions, requestActionLabel, shipPrimaryOf } from './delivery/deliveryRoundsQuery.js';
 import { thaiDateTime } from './delivery/deliveryRound.js';
 import { DealHistoryPanel } from './DealHistoryPanel.jsx';
-import { hasNoDeposit } from '../finance/moneyMilestone.js';
+import { depositOutsidePortalOf, hasNoDeposit } from '../finance/moneyMilestone.js';
 import { DealLegacyQuotations } from './DealLegacyQuotations.jsx';
 import { DealPaymentSection } from './DealPaymentSection.jsx';
 import { CreditNotes } from '../creditNotes/CreditNotes.jsx';
@@ -523,9 +523,14 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
   const projectOrders = ordersQuery.data?.orders ?? [];
   // The ส่งของ tab's one primary is the delivery-rounds panel's request action when this viewer has it (design M10); the
   // page's stage next-step stays on the stage panel and ภาพรวม. Same query key as the panel, so one fetch.
+  // ประวัติ (ภาพรวม) words a BALANCE receipt by the rounds' pre-portal mark, so ภาพรวม also loads them when the words hang on it.
+  const historyNeedsRounds = activeTab === 'overview' && hasNoDeposit({
+    depositPolicy: ticket?.summary?.depositPolicy, payments: paymentsQuery.data,
+    depositTakenOutsidePortal: depositOutsidePortalOf(ticket?.summary) ?? false,
+  });
   const deliveryRoundsQuery = useQuery({
     ...deliveryRoundsQueryOptions(ticketId),
-    enabled: canViewDealTracking && !!ticketId && !!ticket && (activeTab === 'ship' || (isPhone && activeTab === 'overview')),
+    enabled: canViewDealTracking && !!ticketId && !!ticket && (activeTab === 'ship' || (isPhone && activeTab === 'overview') || historyNeedsRounds),
   });
   const shipPrimary = activeTab === 'ship' ? shipPrimaryOf(deliveryRoundsQuery.data) : null;
   const deliveryRequestAvailable = shipPrimary?.kind === 'request';
@@ -2150,7 +2155,10 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
                 addingActivity={addActivityMutation.isPending}
                 plannedVisits={plannedVisits}
                 visitsHref={canAccessPath('/visits', user) ? '/visits' : null}
-                noDeposit={hasNoDeposit({ depositPolicy: summary.depositPolicy, payments: paymentsQuery.data })}
+                noDeposit={hasNoDeposit({
+                  depositPolicy: summary.depositPolicy, payments: paymentsQuery.data,
+                  depositTakenOutsidePortal: depositOutsidePortalOf(summary, deliveryRoundsQuery.data),
+                })}
               /></PhoneFold>
             </div>
           )}
