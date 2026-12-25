@@ -66,7 +66,7 @@ export function AttendanceCorrectionPanel({ user, showToast, mine = false }) {
     refetchOnWindowFocus: true,
   });
   const requests = useMemo(() => requestsQuery.data ?? [], [requestsQuery.data]);
-  // spec 0035: รอตัดสิน on top, the decided requests one line per month. A chosen status shows the plain list.
+  // spec 0036: รอตัดสิน on top, the decided requests one line per month. A chosen status shows the plain list.
   const groupRequests = useDecisionGroups(requests, { isPending: (request) => request.status === 'SUBMITTED', enabled: !statusFilter });
   const loading = requestsQuery.isLoading || requestsQuery.isFetching;
 

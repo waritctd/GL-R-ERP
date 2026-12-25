@@ -1,4 +1,4 @@
-// spec 0035 (AC-11): แจ้งเตือน splits ต้องทำ from แจ้งให้ทราบ. The API carries no "needs action" flag, so the split is
+// spec 0036 (AC-11): แจ้งเตือน splits ต้องทำ from แจ้งให้ทราบ. The API carries no "needs action" flag, so the split is
 // read from the notification's type, in this one place:
 //   ต้องทำ       somebody asks you to decide (…_REQUESTED, …_SUBMITTED), something came back for you to fix
 //                (…_REJECTED, …_RETURNED), a date was reached (…_DUE, …_DUE_TODAY, …_OVERDUE), or a job failed (…_FAILED).

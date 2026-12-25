@@ -1,4 +1,4 @@
-// Calendar quarters on the Asia/Bangkok clock (spec 0035). The API writes a quarter "YYYY-Qn"; the screen shows
+// Calendar quarters on the Asia/Bangkok clock (spec 0036). The API writes a quarter "YYYY-Qn"; the screen shows
 // "Qn/yy" with a two digit Buddhist era year, the way the reps' workbook does.
 import { bangkokTodayIso } from './format.js';
 

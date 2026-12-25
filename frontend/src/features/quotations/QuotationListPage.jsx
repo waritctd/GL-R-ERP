@@ -166,7 +166,7 @@ export function sortQuotationRowsByNumber(rows) {
 }
 
 /**
- * The flat view with one row per DOCUMENT (spec 0035): revisions of one number ("-1" … "-5") fold under the LATEST
+ * The flat view with one row per DOCUMENT (spec 0036): revisions of one number ("-1" … "-5") fold under the LATEST
  * one, the version somebody is working on or the one in force. The older ones show only for a document key in
  * `opened`; `onToggleVersions(docKey)` is the row's button.
  */
@@ -722,7 +722,7 @@ function QuotationsTab({ user }) {
   const [repFilter, setRepFilter] = useState('');
   const [amountFilter, setAmountFilter] = useState('');
   const [emailFilter, setEmailFilter] = useState('');
-  // Opens on this quarter (spec 0035); a search reads every period.
+  // Opens on this quarter (spec 0036); a search reads every period.
   const [periodFilter, setPeriodFilter] = useState(DEAL_QUOTATION_DEFAULT_PERIOD);
   // The extra filters fold behind one button at every width, so the list opens on the document tabs, chips and search (RV4).
   const [showFilters, setShowFilters] = useState(false);
@@ -754,7 +754,7 @@ function QuotationsTab({ user }) {
   // The filters sit in a plain row ABOVE DataTable's own search input (see the JSX below, shared by
   // every breakpoint), so column headers stay plain text at every width and `columns` does not
   // diverge by role.
-  // One row per document: older versions are folded (spec 0035); this Set holds the documents the rep opened.
+  // One row per document: older versions are folded (spec 0036); this Set holds the documents the rep opened.
   const [openedVersions, setOpenedVersions] = useState(() => new Set());
   const toggleVersions = (docKey) => setOpenedVersions((current) => {
     const next = new Set(current);
@@ -850,7 +850,7 @@ function QuotationsTab({ user }) {
           const count = wholeCount ? counts?.[tab.countKey]
             : active && !listQuery.isLoading ? tableRows.filter((r) => !r.isGroup && !r.isOlderVersion).length : undefined;
           if (!active && tab.key !== 'all' && counts?.[tab.countKey] === 0) return null;
-          // ยกเลิก is reached from the line under the list (spec 0035), so it is a chip only while it is open.
+          // ยกเลิก is reached from the line under the list (spec 0036), so it is a chip only while it is open.
           if (!active && tab.key === 'CANCELLED') return null;
           return (
             <button

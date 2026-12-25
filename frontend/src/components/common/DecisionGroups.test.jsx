@@ -16,7 +16,7 @@ function List({ enabled = true }) {
   return <div>{group((r) => <p key={r.id} data-testid="row">{r.id}</p>)}</div>;
 }
 
-describe('useDecisionGroups (spec 0035)', () => {
+describe('useDecisionGroups (spec 0036)', () => {
   it('opens on รอตัดสิน and folds the decided requests to one line per Bangkok month', () => {
     render(<List />);
     expect(screen.getByTestId('decision-head-pending').textContent).toBe('รอตัดสิน 1');

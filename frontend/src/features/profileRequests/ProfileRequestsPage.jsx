@@ -16,7 +16,7 @@ import { formatShortDate, requestStatus, formatThaiDate } from '../../utils/form
 export function ProfileRequestsPage({ profileRequests, onReview, showToast }) {
   const pendingCount = profileRequests.filter((request) => request.status === 'pending').length;
   const [confirmState, setConfirmState] = useState(null);
-  // spec 0035: รอตัดสิน on top, the decided requests one line per month.
+  // spec 0036: รอตัดสิน on top, the decided requests one line per month.
   const groupRequests = useDecisionGroups(profileRequests, { isPending: (request) => request.status === 'pending' });
   const [busy, setBusy] = useState(false);
   const isMobile = useIsMobile();

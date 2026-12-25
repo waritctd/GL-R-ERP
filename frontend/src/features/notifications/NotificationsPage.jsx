@@ -12,7 +12,7 @@ import { PhoneActionBar, PhoneHeader, PhoneLargeTitle } from '../../components/l
 import { cn } from '../../utils/cn.js';
 import { headerRoleLabel } from '../../utils/format.js';
 
-// The แจ้งเตือน tab (M04 for roles that work on deals, M79 for self-service), reading the bell's cache. spec 0035:
+// The แจ้งเตือน tab (M04 for roles that work on deals, M79 for self-service), reading the bell's cache. spec 0036:
 // ต้องทำ on top (notificationKind.js decides), then แจ้งให้ทราบ with one group per งาน, then one line for the news
 // older than 14 days. A row's title is the message's first line.
 function Row({ item, onOpen, top }) {

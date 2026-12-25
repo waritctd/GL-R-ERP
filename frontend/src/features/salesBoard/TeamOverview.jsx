@@ -64,7 +64,7 @@ function QuietChip({ count }) {
  * import also allows, and the server re-checks the role on every call.
  */
 export function TeamOverview({ showTitle = true }) {
-  // spec 0035: the งาน figures count one quarter (the งาน not finished, plus those finished in it). The cash tile
+  // spec 0036: the งาน figures count one quarter (the งาน not finished, plus those finished in it). The cash tile
   // stays on this month and the visits on this week; each says so in its own label.
   const [quarter, setQuarter] = useState(currentQuarter);
   const query = useQuery({

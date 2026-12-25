@@ -107,7 +107,7 @@ function elsewhereState(ticket) {
 }
 
 /**
- * Search covers every period (spec 0035): the งาน that match the search but are not on this quarter's board, each a
+ * Search covers every period (spec 0036): the งาน that match the search but are not on this quarter's board, each a
  * link to its page. They show only because they match the words typed.
  */
 function FoundElsewhere({ tickets, tableLink }) {
@@ -155,7 +155,7 @@ function AllDealsBoard({ user, showToast, onShowTable }) {
   const searchText = searchParams.get('q') ?? '';
   const searching = searchText.trim() !== '';
   const canCreate = ROLE_PERMISSIONS.canCreateTickets.includes(user.role);
-  // spec 0035: the board opens on this quarter. A งาน not finished shows in every quarter; a finished one only in the
+  // spec 0036: the board opens on this quarter. A งาน not finished shows in every quarter; a finished one only in the
   // quarter it finished. The quarter lives in the URL so board ⇄ table and back keep it.
   const thisQuarter = currentQuarter();
   const quarter = quarterFromParams(searchParams, thisQuarter);

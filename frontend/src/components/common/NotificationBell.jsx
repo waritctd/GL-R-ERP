@@ -152,7 +152,7 @@ export function NotificationBell({
   }
 
   const unreadCount = items.filter((n) => !n.read).length;
-  // spec 0035: the number counts ต้องทำ only. Unread news with nothing to do shows as a plain dot, so it is not lost.
+  // spec 0036: the number counts ต้องทำ only. Unread news with nothing to do shows as a plain dot, so it is not lost.
   const todo = todoCount(items);
   const triggerLabel = todo > 0
     ? `การแจ้งเตือน ต้องทำ ${todo} เรื่อง`

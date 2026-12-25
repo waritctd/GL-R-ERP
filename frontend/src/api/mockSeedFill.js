@@ -480,7 +480,7 @@ export function seedMockFill(ctx) {
     });
   }
 
-  // งานเก่า (spec 0035): a few made up งาน that finished in earlier quarters, so the quarter stepper, the งานเก่า groups
+  // งานเก่า (spec 0036): a few made up งาน that finished in earlier quarters, so the quarter stepper, the งานเก่า groups
   // and the search over every period have something to show. Bare rows: no documents ride on them.
   if (root && !db.tickets.some((x) => String(x.code).startsWith('PR-OLD-'))) {
     [

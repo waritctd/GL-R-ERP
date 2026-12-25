@@ -54,7 +54,7 @@ function noticeRow(origin = {}, overrides = {}) {
   };
 }
 
-// The list opens on this quarter (spec 0035), so the dated fixtures need a fixed today. Only Date is faked: timers stay real.
+// The list opens on this quarter (spec 0036), so the dated fixtures need a fixed today. Only Date is faked: timers stay real.
 beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-01T05:00:00Z') }); });
 afterEach(() => { vi.useRealTimers(); });
 
@@ -148,7 +148,7 @@ describe('QuotationListPage', () => {
 
     await waitFor(() => expect(api.dealQuotations.counts).toHaveBeenCalledTimes(1));
     const tabs = await within(await screen.findByRole('tablist', { name: 'สถานะใบเสนอราคา' })).findAllByRole('tab');
-    // Label + count, in DEAL_QUOTATION_STATUS_TABS order. On the quarter default (spec 0035) the two queues of work
+    // Label + count, in DEAL_QUOTATION_STATUS_TABS order. On the quarter default (spec 0036) the two queues of work
     // to do keep the server's number, the open tab counts its own documents, อนุมัติแล้ว shows none, and ยกเลิก is
     // the line under the list, not a chip.
     await waitFor(() => expect(tabs.map((t) => t.textContent)).toEqual([
@@ -593,7 +593,7 @@ describe('QuotationListPage — flat list by number (sales request 2026-11-16)',
     expect(bodyRows(container)[0].textContent).toContain('QT-2026-0119-2');
   });
 
-  it('spec 0035: one row per document on this quarter, older versions folded, and a search reads every period', async () => {
+  it('spec 0036: one row per document on this quarter, older versions folded, and a search reads every period', async () => {
     const { container } = renderListPage(salesManagerUser);
     await screen.findByText('QT-2026-0141-3');
     // 0141 (a draft revision) and 0119 (approved in November) each fold one older version; 0120 ended in July

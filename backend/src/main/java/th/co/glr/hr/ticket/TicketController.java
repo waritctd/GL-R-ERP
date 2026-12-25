@@ -78,7 +78,7 @@ public class TicketController {
         // fold=project: one row per project (add-on orders folded in), served whole; sales / sales_manager / ceo only.
         @RequestParam(required = false) String fold,
         @RequestParam(required = false) String q,
-        // Spec 0035: period=YYYY-Qn keeps the งาน not finished plus those finished in that quarter;
+        // Spec 0036: period=YYYY-Qn keeps the งาน not finished plus those finished in that quarter;
         // periodScope=older keeps those finished before it. The response then carries olderCount.
         @RequestParam(required = false) String period,
         @RequestParam(required = false) String periodScope,

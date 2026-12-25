@@ -120,7 +120,7 @@ describe('AllDealsPage (งานทั้งหมด)', () => {
       renderPage(user);
 
       await board();
-      // spec 0035: the board opens on this quarter, and the งาน finished before it are one link away
+      // spec 0036: the board opens on this quarter, and the งาน finished before it are one link away
       expect(api.salesBoard.teamBoard).toHaveBeenCalledWith({ quarter: currentQuarter() });
       expect(api.salesBoard.myWork).not.toHaveBeenCalled();
       expect((await screen.findByRole('link', { name: /งานเก่า 3 งาน/ })).getAttribute('href')).toBe('/tickets?view=table&older=1');
