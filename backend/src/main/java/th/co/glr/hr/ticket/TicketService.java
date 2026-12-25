@@ -5189,7 +5189,8 @@ public class TicketService {
         return recorder
             && s.amountPayable() != null
             && s.amountPayable().signum() > 0
-            && !PaymentStage.FULLY_PAID.equals(s.paymentStage());
+            // A waiting slip on a paid-up deal (a second tax invoice) must still be receivable, as an overpayment.
+            && (!PaymentStage.FULLY_PAID.equals(s.paymentStage()) || tickets.hasPendingPaymentSlip(s.id()));
     }
 
     /**
