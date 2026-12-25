@@ -10733,8 +10733,15 @@ mockDealQuotations.push(
   seedBidQuotation({ id: 801, number: 'QT-2026-0003-1', revisionNo: 1, customerId: 7, contactId: 9, quotationDate: '2026-09-08', unitPrice: 410 }),
   seedBidQuotation({ id: 802, number: 'QT-2026-0004-2', revisionNo: 2, customerId: 8, contactId: 10, quotationDate: '2026-09-10', unitPrice: 395 }),
 );
-mockDealQuotationNumberSeq = Math.max(mockDealQuotationNumberSeq, 5);
-mockQuotationSeq = Math.max(mockQuotationSeq, 803);
+// Dated today, so the ใบเสนอราคา list (which opens on this quarter, spec 0036) always shows a document with an older
+// version to unfold and a cancelled document for the "ยกเลิกแล้ว" line.
+mockDealQuotations.push(
+  { ...seedBidQuotation({ id: 803, number: 'QT-2026-0006-1', revisionNo: 1, customerId: 7, contactId: 9, quotationDate: mockIsoPlusDays(0), unitPrice: 420 }), docStatus: 'SUPERSEDED' },
+  seedBidQuotation({ id: 804, number: 'QT-2026-0006-2', revisionNo: 2, customerId: 7, contactId: 9, quotationDate: mockIsoPlusDays(0), unitPrice: 405 }),
+  { ...seedBidQuotation({ id: 805, number: 'QT-2026-0007-1', revisionNo: 1, customerId: 8, contactId: 10, quotationDate: mockIsoPlusDays(0), unitPrice: 398 }), docStatus: 'CANCELLED' },
+);
+mockDealQuotationNumberSeq = Math.max(mockDealQuotationNumberSeq, 8);
+mockQuotationSeq = Math.max(mockQuotationSeq, 806);
 
 // Backfill (V204's, in mock form): every deal with a customer gets one headline party from it —
 // AWARDED at/after ORDER_RECEIVED, QUOTED with a live quotation, else ACTIVE — and every quotation of

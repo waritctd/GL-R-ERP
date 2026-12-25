@@ -738,11 +738,21 @@ function QuotationsTab({ user }) {
     () => filterDealQuotationRows(rows, { repId: effectiveRepFilter, amount: effectiveAmountFilter, email: emailFilter, period: effectivePeriod }),
     [rows, effectiveRepFilter, effectiveAmountFilter, emailFilter, effectivePeriod],
   );
+  // By DOCUMENT: one whose latest version is cancelled leaves with all its versions, so an older version never
+  // stands in as the row of a cancelled document.
+  const cancelledDocs = useMemo(() => {
+    const latest = new Map();
+    for (const row of sortQuotationRowsByNumber(filteredRows)) {
+      const key = dealQuotationDocKey(row);
+      if (!latest.has(key)) latest.set(key, row.docStatus);
+    }
+    return new Set([...latest].filter(([, status]) => status === 'CANCELLED').map(([key]) => key));
+  }, [filteredRows]);
   const listedRows = useMemo(
-    () => (foldCancelled ? filteredRows.filter((row) => row.docStatus !== 'CANCELLED') : filteredRows),
-    [foldCancelled, filteredRows],
+    () => (foldCancelled ? filteredRows.filter((row) => !cancelledDocs.has(dealQuotationDocKey(row))) : filteredRows),
+    [foldCancelled, filteredRows, cancelledDocs],
   );
-  const cancelledCount = foldCancelled ? filteredRows.length - listedRows.length : 0;
+  const cancelledCount = foldCancelled ? cancelledDocs.size : 0;
   // What the quarter default leaves out (finished before this quarter): one line under the list opens every period.
   const earlierCount = useMemo(
     () => (effectivePeriod === DEAL_QUOTATION_DEFAULT_PERIOD

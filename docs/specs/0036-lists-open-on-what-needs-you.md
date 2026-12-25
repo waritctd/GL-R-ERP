@@ -187,6 +187,6 @@ Screen only. No API or database change. The shared piece is `frontend/src/compon
 
 - **รอตัดสิน on top, ตัดสินแล้ว below.** Each decided month is one line ("ธันวาคม 2569 · 15 รายการ") that opens. Months are closed when the page opens, newest first.
 - **What counts as รอตัดสิน.** คำขอแก้ไขข้อมูล: `pending`. แก้ไขเวลา: `SUBMITTED`. OT and เงินสวัสดิการ: `SUBMITTED` or `MANAGER_APPROVED`. Everything else, cancelled included, is ตัดสินแล้ว.
-- **Which month.** The Bangkok month of the newest decision date the row carries (CEO approval, review, manager approval), else the day it was asked, else the work day. A cancelled request has no decision date, so it files under the month it was asked.
+- **Which month.** The Bangkok month of the newest decision date the row carries (CEO approval, review, manager approval), else the day it was asked, else the work day. A cancelled request files under the month it was cancelled when the row carries that date, else the month it was asked.
 - **A chosen status turns the grouping off** and shows the plain list, so the status filter still works as before. The date range and period filters of OT and เงินสวัสดิการ still decide which rows are loaded, so the months you see stay inside that range.
 - The phone list of คำขอแก้ไขข้อมูล already split รออนุมัติ from the rest, so it was left as it is.
