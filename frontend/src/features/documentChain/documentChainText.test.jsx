@@ -22,5 +22,14 @@ describe('documentChainText — the words both pages print', () => {
     expect(remainingBadge(chain({ state: 'WAITING', blockedReason: 'DEPOSIT_NOT_RECEIVED' })).label).toBe('รอรับมัดจำก่อน');
     expect(remainingHint(chain({ state: 'TO_CREATE', blockedReason: 'ORDER_NOT_CONFIRMED' }))).toBe('ยืนยันคำสั่งซื้อก่อน');
   });
+
+  it.each([
+    [true, 'ไม่ต้องออก — ชำระครบแล้ว'],
+    [false, 'ไม่ต้องออก — ชำระครบจากมัดจำ'],
+    [undefined, 'ไม่ต้องออก — ชำระครบจากมัดจำ'],
+  ])('NOT_NEEDED with deposit.noneTaken %s reads %s', (noneTaken, words) => {
+    const badge = remainingBadge({ ...chain({ state: 'NOT_NEEDED' }), deposit: { state: 'NOT_REQUIRED', noneTaken } });
+    expect(badge).toEqual({ label: words, tone: 'neutral' });
+  });
 });
 

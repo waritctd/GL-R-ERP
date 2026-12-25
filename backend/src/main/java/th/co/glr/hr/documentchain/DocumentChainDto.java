@@ -64,10 +64,12 @@ public record DocumentChainDto(
      * @param noticeId the DRAFT notice, else the latest ISSUED one (the deal page's pick), else null
      * @param docNumber / issueDate of the latest ISSUED notice
      * @param received the deposit is in hand (state PAID)
+     * @param noneTaken this deal truly had no deposit: a no-deposit policy, none taken outside the portal
+     *                  (TicketRepository#depositTakenOutsidePortal) and no DEPOSIT receipt (frontend hasNoDeposit)
      */
     public record Deposit(String policy, boolean required, Integer percent, String state, String blockedReason,
                           Long noticeId, Long issuedNoticeId, String docNumber, LocalDate issueDate,
-                          boolean draftExists, boolean received) {}
+                          boolean draftExists, boolean received, boolean noneTaken) {}
 
     /**
      * @param state {@link DocumentChainRules#remainingState}
