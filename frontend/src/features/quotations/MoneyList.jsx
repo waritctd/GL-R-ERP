@@ -15,7 +15,7 @@ import { cn } from '../../utils/cn.js';
 import { downloadBlob, fetchDocumentBlob } from '../../utils/download.js';
 import { bangkokMonthStartIso, bangkokTodayIso, formatMoney, formatThaiDate } from '../../utils/format.js';
 import { dealHref } from '../finance/dealHref.js';
-import { openBlobInTab } from '../tickets/delivery/deliveryRound.js';
+import { openBlobInTab } from '../../utils/openBlobInTab.js';
 import { ExpressDocuments } from '../finance/ExpressDocuments.jsx';
 import { NoticeAiDialog, canActOnAi } from '../tickets/NoticeAi.jsx';
 

@@ -6765,7 +6765,7 @@ const mockFeedbackSeed = (id, userId, name, department, role, over) => ({
   pagePath: '/quotations', userAgent: 'Mock', viewport: '390x844', reporterEmployeeId: userId, reporterName: name,
   reporterDepartment: department, reporterRole: role, status: 'PENDING', eta: null, denyReason: null,
   createdAt: '2026-11-14T03:42:00.000Z', updatedAt: '2026-11-14T03:42:00.000Z',
-  requesters: [{ employeeId: userId, name, department }], ...over,
+  requesters: [{ employeeId: userId, name, department }], files: [], ...over,
 });
 const mockFeedback = [
   mockFeedbackSeed(3, 4, 'พนักงานตัวอย่าง', 'ฝ่ายบัญชี', 'employee',
@@ -6797,6 +6797,19 @@ function mockFeedbackNotify(userId, type, title, message) {
     id, userId, ticketId: null, ticketCode: null, type, title, message,
     link: '/whats-new?tab=feedback', read: false, createdAt: new Date().toISOString(),
   });
+}
+
+// FeedbackService file rules (spec 0035). The real File stays in memory so a preview can show it.
+const mockFeedbackFileBlobs = new Map();
+const MOCK_FEEDBACK_FILE_TYPES = ['image/jpeg', 'image/png', 'application/pdf'];
+function mockFeedbackFileOwner(fileId) {
+  const found = mockFeedback.find((f) => f.files.some((file) => file.id === Number(fileId)));
+  if (!found) fail('ไม่พบไฟล์นี้', 404);
+  return found;
+}
+function mockRequireFeedbackFileEdit(found, user) {
+  if (found.reporterEmployeeId !== user.id) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
+  if (found.status !== 'PENDING') fail('เรื่องนี้พิจารณาแล้ว เพิ่มหรือลบไฟล์ไม่ได้', 409);
 }
 
 function mockFeedbackById(id) {
@@ -17548,6 +17561,7 @@ export const api = {
         reporterDepartment: employeeForUser(user)?.departmentTh ?? null,
         status: 'PENDING', eta: null, denyReason: null, createdAt: now, updatedAt: now,
         requesters: [{ employeeId: user.id, name: user.name, department: employeeForUser(user)?.departmentTh ?? null }],
+        files: [],
       };
       mockFeedback.unshift(saved);
       db.users.filter((u) => u.admin && u.active).forEach((admin) => mockFeedbackNotify(
@@ -17557,6 +17571,46 @@ export const api = {
     async listMine() {
       const user = requireSession();
       return delay(mockFeedback.filter((f) => f.requesters.some((r) => r.employeeId === user.id)).map((f) => ({ ...f })));
+    },
+    // FeedbackService#addFile. The type comes from the browser here; the server reads the file's first bytes.
+    async addFile(id, file, withForm = false) {
+      const user = requireSession();
+      const found = mockFeedbackById(id);
+      mockRequireFeedbackFileEdit(found, user);
+      if (found.files.length >= 5) fail('แนบได้ไม่เกิน 5 ไฟล์ต่อเรื่อง', 409);
+      if (!file || file.size === 0) fail('ไฟล์ว่างเปล่า');
+      if (!MOCK_FEEDBACK_FILE_TYPES.includes(file.type)) fail('รองรับเฉพาะไฟล์ PDF, JPG หรือ PNG');
+      if (file.size > 10 * 1024 * 1024) fail('ไฟล์มีขนาดใหญ่เกินไป (ขนาดสูงสุดที่รองรับคือ 10 MB)');
+      const saved = {
+        id: Math.max(0, ...mockFeedback.flatMap((f) => f.files.map((x) => x.id))) + 1,
+        fileName: [...String(file.name ?? '').trim()].slice(0, 255).join('') || 'ไฟล์แนบ', mimeType: file.type,
+        fileSize: file.size, uploadedAt: new Date().toISOString(),
+      };
+      found.files.push(saved);
+      mockFeedbackFileBlobs.set(saved.id, file);
+      if (!(withForm && Date.parse(found.createdAt) > Date.now() - 10 * 60 * 1000)) {
+        db.users.filter((u) => u.admin && u.active).forEach((admin) => mockFeedbackNotify(
+          admin.id, 'FEEDBACK_FILE_ADDED', `เรื่อง #${found.id} มีไฟล์แนบเพิ่ม จาก ${user.name}`, saved.fileName));
+      }
+      return delay({ ...saved });
+    },
+    // FeedbackService#openFile: a requester of the request, or an admin.
+    async fileBlob(fileId) {
+      const user = requireSession();
+      const found = mockFeedbackFileOwner(fileId);
+      if (!user.admin && !found.requesters.some((r) => r.employeeId === user.id)) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
+      const blob = mockFeedbackFileBlobs.get(Number(fileId));
+      if (!blob) fail('ไม่พบไฟล์นี้', 404);
+      return blob;
+    },
+    // FeedbackService#removeFile.
+    async removeFile(fileId) {
+      const user = requireSession();
+      const found = mockFeedbackFileOwner(fileId);
+      mockRequireFeedbackFileEdit(found, user);
+      found.files = found.files.filter((file) => file.id !== Number(fileId));
+      mockFeedbackFileBlobs.delete(Number(fileId));
+      return delay(null);
     },
     async listAll() {
       mockRequireFeedbackAdmin();

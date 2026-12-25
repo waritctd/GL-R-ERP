@@ -477,6 +477,8 @@ export const API_ROUTES = {
     detail: (id) => `/api/feedback/${id}`,
     people: '/api/feedback/people',
     requesters: (id) => `/api/feedback/${id}/requesters`,
+    files: (id) => `/api/feedback/${id}/files`,
+    file: (fileId) => `/api/feedback/files/${fileId}`,
   },
   notifications: {
     list: '/api/notifications',

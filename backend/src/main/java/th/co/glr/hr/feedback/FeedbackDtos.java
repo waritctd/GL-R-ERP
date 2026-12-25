@@ -28,12 +28,23 @@ public final class FeedbackDtos {
                               String pagePath, String userAgent, String viewport,
                               long reporterEmployeeId, String reporterName, String reporterDepartment,
                               String reporterRole, String status, LocalDate eta, String denyReason,
-                              Instant createdAt, Instant updatedAt, List<Requester> requesters) {
+                              Instant createdAt, Instant updatedAt, List<Requester> requesters,
+                              List<FeedbackFile> files) {
         public FeedbackDto withRequesters(List<Requester> list) {
             return new FeedbackDto(id, kind, area, details, extra, impact, pagePath, userAgent, viewport,
                 reporterEmployeeId, reporterName, reporterDepartment, reporterRole, status, eta, denyReason,
-                createdAt, updatedAt, list);
+                createdAt, updatedAt, list, files);
         }
+
+        public FeedbackDto withFiles(List<FeedbackFile> list) {
+            return new FeedbackDto(id, kind, area, details, extra, impact, pagePath, userAgent, viewport,
+                reporterEmployeeId, reporterName, reporterDepartment, reporterRole, status, eta, denyReason,
+                createdAt, updatedAt, requesters, list);
+        }
+    }
+
+    /** A photo or PDF on a request (spec 0035). The disk path never leaves the server. */
+    public record FeedbackFile(long id, String fileName, String mimeType, long fileSize, Instant uploadedAt) {
     }
 
     /** Everyone who asked for this request (the reporter first); name / department are live, not a snapshot. */
