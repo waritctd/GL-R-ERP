@@ -29,8 +29,8 @@ Today a request is text only, so staff cannot show what they see on screen. Let 
   - [x] Thin thread with its rules: table, upload, open, previews in ที่ฉันแจ้ง and the inbox (AC-4, AC-6, AC-7, AC-8, AC-9, AC-12)
   - [x] The form: pick, preview, shrink, request first then files (AC-1, AC-2, AC-3)
   - [x] Remove a file, and bells for later adds (AC-5, AC-10, AC-11)
-- [ ] Verify it: `/check verify photos and PDF on แจ้งปัญหา`
-- [ ] Test it: `/test photos and PDF on แจ้งปัญหา`
+- [x] Verify it: `/check verify photos and PDF on แจ้งปัญหา`
+- [x] Test it: `/test photos and PDF on แจ้งปัญหา`
 
 ### 7. Document rendering · existing
 Fills the real company `.xls` forms and turns them into PDF with the licensed Thai fonts. Used by quotations, deposit notices, invoices and payroll. code in `hr/common`, `backend/src/main/resources/templates`

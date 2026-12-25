@@ -11,7 +11,8 @@ How we handle what staff send through **แจ้งปัญหา / ขอฟ�
 | Staff form and their own list | มีอะไรใหม่ (`/whats-new`), `frontend/src/features/whatsNew/FeedbackTab.jsx` |
 | Admin inbox (แท็บ เรื่องที่แจ้งเข้ามา) | `frontend/src/features/whatsNew/FeedbackInbox.jsx` |
 | Rules, statuses and notifications | `backend/src/main/java/th/co/glr/hr/feedback/FeedbackService.java` |
-| Data | `hr.feedback_request`, `hr.feedback_requester` |
+| Data | `hr.feedback_request`, `hr.feedback_requester`, `hr.feedback_file` |
+| Photos and PDF on a request (up to 5, spec 0035) | `frontend/src/features/whatsNew/FeedbackFiles.jsx`. Only the reporter adds or removes, and only while `PENDING`. Requesters and admins can open. A file added after sending rings a bell for each admin, with no email |
 
 ## Statuses
 
