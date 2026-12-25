@@ -23,7 +23,7 @@ import { FIN_TABS, FinanceToggle, SalesFinance } from './SalesFinanceTabs.jsx';
 import { partyStatusLabel } from '../tickets/dealPartyMeta.js';
 import {
   canApproveDealQuotation, canCreateDealQuotationStandalone, DEAL_QUOTATION_AMOUNT_OPTIONS,
-  DEAL_QUOTATION_EMAIL_OPTIONS, DEAL_QUOTATION_PERIOD_OPTIONS, DEAL_QUOTATION_STATUS_TABS, dealQuotationListSeesAll, dealQuotationRepOptions,
+  DEAL_QUOTATION_DEFAULT_PERIOD, dealQuotationDocKey, DEAL_QUOTATION_EMAIL_OPTIONS, DEAL_QUOTATION_PERIOD_OPTIONS, DEAL_QUOTATION_STATUS_TABS, dealQuotationListSeesAll, dealQuotationRepOptions,
   dealQuotationPeriodStart, dealQuotationStatusLabel, dealQuotationStatusTab, defaultDealQuotationStatusTab,
   filterDealQuotationRows, isDealQuotationReadOnlyViewer, canEditDealQuotation, canReviseDealQuotation,
 } from './quotationMeta.js';
@@ -165,6 +165,33 @@ export function sortQuotationRowsByNumber(rows) {
     || Number(b.id) - Number(a.id));
 }
 
+/**
+ * The flat view with one row per DOCUMENT (spec 0035): revisions of one number ("-1" … "-5") fold under the LATEST
+ * one, the version somebody is working on or the one in force. The older ones show only for a document key in
+ * `opened`; `onToggleVersions(docKey)` is the row's button.
+ */
+export function foldQuotationVersions(rows, { opened = EMPTY_SET, onToggleVersions = null } = {}) {
+  const docs = new Map();
+  for (const row of sortQuotationRowsByNumber(rows)) {
+    const key = dealQuotationDocKey(row);
+    if (!docs.has(key)) docs.set(key, []);
+    docs.get(key).push(row);
+  }
+  const out = [];
+  for (const [docKey, versions] of docs) {
+    // Sorted newest first already, so the first version is the latest.
+    const [latest, ...older] = versions;
+    const open = opened.has(docKey);
+    out.push({
+      ...latest, docKey, olderCount: older.length, versionsOpen: open,
+      versionNo: IN_FORCE_STATUSES.has(latest.docStatus) ? versionOf(latest) : null,
+      onToggleVersions: onToggleVersions ? () => onToggleVersions(docKey) : null,
+    });
+    if (open) for (const o of older) out.push({ ...o, docKey, isOlderVersion: true, versionNo: versionOf(o) });
+  }
+  return out;
+}
+
 // A row that takes part in the bid: a contractor's quotation, or one whose recipient was never recorded (every
 // contractor bid from before the field existed, V205's merged sibling bids among them). Designer and owner
 // quotations are not bids, so they get no number, no outcome chip and do not make a deal "รอผลประมูล".
@@ -185,7 +212,7 @@ function countRoles(members) {
  * was. Member rows are copied with `inGroup: true`. Older versions are open unless their document key is in
  * `collapsed`; `onToggleVersions(docKey)` is what a row's version button calls.
  */
-export function groupQuotationRows(rows, { collapsed = EMPTY_SET, onToggleVersions = null } = {}) {
+export function groupQuotationRows(rows, { collapsed = EMPTY_SET, opened = null, onToggleVersions = null } = {}) {
   const byTicket = new Map();
   for (const row of rows) {
     if (row.ticketId == null) continue;
@@ -245,7 +272,8 @@ export function groupQuotationRows(rows, { collapsed = EMPTY_SET, onToggleVersio
       }
       for (const [docKey, versions] of docs) {
         const { inForce, older } = splitInForce(versions);
-        const open = !collapsed.has(docKey);
+        // `opened` (the list page): closed unless the document is in it. Without it, open unless in `collapsed`.
+        const open = opened ? opened.has(docKey) : !collapsed.has(docKey);
         // Only bidders are numbered (1, 2, … in ยอดหลัก-first order); a designer or owner quotation gets no number.
         const base = { inGroup: true, groupIndex: bidderNo || null, groupContractors: bidders.length, docKey };
         ordered.push({
@@ -464,10 +492,12 @@ const makeColumns = (searchTotals, { seesRep = false, buyerOf = () => null } = {
     sortAccessor: (row) => numberSortKey(row.number),
     searchAccessor: (row) => (row.isGroup ? `${row.searchText} ${searchTotals ? row.totalsText : ''}` : row.number),
     render: (row) => (row.isGroup ? <GroupRowContent row={row} /> : (
-      <span className={cn('inline-flex items-center', row.isOlderVersion && 'pl-4')}>
+      <span className={cn('inline-flex flex-wrap items-center gap-1.5', row.isOlderVersion && 'pl-4')}>
         <Link to={`/quotations/${row.id}`} className="text-xs text-info underline">
           <code>{row.number}</code>
         </Link>
+        {/* The flat view folds a document's versions here; a grouped row shows the same control on its party line. */}
+        {!row.inGroup ? <VersionControls row={row} /> : null}
       </span>
     )),
   },
@@ -610,6 +640,7 @@ function QuotationCard({ row, seesRep = false }) {
       {row.inGroup
         ? <PartyChipLine row={row} />
         : sub ? <small className="min-w-0 text-xs text-text-muted [overflow-wrap:anywhere]">{sub}</small> : null}
+      {!row.inGroup ? <VersionControls row={row} /> : null}
       {dateLine ? <small className="min-w-0 text-xs text-text-muted" data-testid="quotation-date-line">{dateLine}</small> : null}
       <span className="flex items-baseline justify-between gap-3">
         <span className="text-sm text-text-muted">ยอดรวม</span>
@@ -691,22 +722,41 @@ function QuotationsTab({ user }) {
   const [repFilter, setRepFilter] = useState('');
   const [amountFilter, setAmountFilter] = useState('');
   const [emailFilter, setEmailFilter] = useState('');
-  const [periodFilter, setPeriodFilter] = useState('');
+  // Opens on this quarter (spec 0035); a search reads every period.
+  const [periodFilter, setPeriodFilter] = useState(DEAL_QUOTATION_DEFAULT_PERIOD);
   // The extra filters fold behind one button at every width, so the list opens on the document tabs, chips and search (RV4).
   const [showFilters, setShowFilters] = useState(false);
+  // The search text lives here (DataTable's controlled search) so the columns can tell whether it holds a digit.
+  const [searchText, setSearchText] = useState('');
+  const searching = searchText.trim() !== '';
+  const effectivePeriod = searching ? '' : periodFilter;
+  // On ทั้งหมด the cancelled documents leave the list for one line under it; a search still finds them.
+  const foldCancelled = activeTab.key === 'all' && !searching;
   const effectiveRepFilter = seesAll && repOptions.some((option) => option.id === repFilter) ? repFilter : '';
   const effectiveAmountFilter = seesAll ? amountFilter : '';
   const filteredRows = useMemo(
-    () => filterDealQuotationRows(rows, { repId: effectiveRepFilter, amount: effectiveAmountFilter, email: emailFilter, period: periodFilter }),
-    [rows, effectiveRepFilter, effectiveAmountFilter, emailFilter, periodFilter],
+    () => filterDealQuotationRows(rows, { repId: effectiveRepFilter, amount: effectiveAmountFilter, email: emailFilter, period: effectivePeriod }),
+    [rows, effectiveRepFilter, effectiveAmountFilter, emailFilter, effectivePeriod],
+  );
+  const listedRows = useMemo(
+    () => (foldCancelled ? filteredRows.filter((row) => row.docStatus !== 'CANCELLED') : filteredRows),
+    [foldCancelled, filteredRows],
+  );
+  const cancelledCount = foldCancelled ? filteredRows.length - listedRows.length : 0;
+  // What the quarter default leaves out (finished before this quarter): one line under the list opens every period.
+  const earlierCount = useMemo(
+    () => (effectivePeriod === DEAL_QUOTATION_DEFAULT_PERIOD
+      ? filterDealQuotationRows(rows, { repId: effectiveRepFilter, amount: effectiveAmountFilter, email: emailFilter }).length - filteredRows.length
+      : 0),
+    [rows, effectiveRepFilter, effectiveAmountFilter, emailFilter, effectivePeriod, filteredRows],
   );
 
   // The filters sit in a plain row ABOVE DataTable's own search input (see the JSX below, shared by
   // every breakpoint), so column headers stay plain text at every width and `columns` does not
   // diverge by role.
-  // Older versions are open by default; this Set holds the documents the rep folded away.
-  const [collapsedVersions, setCollapsedVersions] = useState(() => new Set());
-  const toggleVersions = (docKey) => setCollapsedVersions((current) => {
+  // One row per document: older versions are folded (spec 0035); this Set holds the documents the rep opened.
+  const [openedVersions, setOpenedVersions] = useState(() => new Set());
+  const toggleVersions = (docKey) => setOpenedVersions((current) => {
     const next = new Set(current);
     if (!next.delete(docKey)) next.add(docKey);
     return next;
@@ -718,8 +768,6 @@ function QuotationsTab({ user }) {
     setView(next);
     writeQuotationListView(user?.id, next);
   }
-  // The search text lives here (DataTable's controlled search) so the columns can tell whether it holds a digit.
-  const [searchText, setSearchText] = useState('');
   const searchTotals = hasDigit(searchText);
   const buyerOf = useMemo(() => buyerPositionOf(rows), [rows]);
   const columns = useMemo(
@@ -728,15 +776,17 @@ function QuotationsTab({ user }) {
   );
   const tableRows = useMemo(
     () => (grouped
-      ? groupQuotationRows(filteredRows, { collapsed: collapsedVersions, onToggleVersions: toggleVersions })
-      : sortQuotationRowsByNumber(filteredRows)),
-    [grouped, filteredRows, collapsedVersions],
+      ? groupQuotationRows(listedRows, { opened: openedVersions, onToggleVersions: toggleVersions })
+      : foldQuotationVersions(listedRows, { opened: openedVersions, onToggleVersions: toggleVersions })),
+    [grouped, listedRows, openedVersions],
   );
   // The footer's "(กรองจาก M)" denominator: the same grouping and the same folded versions, unfiltered, so
   // folding a document's versions does not read as a filter.
   const unfilteredTotal = useMemo(
-    () => (grouped ? groupQuotationRows(rows, { collapsed: collapsedVersions }).length : rows.length),
-    [grouped, rows, collapsedVersions],
+    () => (grouped
+      ? groupQuotationRows(rows, { opened: openedVersions }).length
+      : foldQuotationVersions(rows, { opened: openedVersions }).length),
+    [grouped, rows, openedVersions],
   );
   // A deal has ONE deposit notice, for one of its quotations: the other quotations' rows name which.
   const noticeQuotationOf = useMemo(() => {
@@ -749,7 +799,10 @@ function QuotationsTab({ user }) {
   // One request for all five tab counts, scoped server-side exactly like the list itself. Counts are advisory
   // chrome: a failed or in-flight counts call renders the tabs with NO number rather than blocking the list or
   // showing a zero that would read as "nothing here".
-  const periodFrom = periodFilter ? dealQuotationPeriodStart(periodFilter, bangkokTodayIso()) : '';
+  // The quarter default keeps every quotation still being worked on, which a date cut on the server would drop, so
+  // its counts stay whole (all periods); the other periods are a plain date cut and count the same way.
+  const periodFrom = periodFilter && periodFilter !== DEAL_QUOTATION_DEFAULT_PERIOD
+    ? dealQuotationPeriodStart(periodFilter, bangkokTodayIso()) : '';
   const countsQuery = useQuery({
     queryKey: queryKeys.dealQuotationCounts(periodFrom || undefined),
     // The BARE DealQuotationCountsDto: DealQuotationController#counts returns the record with no
@@ -784,14 +837,21 @@ function QuotationsTab({ user }) {
   // `role="tablist"` rather than a bare row of buttons: these ARE tabs over one list, and arrow-key semantics plus
   // aria-selected is what a screen reader needs to say so. A chip with no documents is left out (RV4); the active one
   // and ทั้งหมด stay. On a desktop they share the search row (at most two control rows above the first document).
-  const activeFilterCount = [effectiveRepFilter, effectiveAmountFilter, emailFilter, periodFilter].filter(Boolean).length;
+  const activeFilterCount = [effectiveRepFilter, effectiveAmountFilter, emailFilter,
+    periodFilter !== DEAL_QUOTATION_DEFAULT_PERIOD ? periodFilter || 'all' : ''].filter(Boolean).length;
   const statusChips = (
     <>
       <div className="flex flex-wrap items-center gap-2" role="tablist" aria-label="สถานะใบเสนอราคา">
         {DEAL_QUOTATION_STATUS_TABS.map((tab) => {
           const active = activeTab.key === tab.key;
-          const count = counts?.[tab.countKey];
-          if (!active && tab.key !== 'all' && count === 0) return null;
+          // On the quarter default the server's all-period number is true only for the two queues of work to do.
+          const wholeCount = periodFilter !== DEAL_QUOTATION_DEFAULT_PERIOD || tab.key === 'PENDING_APPROVAL' || tab.key === 'NEEDS_REWORK';
+          // The open tab counts its own documents instead.
+          const count = wholeCount ? counts?.[tab.countKey]
+            : active && !listQuery.isLoading ? tableRows.filter((r) => !r.isGroup && !r.isOlderVersion).length : undefined;
+          if (!active && tab.key !== 'all' && counts?.[tab.countKey] === 0) return null;
+          // ยกเลิก is reached from the line under the list (spec 0035), so it is a chip only while it is open.
+          if (!active && tab.key === 'CANCELLED') return null;
           return (
             <button
               key={tab.key}
@@ -939,6 +999,28 @@ function QuotationsTab({ user }) {
           }, { replace: true })}
           emptyState={{ icon: 'fileText', title: 'ไม่มีใบเสนอราคาในเงื่อนไขนี้' }}
         />
+        {earlierCount > 0 ? (
+          <button
+            type="button"
+            data-testid="quotation-earlier-line"
+            onClick={() => setPeriodFilter('')}
+            className="mt-3 flex min-h-11 w-full cursor-pointer items-center justify-between gap-3 rounded-md border border-dashed border-border bg-surface px-4 text-left text-sm font-bold text-text-secondary hover:bg-surface-hover"
+          >
+            <span>{`จบก่อนไตรมาสนี้ ${earlierCount} ใบ · ดูทุกช่วงเวลา`}</span>
+            <Icon name="chevronRight" size={14} />
+          </button>
+        ) : null}
+        {cancelledCount > 0 ? (
+          <button
+            type="button"
+            data-testid="quotation-cancelled-line"
+            onClick={() => selectTab('CANCELLED')}
+            className="mt-3 flex min-h-11 w-full cursor-pointer items-center justify-between gap-3 rounded-md border border-dashed border-border bg-surface px-4 text-left text-sm font-bold text-text-secondary hover:bg-surface-hover"
+          >
+            <span>{`ยกเลิกแล้ว ${cancelledCount} ใบ`}</span>
+            <Icon name="chevronRight" size={14} />
+          </button>
+        ) : null}
       </div>
     </DocViewerContext.Provider>
   );

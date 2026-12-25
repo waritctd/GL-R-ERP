@@ -2,7 +2,7 @@ import React from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { QuotationListPage, groupQuotationRows, quotationDateLine, quotationRowClassName } from './QuotationListPage.jsx';
 import { api } from '../../api/index.js';
 
@@ -53,6 +53,10 @@ function noticeRow(origin = {}, overrides = {}) {
     ...overrides,
   };
 }
+
+// The list opens on this quarter (spec 0035), so the dated fixtures need a fixed today. Only Date is faked: timers stay real.
+beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-01T05:00:00Z') }); });
+afterEach(() => { vi.useRealTimers(); });
 
 function row(overrides = {}) {
   return {
@@ -144,9 +148,11 @@ describe('QuotationListPage', () => {
 
     await waitFor(() => expect(api.dealQuotations.counts).toHaveBeenCalledTimes(1));
     const tabs = await within(await screen.findByRole('tablist', { name: 'สถานะใบเสนอราคา' })).findAllByRole('tab');
-    // Label + count, concatenated, in DEAL_QUOTATION_STATUS_TABS order.
+    // Label + count, in DEAL_QUOTATION_STATUS_TABS order. On the quarter default (spec 0035) the two queues of work
+    // to do keep the server's number, the open tab counts its own documents, อนุมัติแล้ว shows none, and ยกเลิก is
+    // the line under the list, not a chip.
     await waitFor(() => expect(tabs.map((t) => t.textContent)).toEqual([
-      'ทั้งหมด7', 'รออนุมัติ2', 'ฉบับแก้3', 'ยกเลิก1', 'อนุมัติแล้ว4',
+      'ทั้งหมด1', 'รออนุมัติ2', 'ฉบับแก้3', 'อนุมัติแล้ว',
     ]));
   });
 
@@ -585,6 +591,21 @@ describe('QuotationListPage — flat list by number (sales request 2026-11-16)',
     fireEvent.change(screen.getByPlaceholderText('ค้นหาลูกค้า / โครงการ / เลขที่เอกสาร'), { target: { value: typed } });
     await waitFor(() => expect(bodyRows(container)).toHaveLength(1));
     expect(bodyRows(container)[0].textContent).toContain('QT-2026-0119-2');
+  });
+
+  it('spec 0035: one row per document on this quarter, older versions folded, and a search reads every period', async () => {
+    const { container } = renderListPage(salesManagerUser);
+    await screen.findByText('QT-2026-0141-3');
+    // 0141 (a draft revision) and 0119 (approved in November) each fold one older version; 0120 ended in July
+    expect(bodyRows(container).map((tr) => tr.querySelector('code').textContent)).toEqual(['QT-2026-0141-3', 'QT-2026-0119-2']);
+    const toggles = screen.getAllByTestId('quotation-versions-toggle');
+    expect(toggles.map((b) => b.textContent)).toEqual(['เวอร์ชันก่อนหน้า 1', 'เวอร์ชันก่อนหน้า 1']);
+    fireEvent.click(toggles[1]);
+    expect(await screen.findByText('QT-2026-0119-1')).toBeTruthy();
+    expect(screen.getByTestId('quotation-earlier-line').textContent).toContain('จบก่อนไตรมาสนี้ 1 ใบ');
+
+    fireEvent.change(screen.getByPlaceholderText('ค้นหาลูกค้า / โครงการ / เลขที่เอกสาร'), { target: { value: '0120' } });
+    expect(await screen.findByText('QT-2026-0120-1')).toBeTruthy();
   });
 
   it('the date column is the approval date in Bangkok time; an unapproved row shows a dash, not its document date', async () => {
