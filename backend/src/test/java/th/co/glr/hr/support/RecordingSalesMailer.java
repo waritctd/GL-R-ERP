@@ -30,6 +30,7 @@ public final class RecordingSalesMailer implements SalesNotificationMailer {
 
     private final NamedParameterJdbcTemplate jdbc;
     private final List<Mail> mails = new ArrayList<>();
+    private final List<Mail> ownAddressMails = new ArrayList<>();
     private int seeded;
 
     public RecordingSalesMailer(NamedParameterJdbcTemplate jdbc) {
@@ -46,8 +47,18 @@ public final class RecordingSalesMailer implements SalesNotificationMailer {
         mails.add(new Mail(null, List.of(), employeeId, title, message, link));
     }
 
+    @Override
+    public void emailForEmployeeOwnAddress(long employeeId, String title, String message, String link) {
+        ownAddressMails.add(new Mail(null, List.of(), employeeId, title, message, link));
+    }
+
     public List<Mail> mails() {
         return mails;
+    }
+
+    /** Mails that go to one person's own address only (never a shared box or a manager). */
+    public List<Mail> ownAddressMails() {
+        return ownAddressMails;
     }
 
     // ── recipients ───────────────────────────────────────────────────────────────────────────
@@ -101,6 +112,23 @@ public final class RecordingSalesMailer implements SalesNotificationMailer {
                 .addValue("divisionId", divisionId)
                 .addValue("positionId", positionId),
             Long.class);
+    }
+
+    /** An active Sales Support person: the grant, in division {@code divisionCode}; SA is where they work, others also need CREATE_QUOTATION. */
+    public long seedSalesSupport(String divisionCode, boolean mayQuote) {
+        seeded++;
+        long division = jdbc.queryForObject("""
+            INSERT INTO hr.division (source_code, name_th) VALUES (:code, 'ฝ่ายทดสอบ')
+            ON CONFLICT (source_code) DO UPDATE SET name_th = hr.division.name_th RETURNING division_id
+            """, Map.of("code", divisionCode), Long.class);
+        long id = jdbc.queryForObject("""
+            INSERT INTO hr.employee (employee_code, first_name_th, division_id, is_active) VALUES (:code, 'ซัพพอร์ต', :d, TRUE)
+            RETURNING employee_id
+            """, Map.of("code", "RSM-SUP-" + seeded, "d", division), Long.class);
+        for (String capability : mayQuote ? List.of("MANAGE_ALL_SALES_DOCUMENTS", "CREATE_QUOTATION") : List.of("MANAGE_ALL_SALES_DOCUMENTS")) {
+            jdbc.update("INSERT INTO hr.employee_grant (employee_id, capability) VALUES (:id, :c)", Map.of("id", id, "c", capability));
+        }
+        return id;
     }
 
     // ── assertions ───────────────────────────────────────────────────────────────────────────

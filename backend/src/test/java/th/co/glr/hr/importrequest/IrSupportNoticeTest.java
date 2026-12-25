@@ -1,0 +1,23 @@
+package th.co.glr.hr.importrequest;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import java.math.BigDecimal;
+import java.util.List;
+import org.junit.jupiter.api.Test;
+import th.co.glr.hr.importrequest.ImportRequestDtos.ImportRequestItemDto;
+
+class IrSupportNoticeTest {
+    @Test
+    void changesPairLinesByTheirDealLine_thenByCodeAndSize() {
+        assertThat(IrSupportNotice.changes(
+            List.of(line(1L, "A", "60x60", "10"), line(2L, "B", "60x60", "5"), line(null, "C", "20x20", "3")),
+            List.of(line(1L, "A2", "60x60", "12"), line(null, "C", "20x20", "3.00"), line(3L, "D", null, "7"))))
+            .containsExactly("แก้รหัสสินค้า: A → A2", "แก้จำนวน: A2 · 60x60 · 10 → 12 แผ่น", "เพิ่ม: D · 7 แผ่น", "ตัดออก: B · 60x60 · 5 แผ่น");
+    }
+
+    private static ImportRequestItemDto line(Long dealLine, String code, String size, String qty) {
+        return new ImportRequestItemDto(0, 0, dealLine, 0, code, size, new BigDecimal(qty), "แผ่น", null, null, null, null, null, null,
+            false, null, null, null);
+    }
+}

@@ -49,6 +49,7 @@ abstract class SplitFixtureSupport extends AbstractPostgresIntegrationTest {
 
     protected ImportRequestService service;
     protected ImportRequestRepository stored;
+    protected RecordingSalesMailer fixtureMailer;
 
     protected long ownerId;
     protected UserPrincipal owner;
@@ -65,7 +66,8 @@ abstract class SplitFixtureSupport extends AbstractPostgresIntegrationTest {
         ImportRequestQueryRepository queries = new ImportRequestQueryRepository(jdbc);
         stored = new ImportRequestRepository(jdbc);
         TicketRepository tickets = new TicketRepository(jdbc);
-        NotificationRepository notifications = new NotificationRepository(jdbc, new RecordingSalesMailer(jdbc));
+        fixtureMailer = new RecordingSalesMailer(jdbc);
+        NotificationRepository notifications = new NotificationRepository(jdbc, fixtureMailer);
         ObjectMapper objectMapper = new ObjectMapper();
         PricingRequestService pricingRequestService = new PricingRequestService(
             new PricingRequestRepository(jdbc), tickets, notifications, objectMapper,

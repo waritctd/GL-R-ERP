@@ -81,6 +81,9 @@ public class IrLineCodeService {
                 codes.saveCode(dealLine, code, actor.id()); // so the next IR of this line keeps the correction
             }
         }
+        if (issued) {
+            irService.tellSupportCodeCorrected(before, line.code(), code, line.size(), actor);
+        }
         if (!issued || before.ticketId() == null) {
             return true;
         }

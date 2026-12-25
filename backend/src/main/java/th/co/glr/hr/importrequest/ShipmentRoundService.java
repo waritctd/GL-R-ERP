@@ -201,7 +201,7 @@ public class ShipmentRoundService {
         List<StepChange> changes = recomputeIrSteps(irs, actor, request.note());
         Set<Long> completed = applyAftermath(onActiveDeals(changes, irs), actor, request.note());
         if (ImportRequestStep.RECEIVED.equals(target)) {
-            tellRepsLotsArrived(id, irs, completed);
+            tellLotsArrived(id, irs, completed, actor);
         }
         return get(id, actor);
     }
@@ -759,14 +759,15 @@ public class ShipmentRoundService {
     }
 
     /** One bell per IR of a deal the rep owns when its lot reaches ถึงโกดัง, unless this advance completed the deal (the
-     * existing all-received notice already says so: never both). No email. Dead deals hear nothing. */
-    private void tellRepsLotsArrived(long roundId, List<IrLock> irs, Set<Long> completed) {
+     * existing all-received notice already says so: never both). No email. Dead deals hear nothing. Sales Support hears about
+     * every IR whose goods arrived, whatever its deal's state (request #154). */
+    private void tellLotsArrived(long roundId, List<IrLock> irs, Set<Long> completed, UserPrincipal actor) {
         Map<Long, IrLock> byId = irs.stream().collect(Collectors.toMap(IrLock::id, Function.identity()));
         rounds.lotsByRound(List.of(roundId)).getOrDefault(roundId, List.of()).stream()
             .collect(Collectors.groupingBy(ShipmentRoundDtos.ShipmentLotDto::importRequestId, java.util.TreeMap::new, Collectors.toList()))
             .forEach((irId, lots) -> {
                 IrLock ir = byId.get(irId);
-                if (ir == null || !ir.ticketActive() || (ir.ticketId() != null && completed.contains(ir.ticketId()))) {
+                if (ir == null) {
                     return;
                 }
                 BigDecimal got = lots.stream().map(l -> l.receivedQty() != null ? l.receivedQty() : l.qty())
@@ -781,6 +782,10 @@ public class ShipmentRoundService {
                     : got.compareTo(planned) < 0
                         ? "ถึงโกดัง " + got.stripTrailingZeros().toPlainString() + " จาก " + planned.stripTrailingZeros().toPlainString() + unit
                         : got.stripTrailingZeros().toPlainString() + unit;
+                irService.tellSupportGoodsArrived(irId, qtyText.trim(), ir.ticketActive(), actor);
+                if (!ir.ticketActive() || (ir.ticketId() != null && completed.contains(ir.ticketId()))) {
+                    return;
+                }
                 if (ir.ticketId() == null) {
                     if (ir.requesterId() != null) {
                         irService.notifyRequesterOfReceivedLot(ir.requesterId(), ir.docNumber(), ir.factoryName(), qtyText.trim());

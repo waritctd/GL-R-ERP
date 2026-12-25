@@ -306,6 +306,42 @@ public class NotificationRepository {
         issuerIds.forEach(id -> notifyEmployeeAt(id, type, message, link));
     }
 
+    /**
+     * Every active Sales Support person: holds MANAGE_ALL_SALES_DOCUMENTS and works in the sales or sales_manager role, the only
+     * roles the grant counts for ({@code EmployeeAuthRepository#canManageAllSalesDocuments}). Mirrors {@code
+     * DivisionAccessPolicy#roleFor}: ฝ่ายขาย, or another division with the CREATE_QUOTATION grant; never an executive.
+     */
+    private List<Long> salesSupportIds() {
+        return jdbc.queryForList("""
+            SELECT employee_id FROM (
+              SELECT e.employee_id, %s AS quotes, COALESCE(p.name_th, '') AS post,
+                     LOWER(TRIM(COALESCE(NULLIF(TRIM(d.source_code), ''), split_part(COALESCE(d.name_th, ''), '-', 1)))) AS division
+                FROM hr.employee e
+                LEFT JOIN hr.division d ON d.division_id = e.division_id
+                LEFT JOIN hr.position p ON p.position_id = e.position_id
+               WHERE e.is_active AND %s) s
+             WHERE (division = 'sa' OR (quotes AND division NOT IN ('md', 'hr', 'pcim', 'ac')))
+               AND regexp_replace(post, '\\s+', '', 'g') NOT LIKE '%%กรรมการ%%'
+             ORDER BY employee_id
+            """.formatted(th.co.glr.hr.auth.EmployeeGrants.holds("e", th.co.glr.hr.auth.Capability.CREATE_QUOTATION),
+                th.co.glr.hr.auth.EmployeeGrants.holds("e", th.co.glr.hr.auth.Capability.MANAGE_ALL_SALES_DOCUMENTS)),
+            Map.of(), Long.class);
+    }
+
+    /**
+     * Tells every Sales Support person except {@code excludeEmployeeIds} (who did it, or already heard another way): a bell with
+     * {@code bell}, and with {@code mail} set also an email to their own address. {@code title} null keeps the type's fixed one.
+     */
+    public void notifySalesSupport(String type, String title, String bell, String mail, String link, List<Long> excludeEmployeeIds) {
+        String heading = title == null ? ticketEventTitle(type) : title;
+        salesSupportIds().stream().filter(id -> !excludeEmployeeIds.contains(id)).forEach(id -> {
+            insertEmployeeNotification(id, type, heading, bell, link);
+            if (mail != null) {
+                salesMailer.emailForEmployeeOwnAddress(id, heading, mail, link);
+            }
+        });
+    }
+
     /** Quotation v2 counterpart to {@link #notifyEmployeeAtLink}, for {@link #notifyByRole}. */
     public void notifyByRoleAtLink(String role, String type, String message, String link) {
         notifyByRoleInternal(role, type, message, link);
