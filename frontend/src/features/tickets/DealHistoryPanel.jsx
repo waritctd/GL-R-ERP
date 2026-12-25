@@ -7,7 +7,8 @@ import { Icon } from '../../components/common/Icon.jsx';
 import { Panel } from '../../components/common/Layout.jsx';
 import { SkeletonText } from '../../components/common/Skeleton.jsx';
 import { StatusBadge } from '../../components/common/StatusBadge.jsx';
-import { bangkokTodayIso, formatMoney, formatThaiDate, PAYMENT_KIND_LABEL } from '../../utils/format.js';
+import { bangkokTodayIso, formatMoney, formatThaiDate } from '../../utils/format.js';
+import { paymentKindLabel } from '../finance/moneyMilestone.js';
 import { ACTIVITY_KINDS, activityKindIcon, activityKindLabel, activityNoteRequired } from './dealTrackingMeta.js';
 import { showsPlannedVisits, TIMELINE_FILTERS, timelineRowMatches } from './dealTimeline.js';
 import { shortDayLabel, timeLabel, weekStartIso } from '../salesBoard/visitWeek.js';
@@ -126,12 +127,13 @@ function reasonMessage(event) {
   return m[3] ? `${label} — ${m[3]}` : label;
 }
 
-function eventMessage(event) {
+function eventMessage(event, noDeposit) {
   if (event.kind === 'CANCELLED' || event.kind === 'MARKED_LOST') return reasonMessage(event);
   if (event.kind !== 'PAYMENT_RECORDED') return event.message;
   const m = /^kind=(\w+), amount=(-?[\d.]+), paid=([-\d.]+), payable=([-\d.]+)(?: — (.*))?$/s.exec(event.message ?? '');
-  if (!m || !PAYMENT_KIND_LABEL[m[1]]) return event.message;
-  return `${PAYMENT_KIND_LABEL[m[1]]} ${formatMoney(m[2])} · รับแล้วรวม ${formatMoney(m[3])} จากยอด ${formatMoney(m[4])}${m[5] ? ` — ${m[5]}` : ''}`;
+  const kind = m && paymentKindLabel(m[1], noDeposit);
+  if (!kind) return event.message;
+  return `${kind} ${formatMoney(m[2])} · รับแล้วรวม ${formatMoney(m[3])} จากยอด ${formatMoney(m[4])}${m[5] ? ` — ${m[5]}` : ''}`;
 }
 
 // Payment-track events get a success-toned dot, fulfillment-track events get
@@ -183,7 +185,7 @@ function eventLabel(event) {
   return EVENT_KIND_LABEL[event.kind] ?? event.kind;
 }
 
-function EventRow({ event }) {
+function EventRow({ event, noDeposit }) {
   let snapItems = null;
   if (event.kind === 'PRICE_PROPOSED' && event.itemSnapshot) {
     try { snapItems = JSON.parse(event.itemSnapshot); } catch { snapItems = null; }
@@ -195,7 +197,7 @@ function EventRow({ event }) {
         <strong className="block text-sm text-text">{eventLabel(event)}</strong>
         <span className="block text-xs text-icon-muted">{event.actorName}</span>
         {event.message ? (
-          <p className="mt-1 rounded bg-surface-muted px-2 py-1 text-xs text-text-muted">{eventMessage(event)}</p>
+          <p className="mt-1 rounded bg-surface-muted px-2 py-1 text-xs text-text-muted">{eventMessage(event, noDeposit)}</p>
         ) : null}
         {snapItems && snapItems.length > 0 ? (
           <div className="mt-1.5 rounded bg-surface-muted px-2.5 py-1.5 text-2xs text-icon-muted">
@@ -298,6 +300,8 @@ export function DealHistoryPanel({
   plannedVisits = [],
   visitsHref = null,
   todayIso = bangkokTodayIso(),
+  // hasNoDeposit() of this งาน: a BALANCE receipt's entry reads ค่าสินค้า.
+  noDeposit = false,
 }) {
   const [activityDraft, setActivityDraft] = useState(emptyActivityDraft);
   const [filter, setFilter] = useState('all');
@@ -409,7 +413,7 @@ export function DealHistoryPanel({
             ))}
             {rows.map((row) => (
               row.type === 'event'
-                ? <EventRow key={row.key} event={row.event} />
+                ? <EventRow key={row.key} event={row.event} noDeposit={noDeposit} />
                 : <ActivityRow key={row.key} activity={row.activity} />
             ))}
           </ul>

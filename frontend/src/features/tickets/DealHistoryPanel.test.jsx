@@ -1,7 +1,8 @@
 import React from 'react';
-import { render, screen } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { cleanup, render, screen } from '@testing-library/react';
+import { afterEach, describe, expect, it } from 'vitest';
 import { DealHistoryPanel } from './DealHistoryPanel.jsx';
+import { hasNoDeposit } from '../finance/moneyMilestone.js';
 
 globalThis.React = React;
 
@@ -9,6 +10,25 @@ globalThis.React = React;
 // in the same transaction — e.g. TicketService.confirmCustomer writes CUSTOMER_CONFIRMED then STAGE_CHANGED in
 // one transaction — shares one identical instant.
 describe('DealHistoryPanel', () => {
+  afterEach(cleanup);
+
+  // Board WP2: with no deposit a BALANCE entry is the goods money. A DEPOSIT entry records what was typed then.
+  it.each([
+    ['CREDIT_CUSTOMER', [], 'BALANCE', 'ค่าสินค้า'],
+    ['REQUIRED', [], 'BALANCE', 'ส่วนที่เหลือ'],
+    ['WAIVED', [{ kind: 'DEPOSIT' }], 'BALANCE', 'ส่วนที่เหลือ'],
+    ['CREDIT_CUSTOMER', undefined, 'BALANCE', 'ส่วนที่เหลือ'],
+    ['CREDIT_CUSTOMER', [], 'DEPOSIT', 'มัดจำ'],
+  ])('a %s งาน with receipts %j words a %s entry as %s', (depositPolicy, payments, kind, word) => {
+    render(
+      <DealHistoryPanel
+        events={[{ id: 1, kind: 'PAYMENT_RECORDED', actorName: 'บัญชี', createdAt: '2026-09-01T03:00:00Z', message: `kind=${kind}, amount=1000, paid=1000, payable=2000` }]}
+        noDeposit={hasNoDeposit({ depositPolicy, payments })}
+      />,
+    );
+    expect(screen.getByText(new RegExp(`^${word} ฿`))).not.toBeNull();
+  });
+
   it('D5 regression: two events sharing one timestamp render newest-first by event id, not ticket_event query order', () => {
     const sameInstant = '2026-07-20T10:00:00.000Z';
     render(

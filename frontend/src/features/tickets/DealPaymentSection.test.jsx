@@ -467,3 +467,17 @@ describe('DealPaymentSection — ใบแจ้งมัดจำ issue confirm
     expect(screen.queryAllByTestId('money-receipt')).toHaveLength(0);
   });
 });
+
+// Board WP2: with no deposit a BALANCE receipt is the goods money, not "the remainder".
+describe('DealPaymentSection — BALANCE receipt wording', () => {
+  const receipt = (receiptId, kind, amount) => ({ receiptId, kind, amount, receivedAt: '2026-11-19T05:00:00.000Z' });
+  it.each([
+    ['CREDIT_CUSTOMER', [], 'ค่าสินค้า'],
+    ['REQUIRED', [], 'ส่วนที่เหลือ'],
+    ['WAIVED', [receipt(1, 'DEPOSIT', 100)], 'ส่วนที่เหลือ'],
+  ])('a %s งาน with other receipts %j titles it %s', async (depositPolicy, others, word) => {
+    renderSection({ summary: summaryOf({ depositPolicy }), paymentReceipts: [...others, receipt(2, 'BALANCE', 5000)] });
+    await settled();
+    expect(screen.getByText(`${word} · ฿5,000.00`)).toBeTruthy();
+  });
+});

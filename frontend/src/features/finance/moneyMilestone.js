@@ -36,9 +36,18 @@ export function bypassesDepositNotice(depositPolicy) {
   return DEPOSIT_BYPASS_POLICIES.has(depositPolicy);
 }
 
-/** No deposit on this งาน: the policy asks for none AND none was ever received. Its BALANCE is just the goods money. */
+/**
+ * No deposit on this งาน: the policy asks for none AND none was ever received. Its BALANCE is just the goods money.
+ * Receipts not known (still loading, or not readable by this viewer) → false, so the usual words stay.
+ */
 export function hasNoDeposit(money) {
-  return bypassesDepositNotice(money?.depositPolicy) && !(money?.payments ?? []).some((p) => p.kind === 'DEPOSIT');
+  return bypassesDepositNotice(money?.depositPolicy) && Array.isArray(money.payments)
+    && !money.payments.some((p) => p.kind === 'DEPOSIT');
+}
+
+/** A receipt's kind in words, on the sales job page and its history. */
+export function paymentKindLabel(kind, noDeposit) {
+  return kind === 'BALANCE' && noDeposit ? 'ค่าสินค้า' : PAYMENT_KIND_LABEL[kind];
 }
 
 /** A received payment's row title, desktop and phone. */

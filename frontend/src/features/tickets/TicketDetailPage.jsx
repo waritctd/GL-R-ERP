@@ -48,6 +48,7 @@ import { DeliveryRoundsPanel } from './delivery/DeliveryRoundsPanel.jsx';
 import { deliveryRoundsQueryOptions, requestActionLabel, shipPrimaryOf } from './delivery/deliveryRoundsQuery.js';
 import { thaiDateTime } from './delivery/deliveryRound.js';
 import { DealHistoryPanel } from './DealHistoryPanel.jsx';
+import { hasNoDeposit } from '../finance/moneyMilestone.js';
 import { DealLegacyQuotations } from './DealLegacyQuotations.jsx';
 import { DealPaymentSection } from './DealPaymentSection.jsx';
 import { CreditNotes } from '../creditNotes/CreditNotes.jsx';
@@ -2149,6 +2150,7 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
                 addingActivity={addActivityMutation.isPending}
                 plannedVisits={plannedVisits}
                 visitsHref={canAccessPath('/visits', user) ? '/visits' : null}
+                noDeposit={hasNoDeposit({ depositPolicy: summary.depositPolicy, payments: paymentsQuery.data })}
               /></PhoneFold>
             </div>
           )}
