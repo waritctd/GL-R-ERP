@@ -21,7 +21,7 @@ import { StatusBadge } from '../../components/common/StatusBadge.jsx';
 import { cn } from '../../utils/cn.js';
 import { useIsDesktop, useIsMobile } from '../../hooks/useIsMobile.js';
 import { downloadBlob } from '../../utils/download.js';
-import { addDaysIso, bangkokTodayIso, dealStageLabel, entryChannelLabel, formatThaiDate } from '../../utils/format.js';
+import { addDaysIso, bangkokTodayIso, dealStageLabel, entryChannelLabel, formatShortDate, formatThaiDate } from '../../utils/format.js';
 import {
   canApproveDealQuotation, canApproveDealQuotationNow, canCancelDealQuotation, canCopyDealQuotation, canCreateDealQuotation,
   canChangeDealCustomer, canCreateDealQuotationStandalone, canDecideDealQuotation, canEditDealQuotation,
@@ -29,7 +29,7 @@ import {
   CONFIRM_ORDER_FROM_QUOTATION_COPY, REVISION_RECIPIENT_LOCKED_MESSAGE, quotationRecipientOption, recipientForDealStage, recipientForEntryChannel,
   availablePriceModes, PRICE_MODE_OPTIONS, adjustmentDescriptionPreview, buildQuotationChecklist, currencyForLanguage, missingLeadTimeMessage, splitQuotationChecklist, DOCUMENT_LANGUAGE_OPTIONS,
   isEffectiveZeroDeposit,
-  estimateAdjustmentAmount, formatQuotationMoney, hasSpecialPricing, isEnglishPerSqm, LINE_TYPE_ADJUSTMENT, LINE_TYPE_PLAIN, LINE_TYPE_TILE,
+  estimateAdjustmentAmount, formatQuotationMoney, hasSpecialPricing, isEnglishPerSqm, LINE_TYPE_ADJUSTMENT, PLAIN_NOTES_MAX, plainFixedKindsLabel, plainNoteKinds, plainNoteLines, plainPaidInFull, plainPaymentText, LINE_TYPE_PLAIN, LINE_TYPE_TILE,
   lineTypeOf, priceModeForLanguage, rowHasPriceForPreview, rowsWithPricesCleared, validateAdjustment, vatRateForLanguage,
   hasTypedPrice, usesListPriceSqm,
   isMixedPriceMode, isPriceModeAvailable, mixedPriceModeAvailable, PRICE_MODE_MIXED, PRICE_MODE_MIXED_OPTION,
@@ -645,6 +645,22 @@ export function QuotationEditorPage({ user, showToast }) {
   }, [docHasSpecialPricing, terms.validityMode, setDirty]);
   // 0% is not a typeable percentage: the custom "อื่นๆ" input points the rep at the "ไม่รับมัดจำ"
   // checkbox. This is only an inline hint: a typed 0 is saved and treated like the ticked checkbox.
+  // #155: with no tile row, the rows' types decide the printed notes, and ค่าขนส่ง / ค่าตัด alone fix the payment at 100%.
+  // `terms` keeps what the rep chose, so it comes back when a tile or อื่นๆ row joins; `payTerms` is what is checked and sent.
+  const noteKinds = useMemo(() => plainNoteKinds(items, docSettings.documentLanguage), [items, docSettings.documentLanguage]);
+  const paidInFull = plainPaidInFull(noteKinds);
+  const payTerms = useMemo(() => (paidInFull ? {
+    ...terms, noDeposit: false, depositPercentCustom: false, depositPercent: 100, depositKind: 'ORDER',
+    fullPaymentTerm: '', remainderMode: '', creditDays: '',
+  } : terms), [paidInFull, terms]);
+  const noteLines = plainNoteLines(noteKinds, {
+    typedNotes: terms.customerNotes, validityDays: terms.validityDays,
+    validityUntilText: terms.validityMode === 'DATE' && terms.validityUntil ? formatShortDate(terms.validityUntil) : null,
+  });
+  const plainNoteCount = useMemo(
+    () => (noteKinds.length ? plainNoteLines(noteKinds, { typedNotes: terms.customerNotes }).length : null),
+    [noteKinds, terms.customerNotes],
+  );
   const depositZeroError = !terms.noDeposit && terms.depositPercentCustom
     && terms.depositPercent !== '' && Number(terms.depositPercent) === 0
     ? 'ถ้าไม่รับมัดจำ ให้ติ๊ก “ไม่รับมัดจำ” แทนการพิมพ์ 0'
@@ -1046,13 +1062,13 @@ export function QuotationEditorPage({ user, showToast }) {
       if (groupIndex >= 0) targetId = `group-label-${groupIndex}`;
     } else {
       const index = items.findIndex((it) => it.clientId === pending.rowId);
-      if (index >= 0) targetId = lineTypeOf(items[index]) === LINE_TYPE_PLAIN ? `plain-desc-${index}` : `model-${index}`;
+      if (index >= 0) targetId = lineTypeOf(items[index]) === LINE_TYPE_PLAIN ? `plain-${docSettings.documentLanguage === 'EN' ? 'desc' : 'kind'}-${index}` : `model-${index}`;
     }
     // Not in this render yet — leave it pending for the render that does carry the new row.
     if (!targetId) return;
     pendingFocusRef.current = null;
     focusQuotationField(targetId);
-  }, [items, groups]);
+  }, [items, groups, docSettings.documentLanguage]);
 
   function addPlainItem(targetGroupId) {
     setDirty(true);
@@ -1240,8 +1256,8 @@ export function QuotationEditorPage({ user, showToast }) {
   const provisionalVat = Math.round(provisionalSubtotal * vatRateForLanguage(docSettings.documentLanguage) * 100) / 100;
   const provisionalGrand = provisionalSubtotal + provisionalVat;
   const reusesApprovedOnly = isAddOn && reusesApprovedPricesOnly({
-    items, adjustments, depositPercent: terms.noDeposit ? 0 : terms.depositPercent, sourceDepositPercent, sourceTerms,
-    terms, reusable: reusableQuery.data?.items ?? [], docSettings,
+    items, adjustments, depositPercent: payTerms.noDeposit ? 0 : payTerms.depositPercent, sourceDepositPercent, sourceTerms,
+    terms: payTerms, reusable: reusableQuery.data?.items ?? [], docSettings,
     locationOf: (it) => labelByGroupId.get(it.groupId) ?? it.locationLabel,
   });
   const locationNoteChanged = isAddOn && locationOrNoteDiffers({
@@ -1292,9 +1308,9 @@ export function QuotationEditorPage({ user, showToast }) {
   // it. An explicit INVALID (<=0) value is the already-blocking QUOTATION_CHECK.CREDIT_DAYS_INVALID
   // (in hasValidationErrors) and is not repeated here.
   const hasMissingCreditDays = (isEffectiveZeroDeposit({
-      noDeposit: terms.noDeposit, depositPercentCustom: terms.depositPercentCustom, depositPercent: terms.depositPercent,
-    }) ? terms.fullPaymentTerm === 'CREDIT' : terms.remainderMode === 'CREDIT')
-    && (terms.creditDays === '' || terms.creditDays == null);
+      noDeposit: payTerms.noDeposit, depositPercentCustom: payTerms.depositPercentCustom, depositPercent: payTerms.depositPercent,
+    }) ? payTerms.fullPaymentTerm === 'CREDIT' : payTerms.remainderMode === 'CREDIT')
+    && (payTerms.creditDays === '' || payTerms.creditDays == null);
   const creditDaysBlockMessage = hasMissingCreditDays
     ? 'กรุณาระบุจำนวนวันเครดิต อย่างน้อย 1 วัน ก่อนส่งขออนุมัติ' : null;
 
@@ -1348,15 +1364,15 @@ export function QuotationEditorPage({ user, showToast }) {
     // Wrong-way-round: a mode the language doesn't offer (none today) stays unsaveable if some path
     // reaches it.
     priceModeLanguageConflict: !isPriceModeAvailable(docSettings.priceMode, docSettings.documentLanguage),
-    noDeposit: terms.noDeposit,
+    noDeposit: payTerms.noDeposit,
     // The checklist entry recognises BOTH routes to depositPercent = 0 (the checkbox and a
     // custom-typed "0"); see #isEffectiveZeroDeposit in quotationMeta.js.
-    depositPercentCustom: terms.depositPercentCustom,
-    depositPercent: terms.depositPercent,
-    fullPaymentTerm: terms.fullPaymentTerm,
+    depositPercentCustom: payTerms.depositPercentCustom,
+    depositPercent: payTerms.depositPercent,
+    fullPaymentTerm: payTerms.fullPaymentTerm,
     // The credit-days rule; see QUOTATION_CHECK.CREDIT_DAYS/CREDIT_DAYS_INVALID in quotationMeta.js.
-    remainderMode: terms.remainderMode,
-    creditDays: terms.creditDays,
+    remainderMode: payTerms.remainderMode,
+    creditDays: payTerms.creditDays,
     // A new quotation needs a deal, and a new DIRECT quotation needs a recipient (400) on a deal with
     // no live direct quotation (the N6 409): each blocks บันทึกร่าง with its reason, before the
     // server has to refuse it.
@@ -1375,9 +1391,9 @@ export function QuotationEditorPage({ user, showToast }) {
     // V192.3 — a typed-but-malformed address is what DealQuotationService refuses on every save.
     orderedByEmail: terms.orderedByEmail,
     missingLeadTimeSeqs,
+    plainNoteCount,
   }), [isInlineCreate, checklistCustomer, dealForm.project, dealForm.entryChannel, attachingToDeal, checklistProjectName, items, itemErrorsByRow,
-    adjustments, adjustmentErrorsByRow, duplicateGroupIndex, docSettings, terms.noDeposit,
-    terms.depositPercentCustom, terms.depositPercent, terms.fullPaymentTerm, terms.remainderMode, terms.creditDays,
+    adjustments, adjustmentErrorsByRow, duplicateGroupIndex, docSettings, plainNoteCount, payTerms,
     needsDeal, quotation, recipientType, checklistLiveRows, checklistDealStatus, dealHasLivePricingRequest, terms.orderedByEmail, missingLeadTimeSeqs, stageCatalog, ticket?.entryChannel]);
   const validationErrors = useMemo(() => checklist.filter((e) => e.blocking).map((e) => e.message), [checklist]);
   const checklistWarnings = useMemo(() => splitQuotationChecklist(checklist).warnings, [checklist]);
@@ -1413,11 +1429,11 @@ export function QuotationEditorPage({ user, showToast }) {
     // DealQuotationService's isZeroDeposit), so remainderMode/creditDays go null and fullPaymentTerm
     // carries the chosen term. The server enforces the same rule independently; this avoids showing
     // the rep stale data before the next fetch.
-    depositPercent: terms.noDeposit ? 0 : (terms.depositPercent === '' ? null : Number(terms.depositPercent)),
-    remainderMode: terms.noDeposit ? null : (terms.remainderMode || null),
-    creditDays: terms.noDeposit && terms.fullPaymentTerm !== 'CREDIT' ? null : (terms.creditDays === '' ? null : Number(terms.creditDays)),
-    fullPaymentTerm: terms.noDeposit ? (terms.fullPaymentTerm || null) : null,
-    depositKind: depositKindApplies(terms) ? (terms.depositKind || 'ORDER') : 'ORDER',
+    depositPercent: payTerms.noDeposit ? 0 : (payTerms.depositPercent === '' ? null : Number(payTerms.depositPercent)),
+    remainderMode: payTerms.noDeposit ? null : (payTerms.remainderMode || null),
+    creditDays: payTerms.noDeposit && payTerms.fullPaymentTerm !== 'CREDIT' ? null : (payTerms.creditDays === '' ? null : Number(payTerms.creditDays)),
+    fullPaymentTerm: payTerms.noDeposit ? (payTerms.fullPaymentTerm || null) : null,
+    depositKind: depositKindApplies(payTerms) ? (payTerms.depositKind || 'ORDER') : 'ORDER',
     validityDays: terms.validityDays === '' ? null : Number(terms.validityDays),
     // V178: validityDays is ALWAYS sent, in both modes so DAYS mode has a real number to fall back to the moment
     // the rep switches back, or the moment special pricing is lost and this editor auto-switches them back.
@@ -1470,7 +1486,7 @@ export function QuotationEditorPage({ user, showToast }) {
     // recipient belongs to its คำขอราคา (the server 409s the field on that origin), and a legacy direct
     // draft with no recipient yet keeps whatever is stored.
     ...(quotation?.origin !== 'PRICING_REQUEST' && recipientType ? { recipientType } : {}),
-  }), [contact, terms, docSettings, items, adjustments, labelByGroupId, quotation?.origin, quotation?.contactId, recipientType]);
+  }), [contact, terms, payTerms, docSettings, items, adjustments, labelByGroupId, quotation?.origin, quotation?.contactId, recipientType]);
 
   /** The ONE place that builds a save request: autosave, manual บันทึกร่าง, AND submit's pre-save call
    * this instead of pairing buildUpsertPayload() with editSeqRef.current separately, so the payload
@@ -1557,6 +1573,8 @@ export function QuotationEditorPage({ user, showToast }) {
   /** The rep's own terms become the starting point for their NEXT new quotation. Best-effort by
    * construction (see quotationPrefs.js). */
   function rememberDefaults() {
+    // A ค่าขนส่ง / ค่าตัด document's fixed 100% is not the rep's usual deposit.
+    if (paidInFull) return;
     writeQuotationDefaults(user?.id, {
       depositPercent: terms.depositPercent,
       // noDeposit/fullPaymentTerm are deliberately NOT sent: see emptyTerms's comment above and
@@ -2540,7 +2558,14 @@ export function QuotationEditorPage({ user, showToast }) {
       )}
     </Fragment>
   );
-  const depositField = (
+  const lockedBox = 'flex items-center gap-2 rounded-md border border-border bg-surface-subtle px-3 text-text-secondary';
+  const depositField = paidInFull ? (
+    <FormField label="การชำระเงิน">
+      <div className={cn(lockedBox, 'min-h-[38px] mobile:min-h-[44px] font-bold')}>
+        <Icon name="lock" size={16} />{plainPaymentText(noteKinds)}
+      </div>
+    </FormField>
+  ) : (
     <FormField
       label={terms.noDeposit ? 'เงื่อนไขการชำระเงิน' : 'มัดจำ %'}
       htmlFor={terms.noDeposit ? 'fullPaymentTerm' : 'depositPercent'}
@@ -3081,6 +3106,7 @@ export function QuotationEditorPage({ user, showToast }) {
           locationGroups={groups}
           documentLanguage={docSettings.documentLanguage}
           currency={currency}
+          notesFollowKind={noteKinds.length > 0}
           errors={touchedRowIds.has(item.clientId) ? itemErrorsByRow[index] : EMPTY_ITEM_ERRORS}
           onChange={(patch) => updateItem(item.clientId, patch)}
           onRemove={() => removeItem(item.clientId)}
@@ -3195,7 +3221,7 @@ export function QuotationEditorPage({ user, showToast }) {
       <ThaiDateInput id="offerDate" value={terms.offerDate} onChange={(e) => { setTerms((t) => ({ ...t, offerDate: e.target.value })); setDirty(true); }} />
     </FormField>
   );
-  const remainderField = terms.noDeposit ? null : (
+  const remainderField = payTerms.noDeposit || paidInFull ? null : (
 <FormField label="ส่วนที่เหลือ">
   <div className={deskEdit ? DESK_PICK : 'flex flex-wrap items-center gap-2'} role="group" aria-label="ส่วนที่เหลือ">
     {REMAINDER_MODE_OPTIONS.map((opt) => (
@@ -3312,12 +3338,34 @@ export function QuotationEditorPage({ user, showToast }) {
       </select>
     </FormField>
   );
+  const fixedKindsLabel = plainFixedKindsLabel(noteKinds);
+  const typesNotes = noteKinds.includes('OTHER');
+  // The notes as they will print, whenever a fixed set is among them.
+  const fixedNotesField = fixedKindsLabel ? (
+    <FormField label="หมายเหตุในใบเสนอราคา">
+      <div className={cn(lockedBox, 'block py-2.5')}>
+        <span className="flex items-center gap-1.5 text-xs font-bold"><Icon name="lock" size={14} />ข้อความมาตรฐานของ{fixedKindsLabel} แก้ไม่ได้</span>
+        <ol className="m-0 mt-1.5 grid gap-1 pl-5 text-sm">
+          {noteLines.map((line, i) => <li key={`${i}-${line}`}>{line}</li>)}
+        </ol>
+      </div>
+    </FormField>
+  ) : null;
   const notesField = (
-    <FormField label={deskEdit ? 'หมายเหตุเพิ่มเติม (ไม่บังคับ)' : 'หมายเหตุเพิ่มเติม'} htmlFor="customerNotes" optional={phoneEdit} phoneMarks={phoneEdit}>
+    <FormField
+      label={typesNotes && !fixedKindsLabel ? 'หมายเหตุในใบเสนอราคา' : deskEdit ? 'หมายเหตุเพิ่มเติม (ไม่บังคับ)' : 'หมายเหตุเพิ่มเติม'}
+      htmlFor="customerNotes"
+      optional={phoneEdit && !(typesNotes && !fixedKindsLabel)}
+      phoneMarks={phoneEdit}
+      hint={typesNotes ? (fixedKindsLabel ? 'พิมพ์บรรทัดละข้อ ระบบใส่เลขข้อต่อจากข้อความมาตรฐานให้' : 'ระบบใส่เลขข้อให้ และพิมพ์เฉพาะข้อความในช่องนี้')
+        : paidInFull ? 'เห็นเฉพาะในระบบ ไม่พิมพ์ในใบเสนอราคา' : undefined}
+      error={plainNoteCount > PLAIN_NOTES_MAX ? `พิมพ์ได้ไม่เกิน ${PLAIN_NOTES_MAX} ข้อ ตอนนี้มี ${plainNoteCount} ข้อ` : undefined}
+    >
       <textarea
-        rows={deskEdit ? 2 : undefined}
+        rows={deskEdit ? (typesNotes ? 5 : 2) : undefined}
         id="customerNotes"
         className={deskEdit ? 'min-h-[52px]' : 'min-h-24'}
+        placeholder={typesNotes ? 'พิมพ์บรรทัดละข้อ' : undefined}
         value={terms.customerNotes}
         onChange={(e) => { setTerms((t) => ({ ...t, customerNotes: e.target.value })); setDirty(true); }}
       />
@@ -3873,7 +3921,11 @@ export function QuotationEditorPage({ user, showToast }) {
 
           <Panel title="เงื่อนไข">
             <div className={cn('grid grid-cols-2 gap-3 mobile:grid-cols-1', deskEdit && 'items-start gap-x-[18px] gap-y-3.5')}>
-              {(deskEdit ? [
+              {(noteKinds.length ? [
+                ['deposit', depositField], ['remainder', remainderField], ['validity', validityField],
+                ['notes', <div key="plain-notes" className="col-span-full grid gap-3">{fixedNotesField}{notesField}</div>],
+                ['printedBy', printedByField], ['salesRepAs', salesRepAsField],
+              ] : deskEdit ? [
                 ['offerDate', offerDateField], ['deposit', depositField], ['remainder', remainderField], ['validity', validityField],
                 ['notes', notesField], ['printedBy', printedByField], ['salesRepAs', salesRepAsField],
               ] : phoneEdit ? [
@@ -3885,7 +3937,7 @@ export function QuotationEditorPage({ user, showToast }) {
               ]).map(([key, node]) => <Fragment key={key}>{node}</Fragment>)}
             </div>
             {/* One FormGrid gap below the grid above; a bare FormField has no margin of its own. */}
-            {deskEdit || phoneEdit ? null : <div className="mt-3.5">{notesField}</div>}
+            {deskEdit || phoneEdit || noteKinds.length ? null : <div className="mt-3.5">{notesField}</div>}
           </Panel>
 
           {/* Above ยอดรวม so a rep attaches while still filling in. An upload is stored at once (or,

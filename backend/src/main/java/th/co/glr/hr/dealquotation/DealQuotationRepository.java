@@ -664,7 +664,10 @@ public class DealQuotationRepository {
         /** V232 — the approved quotation item this line reuses at its approved price (add-on orders only); null otherwise. */
         Long sourceQuotationItemId,
         /** V251 -- optional note printed in parentheses after this item's import lead time. */
-        String leadTimeNote
+        String leadTimeNote,
+        /** #155 -- PLAIN rows only: "FREIGHT" | "CUTTING" | "OTHER", which decides the หมายเหตุ a Thai document with no
+         * tile row prints (DealQuotationRenderAdapter#kindRemarkLines). Null on every older row: notes print as before. */
+        String plainKind
     ) {
         /** The pre-V251 canonical shape (no #leadTimeNote) -- kept so every existing construction site compiles unchanged. */
         public NewItem(
@@ -716,7 +719,7 @@ public class DealQuotationRepository {
             String priceMode,
             String stockSource,
             Long sourceQuotationItemId) {
-            this(locationLabel, catalogPriceId, productCode, brand, model, color, texture, sizeText, thicknessMm, sqmPerPiece, quantityMode, areaSqm, piecesInput, wastageMode, wastageValue, piecesPerBox, piecesBeforeWastage, piecesAfterWastage, piecesFinal, boxes, unitPrice, discountPct, netUnitPrice, lineAmount, vat, lineTotal, originCountry, leadTimeMinDays, leadTimeMaxDays, itemNotes, descriptionLine, lineType, quantity, unit, specialPriceSqm, adjustmentPct, adjustmentDeadline, catalogWidthMm, catalogHeightMm, sqmPerBox, roundToFullBox, pricingRequestItemId, pricingDecisionItemId, listPriceSqm, directNetPriceSqm, priceMode, stockSource, sourceQuotationItemId, null);
+            this(locationLabel, catalogPriceId, productCode, brand, model, color, texture, sizeText, thicknessMm, sqmPerPiece, quantityMode, areaSqm, piecesInput, wastageMode, wastageValue, piecesPerBox, piecesBeforeWastage, piecesAfterWastage, piecesFinal, boxes, unitPrice, discountPct, netUnitPrice, lineAmount, vat, lineTotal, originCountry, leadTimeMinDays, leadTimeMaxDays, itemNotes, descriptionLine, lineType, quantity, unit, specialPriceSqm, adjustmentPct, adjustmentDeadline, catalogWidthMm, catalogHeightMm, sqmPerBox, roundToFullBox, pricingRequestItemId, pricingDecisionItemId, listPriceSqm, directNetPriceSqm, priceMode, stockSource, sourceQuotationItemId, null, null);
         }
 
         /** The pre-V232 canonical shape (with #stockSource, no #sourceQuotationItemId) -- kept so every existing construction site compiles unchanged. */
@@ -780,12 +783,17 @@ public class DealQuotationRepository {
                 leadTimeMaxDays, itemNotes, descriptionLine, lineType, quantity, unit, specialPriceSqm,
                 adjustmentPct, adjustmentDeadline, catalogWidthMm, catalogHeightMm, sqmPerBox,
                 roundToFullBox, pricingRequestItemId, pricingDecisionItemId, listPriceSqm,
-                directNetPriceSqm, priceMode, value, sourceQuotationItemId, leadTimeNote);
+                directNetPriceSqm, priceMode, value, sourceQuotationItemId, leadTimeNote, plainKind);
         }
 
         /** This row carrying {@code value} as its {@link #leadTimeNote}, everything else unchanged. */
         public NewItem withLeadTimeNote(String value) {
-            return new NewItem(locationLabel, catalogPriceId, productCode, brand, model, color, texture, sizeText, thicknessMm, sqmPerPiece, quantityMode, areaSqm, piecesInput, wastageMode, wastageValue, piecesPerBox, piecesBeforeWastage, piecesAfterWastage, piecesFinal, boxes, unitPrice, discountPct, netUnitPrice, lineAmount, vat, lineTotal, originCountry, leadTimeMinDays, leadTimeMaxDays, itemNotes, descriptionLine, lineType, quantity, unit, specialPriceSqm, adjustmentPct, adjustmentDeadline, catalogWidthMm, catalogHeightMm, sqmPerBox, roundToFullBox, pricingRequestItemId, pricingDecisionItemId, listPriceSqm, directNetPriceSqm, priceMode, stockSource, sourceQuotationItemId, value);
+            return new NewItem(locationLabel, catalogPriceId, productCode, brand, model, color, texture, sizeText, thicknessMm, sqmPerPiece, quantityMode, areaSqm, piecesInput, wastageMode, wastageValue, piecesPerBox, piecesBeforeWastage, piecesAfterWastage, piecesFinal, boxes, unitPrice, discountPct, netUnitPrice, lineAmount, vat, lineTotal, originCountry, leadTimeMinDays, leadTimeMaxDays, itemNotes, descriptionLine, lineType, quantity, unit, specialPriceSqm, adjustmentPct, adjustmentDeadline, catalogWidthMm, catalogHeightMm, sqmPerBox, roundToFullBox, pricingRequestItemId, pricingDecisionItemId, listPriceSqm, directNetPriceSqm, priceMode, stockSource, sourceQuotationItemId, value, plainKind);
+        }
+
+        /** This row carrying {@code value} as its {@link #plainKind}, everything else unchanged. */
+        public NewItem withPlainKind(String value) {
+            return new NewItem(locationLabel, catalogPriceId, productCode, brand, model, color, texture, sizeText, thicknessMm, sqmPerPiece, quantityMode, areaSqm, piecesInput, wastageMode, wastageValue, piecesPerBox, piecesBeforeWastage, piecesAfterWastage, piecesFinal, boxes, unitPrice, discountPct, netUnitPrice, lineAmount, vat, lineTotal, originCountry, leadTimeMinDays, leadTimeMaxDays, itemNotes, descriptionLine, lineType, quantity, unit, specialPriceSqm, adjustmentPct, adjustmentDeadline, catalogWidthMm, catalogHeightMm, sqmPerBox, roundToFullBox, pricingRequestItemId, pricingDecisionItemId, listPriceSqm, directNetPriceSqm, priceMode, stockSource, sourceQuotationItemId, leadTimeNote, value);
         }
 
         /** This row carrying {@code value} as its {@link #sourceQuotationItemId}, everything else unchanged. */
@@ -798,7 +806,7 @@ public class DealQuotationRepository {
                 leadTimeMaxDays, itemNotes, descriptionLine, lineType, quantity, unit, specialPriceSqm,
                 adjustmentPct, adjustmentDeadline, catalogWidthMm, catalogHeightMm, sqmPerBox,
                 roundToFullBox, pricingRequestItemId, pricingDecisionItemId, listPriceSqm,
-                directNetPriceSqm, priceMode, stockSource, value, leadTimeNote);
+                directNetPriceSqm, priceMode, stockSource, value, leadTimeNote, plainKind);
         }
 
         /** The pre-V192.5 canonical shape (no per-row price mode) — kept so every existing
@@ -838,7 +846,7 @@ public class DealQuotationRepository {
                 leadTimeMaxDays, itemNotes, descriptionLine, lineType, quantity, unit, specialPriceSqm,
                 adjustmentPct, adjustmentDeadline, catalogWidthMm, catalogHeightMm, sqmPerBox,
                 roundToFullBox, pricingRequestItemId, pricingDecisionItemId, listPriceSqm,
-                directNetPriceSqm, value, stockSource, sourceQuotationItemId, leadTimeNote);
+                directNetPriceSqm, value, stockSource, sourceQuotationItemId, leadTimeNote, plainKind);
         }
 
         /** The shape without a pricing-request/decision item link — kept so every existing
@@ -1103,6 +1111,7 @@ public class DealQuotationRepository {
             .addValue("leadTimeMaxDays", item.leadTimeMaxDays())
             .addValue("itemNotes", item.itemNotes())
             .addValue("leadTimeNote", item.leadTimeNote())
+            .addValue("plainKind", item.plainKind())
             // ── quotation v3 (V168) ──────────────────────────────────────────────────────────
             .addValue("lineType", item.lineType())
             .addValue("specialPriceSqm", item.specialPriceSqm())
@@ -1132,7 +1141,7 @@ public class DealQuotationRepository {
              location_label, catalog_price_id, product_code, thickness_mm, sqm_per_piece,
              quantity_mode, area_sqm, pieces_input, wastage_mode, wastage_value, pieces_per_box,
              pieces_before_wastage, pieces_after_wastage, boxes, discount_pct, origin_country,
-             lead_time_min_days, lead_time_max_days, item_notes, lead_time_note,
+             lead_time_min_days, lead_time_max_days, item_notes, lead_time_note, plain_kind,
              line_type, special_price_sqm, adjustment_pct, adjustment_deadline, sqm_per_box,
              round_to_full_box, pricing_request_item_id, pricing_decision_item_id, stock_source,
              list_price_sqm, direct_net_price_sqm, price_mode, source_quotation_item_id)
@@ -1142,7 +1151,7 @@ public class DealQuotationRepository {
              :locationLabel, :catalogPriceId, :productCode, :thicknessMm, :sqmPerPiece,
              :quantityMode, :areaSqm, :piecesInput, :wastageMode, :wastageValue, :piecesPerBox,
              :piecesBeforeWastage, :piecesAfterWastage, :boxes, :discountPct, :originCountry,
-             :leadTimeMinDays, :leadTimeMaxDays, :itemNotes, :leadTimeNote,
+             :leadTimeMinDays, :leadTimeMaxDays, :itemNotes, :leadTimeNote, :plainKind,
              :lineType, :specialPriceSqm, :adjustmentPct, :adjustmentDeadline, :sqmPerBox,
              :roundToFullBox, :pricingRequestItemId, :pricingDecisionItemId,
              -- Stock lines (V194, R1): a PRICING_REQUEST-origin line carries the SOURCE of the
@@ -1211,7 +1220,7 @@ public class DealQuotationRepository {
                    pieces_before_wastage = :piecesBeforeWastage, pieces_after_wastage = :piecesAfterWastage,
                    boxes = :boxes, discount_pct = :discountPct, origin_country = :originCountry,
                    lead_time_min_days = :leadTimeMinDays, lead_time_max_days = :leadTimeMaxDays,
-                   item_notes = :itemNotes, lead_time_note = :leadTimeNote,
+                   item_notes = :itemNotes, lead_time_note = :leadTimeNote, plain_kind = :plainKind,
                    line_type = :lineType, special_price_sqm = :specialPriceSqm,
                    adjustment_pct = :adjustmentPct, adjustment_deadline = :adjustmentDeadline,
                    sqm_per_box = :sqmPerBox, round_to_full_box = :roundToFullBox,
@@ -2221,7 +2230,7 @@ public class DealQuotationRepository {
                    final_unit_price, amount,
                    raw_unit, description, line_type, qi.special_price_sqm, adjustment_pct, adjustment_deadline,
                    picture_placement, sqm_per_box, round_to_full_box,
-                   qi.list_price_sqm, qi.direct_net_price_sqm, qi.stock_source, qi.source_quotation_item_id, qi.lead_time_note,
+                   qi.list_price_sqm, qi.direct_net_price_sqm, qi.stock_source, qi.source_quotation_item_id, qi.lead_time_note, qi.plain_kind,
                    -- V192.5: the ROW's own mode. Aliased because "price_mode" below is already the
                    -- DOCUMENT's (the subselect), and #mapItemColumns needs both to tell them apart.
                    qi.price_mode AS item_price_mode,
@@ -2279,7 +2288,7 @@ public class DealQuotationRepository {
                    final_unit_price, amount,
                    raw_unit, description, line_type, qi.special_price_sqm, adjustment_pct, adjustment_deadline,
                    picture_placement, sqm_per_box, round_to_full_box,
-                   qi.list_price_sqm, qi.direct_net_price_sqm, qi.stock_source, qi.source_quotation_item_id, qi.lead_time_note,
+                   qi.list_price_sqm, qi.direct_net_price_sqm, qi.stock_source, qi.source_quotation_item_id, qi.lead_time_note, qi.plain_kind,
                    -- V192.5: the ROW's own mode. Aliased because "price_mode" below is already the
                    -- DOCUMENT's (the subselect), and #mapItemColumns needs both to tell them apart.
                    qi.price_mode AS item_price_mode,
@@ -2676,7 +2685,8 @@ public class DealQuotationRepository {
     private DealQuotationItemDto mapItem(ResultSet rs, Map<Long, CatalogSqmBasis> basisByPriceId) throws SQLException {
         DealQuotationItemDto item = mapItemColumns(rs, basisByPriceId).withStockSource(rs.getString("stock_source"))
             .withSourceQuotationItemId(rs.getObject("source_quotation_item_id", Long.class))
-            .withLeadTimeNote(rs.getString("lead_time_note"));
+            .withLeadTimeNote(rs.getString("lead_time_note"))
+            .withPlainKind(rs.getString("plain_kind"));
         String placement = rs.getString("picture_placement");
         return placement == null ? item : item.withPicture(rs.getLong("quotation_id"), placement);
     }

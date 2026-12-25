@@ -1300,6 +1300,7 @@ export function itemInputFromRow(item, priceMode = 'NET', documentLanguage = 'TH
       id: item.id ?? null,
       ...(item.sourceQuotationItemId != null ? { sourceQuotationItemId: item.sourceQuotationItemId } : {}),
       lineType: LINE_TYPE_PLAIN,
+      plainKind: item.plainKind || null,
       locationLabel: item.locationLabel || null,
       description: item.description?.trim() || null,
       quantity: item.quantity === '' || item.quantity == null ? null : Number(item.quantity),
@@ -1472,6 +1473,8 @@ export function emptyPlainItem(groupId = null) {
     clientId: newItemClientId(),
     groupId,
     lineType: LINE_TYPE_PLAIN,
+    // '' = not picked yet, which validatePlainItem asks for; null (a stored older row) is left alone.
+    plainKind: '',
     locationLabel: '',
     description: '', quantity: '', unit: '', unitPrice: '', discountPct: null, itemNotes: '',
     // Optional import lead time (see itemInputFromRow's PLAIN branch). `null`, not '', matching

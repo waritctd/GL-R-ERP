@@ -247,7 +247,7 @@ public final class DealQuotationRenderAdapter {
         boolean hasTile = hasAnyTileLine(quotation.items());
         List<String> remarks = english
             ? (hasTile ? englishRemarkLines(quotation, bankBlockLines) : englishNonTileRemarkLines(quotation, bankBlockLines))
-            : (hasTile ? remarkLines(quotation) : nonTileRemarkLines(quotation));
+            : (hasTile ? remarkLines(quotation) : thaiNonTileRemarkLines(quotation));
 
         return new QuotationRenderModel(
             // ฝ่าย is not printed, so the
@@ -593,6 +593,20 @@ public final class DealQuotationRenderAdapter {
      * rule. */
     private static String noReturnLine(int number) {
         return number + LINE6.substring(LINE6.indexOf('.'));
+    }
+
+    /** #155: rows whose ประเภท was picked print that type's notes; older rows keep {@link #nonTileRemarkLines}. */
+    private static List<String> thaiNonTileRemarkLines(DealQuotationDto quotation) {
+        java.util.Set<PlainKindNotes.Kind> kinds = PlainKindNotes.kindsOf(quotation);
+        if (kinds.isEmpty()) {
+            return nonTileRemarkLines(quotation);
+        }
+        boolean untilDate = WastageCalculator.VALIDITY_MODE_DATE.equals(quotation.validityMode())
+            && quotation.validityUntil() != null && hasSpecialPricing(quotation);
+        int validityDays = quotation.validityDays() != null ? quotation.validityDays() : 30;
+        return PlainKindNotes.lines(kinds, quotation.customerNotes(), untilDate
+            ? "กำหนดยืนยันราคา : ถึงวันที่ " + shortThaiDate(quotation.validityUntil())
+            : "กำหนดยืนยันราคา : " + validityDays + " วัน นับจากวันที่ในใบเสนอราคา");
     }
 
     /** The non-tile หมายเหตุ block — exactly four lines (three when there is no lead time to

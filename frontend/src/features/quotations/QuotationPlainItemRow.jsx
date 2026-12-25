@@ -1,8 +1,9 @@
 import { Button } from '../../components/common/Button.jsx';
 import { FormField } from '../../components/common/FormField.jsx';
 import { Icon } from '../../components/common/Icon.jsx';
+import { cn } from '../../utils/cn.js';
 import {
-  PLAIN_ROW_PRESETS, PLAIN_UNIT_OPTIONS, UNLABELLED_LOCATION_TEXT, formatQuotationMoney,
+  PLAIN_KIND_OPTIONS, PLAIN_ROW_PRESETS, PLAIN_UNIT_OPTIONS, UNLABELLED_LOCATION_TEXT, formatQuotationMoney, plainKindPatch,
 } from './quotationMeta.js';
 
 /** A PLAIN row of the ใบเสนอราคา editor — quotation v3 S2 (owner feedback pass 3, 2026-09-11): freight,
@@ -10,6 +11,8 @@ import {
 export function QuotationPlainItemRow({
   item, index, readOnly, errors = {}, onChange, onRemove,
   groupId = null, locationGroups = [], onMove, documentLanguage = 'TH', currency = 'THB',
+  // #155: the document's notes come from its rows' types, so a lead time typed here is not printed.
+  notesFollowKind = false,
 }) {
   // V232: a line reusing an approved item keeps its approved price; the server enforces it too.
   const priceLocked = item.sourceQuotationItemId != null;
@@ -22,6 +25,10 @@ export function QuotationPlainItemRow({
   const knownUnit = !item.unit || [...primaryUnits, ...otherUnits].includes(item.unit);
   const presets = PLAIN_ROW_PRESETS[documentLanguage] ?? [];
   const blank = !item.description && !item.unit;
+  const picksKind = documentLanguage !== 'EN';
+  // On a phone the type is the only question until it is answered.
+  const untilPicked = picksKind && item.plainKind === '' ? 'mobile:hidden' : '';
+  const hasLeadTime = item.leadTimeMinDays != null || item.leadTimeMaxDays != null || Boolean(item.leadTimeNote);
 
   return (
     <li className="grid gap-3 rounded-md border border-border bg-surface p-3.5" data-line-type="PLAIN">
@@ -80,6 +87,19 @@ export function QuotationPlainItemRow({
         </div>
       ) : null}
 
+      {picksKind ? (
+        <FormField label="ประเภท" htmlFor={`plain-kind-${index}`} required={item.plainKind !== null && item.plainKind !== undefined} error={errors.plainKind}>
+          <select
+            id={`plain-kind-${index}`} disabled={readOnly} value={item.plainKind ?? ''}
+            onChange={(e) => onChange(plainKindPatch(item, e.target.value))}
+          >
+            {!item.plainKind ? <option value="">เลือกประเภท</option> : null}
+            {PLAIN_KIND_OPTIONS.map((o) => <option key={o.code} value={o.code}>{o.label}</option>)}
+          </select>
+        </FormField>
+      ) : null}
+
+      <div className={untilPicked}>
       <FormField label="รายละเอียด" htmlFor={`plain-desc-${index}`} required error={errors.description}>
         <input
           id={`plain-desc-${index}`}
@@ -90,8 +110,9 @@ export function QuotationPlainItemRow({
           onChange={(e) => onChange({ description: e.target.value })}
         />
       </FormField>
+      </div>
 
-      <div className="grid grid-cols-4 gap-3 mobile:grid-cols-1">
+      <div className={cn('grid grid-cols-4 gap-3 mobile:grid-cols-1', untilPicked)}>
         <FormField label="จำนวน" htmlFor={`plain-qty-${index}`} required error={errors.quantity}>
           <input
             id={`plain-qty-${index}`} type="number" step="0.01" min="0" disabled={readOnly}
@@ -126,8 +147,9 @@ export function QuotationPlainItemRow({
         {/* D1 (owner decision, 2026-09-16): OPTIONAL — unlike a TILE row's own control (QuotationItemRow's `lead-${index}`),
          * nothing ever requires this for a PLAIN row (DealQuotationService#requireEveryTileItemHasALeadTime only gates TILE
          * rows), so a row left blank here saves exactly as it always did. */}
-        <FormField
-          label="ระยะเวลานำเข้า (วัน)" htmlFor={`plain-lead-${index}`} hint="ไม่บังคับ"
+        {notesFollowKind && !hasLeadTime ? null : <FormField
+          label="ระยะเวลานำเข้า (วัน)" htmlFor={`plain-lead-${index}`}
+          hint={notesFollowKind ? 'ไม่พิมพ์ในใบเสนอราคานี้' : 'ไม่บังคับ'}
           error={errors.leadTimeMinDays}
         >
           <div className="flex flex-wrap items-center gap-1.5">
@@ -150,10 +172,10 @@ export function QuotationPlainItemRow({
               onChange={(e) => onChange({ leadTimeNote: e.target.value })}
             />
           </div>
-        </FormField>
+        </FormField>}
       </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-md bg-surface-subtle px-3 py-2.5 max-sm:flex-col max-sm:items-stretch">
+      <div className={cn('flex flex-wrap items-center justify-between gap-2 rounded-md bg-surface-subtle px-3 py-2.5 max-sm:flex-col max-sm:items-stretch', untilPicked)}>
         <p className="m-0 min-w-0 flex-1 text-xs text-text-muted">
           {item.calcPending ? 'กำลังคำนวณ...' : 'จำนวน × ราคา/หน่วย'}
         </p>

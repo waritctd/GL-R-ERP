@@ -14,7 +14,7 @@ class DealQuotationLeadTimeNoteTest {
             null, 0, 0, 0, null, null, null, null, null, null,
             "TILE", null, null, null, null, null, null, null,
             false, null, null, null, false, false, null, null, null, null, null, null, null,
-            null, null, null, note);
+            null, null, null, note, null);
     }
 
     @Test

@@ -63,6 +63,7 @@ export function reusesApprovedPricesOnly({
       && (it.leadTimeMaxDays ?? null) === (source.leadTimeMaxDays ?? null) && blank(it.stockSource) === blank(source.stockSource)
       // Free text nobody approved must not ride a rule-approved quotation (server: DealQuotationService#sameIdentity).
       && blank(locationOf(it)) === blank(source.locationLabel) && blank(it.itemNotes) === blank(source.itemNotes)
+      && blank(it.plainKind) === blank(source.plainKind)
       && (docSettings.priceMode ?? 'NET') === (source.documentPriceMode ?? 'NET')
       && (docSettings.documentLanguage ?? 'TH') === (source.documentLanguage ?? 'TH');
   });

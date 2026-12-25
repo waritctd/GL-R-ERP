@@ -199,7 +199,11 @@ public final class DealQuotationRequests {
         /** V232 — the approved quotation item this line reuses at its approved price (add-on orders only); null otherwise. */
         Long sourceQuotationItemId,
         /** V251 -- optional note printed in parentheses after this item's import lead time; trimmed, blank = null. */
-        @Size(max = 200) String leadTimeNote
+        @Size(max = 200) String leadTimeNote,
+        /** #155 -- PLAIN rows only: "FREIGHT" | "CUTTING" | "OTHER", which decides the หมายเหตุ a Thai document with no
+         * tile row prints (DealQuotationRenderAdapter#kindRemarkLines). Null on every older row: notes print as before. */
+        @Pattern(regexp = "FREIGHT|CUTTING|OTHER", message = "ประเภทรายการต้องเป็น FREIGHT, CUTTING หรือ OTHER")
+        String plainKind
     ) {
         /** The pre-V251 canonical shape (no #leadTimeNote) -- kept so every existing construction site compiles unchanged. */
         public ItemInput(
@@ -242,7 +246,7 @@ public final class DealQuotationRequests {
             String priceMode,
             String stockSource,
             Long sourceQuotationItemId) {
-            this(locationLabel, catalogPriceId, productCode, brand, model, color, texture, sizeText, thicknessMm, sqmPerPiece, quantityMode, areaSqm, piecesInput, wastageMode, wastageValue, piecesPerBox, unitPrice, discountPct, originCountry, leadTimeMinDays, leadTimeMaxDays, itemNotes, lineType, description, quantity, unit, specialPriceSqm, directNetPrice, adjustmentPct, adjustmentDeadline, adjustmentAmount, id, sqmPerBox, roundToFullBox, listPriceSqm, directNetPriceSqm, priceMode, stockSource, sourceQuotationItemId, null);
+            this(locationLabel, catalogPriceId, productCode, brand, model, color, texture, sizeText, thicknessMm, sqmPerPiece, quantityMode, areaSqm, piecesInput, wastageMode, wastageValue, piecesPerBox, unitPrice, discountPct, originCountry, leadTimeMinDays, leadTimeMaxDays, itemNotes, lineType, description, quantity, unit, specialPriceSqm, directNetPrice, adjustmentPct, adjustmentDeadline, adjustmentAmount, id, sqmPerBox, roundToFullBox, listPriceSqm, directNetPriceSqm, priceMode, stockSource, sourceQuotationItemId, null, null);
         }
 
         /** The pre-V232 canonical shape (with #stockSource, no #sourceQuotationItemId) -- kept so every existing construction site compiles unchanged. */
@@ -293,7 +297,7 @@ public final class DealQuotationRequests {
                 piecesPerBox, unitPrice, discountPct, originCountry, leadTimeMinDays, leadTimeMaxDays,
                 itemNotes, lineType, description, quantity, unit, specialPriceSqm, directNetPrice,
                 adjustmentPct, adjustmentDeadline, adjustmentAmount, id, sqmPerBox, roundToFullBox,
-                listPriceSqm, directNetPriceSqm, priceMode, value, sourceQuotationItemId, leadTimeNote);
+                listPriceSqm, directNetPriceSqm, priceMode, value, sourceQuotationItemId, leadTimeNote, plainKind);
         }
 
         /** This row carrying {@code value} as its {@link #sourceQuotationItemId}, everything else unchanged. */
@@ -303,7 +307,7 @@ public final class DealQuotationRequests {
                 piecesPerBox, unitPrice, discountPct, originCountry, leadTimeMinDays, leadTimeMaxDays,
                 itemNotes, lineType, description, quantity, unit, specialPriceSqm, directNetPrice,
                 adjustmentPct, adjustmentDeadline, adjustmentAmount, id, sqmPerBox, roundToFullBox,
-                listPriceSqm, directNetPriceSqm, priceMode, stockSource, value, leadTimeNote);
+                listPriceSqm, directNetPriceSqm, priceMode, stockSource, value, leadTimeNote, plainKind);
         }
 
         /** The pre-V192.5 canonical shape (no per-row {@link #priceMode}) — kept so every existing
@@ -335,7 +339,7 @@ public final class DealQuotationRequests {
                 piecesPerBox, unitPrice, discountPct, originCountry, leadTimeMinDays, leadTimeMaxDays,
                 itemNotes, lineType, description, quantity, unit, specialPriceSqm, directNetPrice,
                 adjustmentPct, adjustmentDeadline, adjustmentAmount, id, sqmPerBox, roundToFullBox,
-                listPriceSqm, directNetPriceSqm, newPriceMode, stockSource, sourceQuotationItemId, leadTimeNote);
+                listPriceSqm, directNetPriceSqm, newPriceMode, stockSource, sourceQuotationItemId, leadTimeNote, plainKind);
         }
 
         /** The pre-V192.2 canonical shape (no {@link #listPriceSqm}/{@link #directNetPriceSqm}) — kept
@@ -369,7 +373,7 @@ public final class DealQuotationRequests {
                 piecesPerBox, newUnitPrice, discountPct, originCountry, leadTimeMinDays, leadTimeMaxDays,
                 itemNotes, lineType, description, quantity, unit, specialPriceSqm, newDirectNetPrice,
                 adjustmentPct, adjustmentDeadline, adjustmentAmount, id, sqmPerBox, roundToFullBox,
-                listPriceSqm, directNetPriceSqm, priceMode, stockSource, sourceQuotationItemId, leadTimeNote);
+                listPriceSqm, directNetPriceSqm, priceMode, stockSource, sourceQuotationItemId, leadTimeNote, plainKind);
         }
 
         /** The pre-loose-pieces canonical shape (with #sqmPerBox, no #roundToFullBox) — kept so every existing
