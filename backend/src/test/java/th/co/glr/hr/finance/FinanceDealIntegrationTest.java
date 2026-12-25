@@ -104,6 +104,36 @@ class FinanceDealIntegrationTest extends FinanceDealTestBase {
         assertThat(dto.documents().acceptedQuotation().number()).isEqualTo("QT-FIN-0001");
     }
 
+    /** At S11 a งาน with no deposit is on money step 3; the job view and the list row agree. */
+    @Test
+    void depositStage_noDepositJobIsAlreadyOnProcurement_inTheJobViewAndTheList() {
+        long ticketId = createTicket(DealStage.DEPOSIT_RECEIVED);
+        insertAcceptedQuotation(ticketId, "QT-FIN-S11", new BigDecimal("50000.00"));
+        assertMoneyStep(ticketId, "required deposit", 2, false);
+
+        tickets.updateDepositPolicy(ticketId, DepositPolicy.NOT_REQUIRED, "ตามใบเสนอราคา", accountUser.id());
+        insertPayment(ticketId, "BALANCE", new BigDecimal("20000.00"));
+        assertMoneyStep(ticketId, "no deposit, partly paid", 3, true);
+        sql("UPDATE sales.payment_receipt SET amount = 53500 WHERE ticket_id = :id AND kind = 'BALANCE'", ticketId);
+        assertMoneyStep(ticketId, "no deposit, fully paid", 3, true);
+
+        sql("UPDATE sales.ticket SET pre_portal = TRUE WHERE ticket_id = :id", ticketId);
+        assertMoneyStep(ticketId, "deposit taken outside the portal", 2, false);
+
+        sql("UPDATE sales.ticket SET pre_portal = FALSE WHERE ticket_id = :id", ticketId);
+        insertPayment(ticketId, "DEPOSIT", new BigDecimal("500.00"));
+        assertMoneyStep(ticketId, "bypass policy with a DEPOSIT receipt", 2, false);
+    }
+
+    private void assertMoneyStep(long ticketId, String as, int step, boolean noDeposit) {
+        FinanceDealDto dto = service.get(ticketId, accountUser);
+        assertThat(dto.moneyMilestone().index()).as(as).isEqualTo(step);
+        assertThat(dto.milestoneTrack().get(1).skipped()).as(as).isEqualTo(noDeposit);
+        assertThat(tickets.findSummaries(null, null, null, "account", null))
+            .filteredOn(t -> t.id() == ticketId).singleElement()
+            .extracting(th.co.glr.hr.ticket.TicketSummaryDto::noDeposit).as(as).isEqualTo(noDeposit);
+    }
+
     /** The document chain's {@code deposit.noneTaken}: only a deal that truly had no deposit. */
     @Test
     void documentChain_noneTaken_onlyWhenNoDepositWasEverTaken() {

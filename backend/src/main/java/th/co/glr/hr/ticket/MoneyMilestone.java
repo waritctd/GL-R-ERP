@@ -33,6 +33,14 @@ public final class MoneyMilestone {
         return salesStage == null ? Optional.empty() : Optional.ofNullable(BY_STAGE.get(salesStage));
     }
 
+    /**
+     * As {@link #of(String)}, but a งาน with no deposit ({@code TicketSummaryDto#noDeposit}) has nothing to do on the
+     * deposit step: at S11 it is already waiting for goods.
+     */
+    public static Optional<Step> of(String salesStage, boolean noDeposit) {
+        return noDeposit && DealStage.DEPOSIT_RECEIVED.equals(salesStage) ? Optional.of(PROCUREMENT) : of(salesStage);
+    }
+
     /** Only the deposit milestone can be skipped, and only when the policy bypasses the deposit notice. */
     public static boolean isSkipped(Step step, String depositPolicy) {
         return step != null && step.index() == DEPOSIT_RECEIVED.index() && depositPolicy != null && DepositPolicy.bypassesDepositNotice(depositPolicy);

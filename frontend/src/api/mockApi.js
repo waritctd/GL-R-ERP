@@ -5692,6 +5692,10 @@ function depositBypassesNotice(ticket) {
   return ['NOT_REQUIRED', 'WAIVED', 'CREDIT_CUSTOMER'].includes(ticket.depositPolicy);
 }
 
+// Mirrors TicketSummaryDto#noDeposit (TicketRepository SummaryFactsSql.NO_DEPOSIT_SQL): all three conditions.
+const mockNoDeposit = (ticket) => depositBypassesNotice(ticket) && !mockDepositTakenOutside(ticket)
+  && !receiptsForTicket(ticket.id).some((r) => r.kind === 'DEPOSIT');
+
 // Mirrors TicketService.followQuotationDepositPolicy and TicketRepository
 // .syncDepositPolicyFromQuotation's compare-and-set: while CUSTOMER_CONFIRMED, a policy the system
 // owns (no person recorded in depositPolicySetBy, which setDepositPolicy writes) follows the
@@ -6716,8 +6720,7 @@ function mockDocumentChainFor(ticket, user) {
     deposit: {
       policy: ticket.depositPolicy ?? 'REQUIRED',
       required: !['NOT_REQUIRED', 'WAIVED', 'CREDIT_CUSTOMER'].includes(ticket.depositPolicy),
-      noneTaken: ['NOT_REQUIRED', 'WAIVED', 'CREDIT_CUSTOMER'].includes(ticket.depositPolicy) && !mockDepositTakenOutside(ticket)
-        && !receiptsForTicket(ticket.id).some((r) => r.kind === 'DEPOSIT'),
+      noneTaken: mockNoDeposit(ticket),
       percent, state: depositState, blockedReason: chainDepositBlockedReason(f),
       noticeId: picked?.id ?? null, issuedNoticeId: issuedNotice?.id ?? null,
       docNumber: issuedNotice?.docNumber ?? null, issueDate: issuedNotice?.issueDate ?? null,
@@ -7441,6 +7444,7 @@ function buildTicketDetail(ticket) {
       // Slice 6.3: คาดปิด (TicketSummaryDto.expectedQuarter, V209) and where the money came from (receiptSource).
       expectedQuarter: ticket.expectedQuarter ?? null,
       receiptSource: mockReceiptSource(ticket.id),
+      noDeposit: mockNoDeposit(ticket),
       closeConfirmedAt: ticket.closeConfirmedAt ?? null,
       closeConfirmedByName: ticket.closeConfirmedByName ?? null,
       invoiceOnFile: hasInvoiceAttachment(ticket),
@@ -11562,7 +11566,9 @@ function mockFinanceDocumentNames(ticket, quotation) {
 function buildFinanceDeal(raw, user, { readOnly = false } = {}) {
   const ticket = structuredClone(raw);
   const s = buildTicketDetail(ticket).summary;
-  const currentKey = FINANCE_STAGE_TO_MILESTONE[s.salesStage] ?? null;
+  // MoneyMilestone.of: a งาน with no deposit has nothing to do on the deposit step.
+  const currentKey = s.salesStage === 'DEPOSIT_RECEIVED' && mockNoDeposit(ticket)
+    ? 'PROCUREMENT' : FINANCE_STAGE_TO_MILESTONE[s.salesStage] ?? null;
   const track = FINANCE_MONEY_TRACK.map((m) => ({
     ...m,
     skipped: m.index === 2 && m.key !== currentKey && depositBypassesNotice(ticket),
@@ -13180,6 +13186,7 @@ export const api = {
         // import, so the mock does too — never more permissive than the Java service on a field this slice adds.
         expectedQuarter: user.role === 'import' ? null : (t.expectedQuarter ?? null),
         receiptSource: user.role === 'import' ? null : mockReceiptSource(t.id),
+        noDeposit: user.role === 'import' ? false : mockNoDeposit(t),
         // The real TicketSummaryDto (TicketService.java / TicketRepository.java) carries these
         // three fields on the LIST projection, not just the single-ticket detail one; dropping them
         // here would hide real capability. AccountOverview's nextAccountAction() needs

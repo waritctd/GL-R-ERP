@@ -1,6 +1,6 @@
 // Mirrors th.co.glr.hr.ticket.MoneyMilestone The five money milestones finance tracks a deal through, derived
-// from `salesStage`. This exists ONLY for the /finance list, whose rows (TicketSummaryDto) carry salesStage
-// but no milestone.
+// from `salesStage` and the server's `noDeposit`. This exists for the list rows (/finance and account's home,
+// TicketSummaryDto), which carry those but no milestone.
 
 import { PAYMENT_KIND_LABEL } from '../../utils/format.js';
 
@@ -26,9 +26,13 @@ const BY_STAGE = {
 // DepositPolicy.bypassesDepositNotice: the three policies that never issue a deposit notice.
 const DEPOSIT_BYPASS_POLICIES = new Set(['NOT_REQUIRED', 'WAIVED', 'CREDIT_CUSTOMER']);
 
-/** The milestone a deal at `salesStage` is on; null below S10 or for an unknown/null code. */
-export function moneyMilestoneOf(salesStage) {
+/**
+ * The milestone a deal at `salesStage` is on; null below S10 or for an unknown/null code. `noDeposit` is the server's
+ * answer (TicketSummaryDto#noDeposit): such a งาน at DEPOSIT_RECEIVED is already on PROCUREMENT.
+ */
+export function moneyMilestoneOf(salesStage, noDeposit) {
   if (salesStage == null) return null;
+  if (noDeposit && salesStage === 'DEPOSIT_RECEIVED') return PROCUREMENT;
   return Object.hasOwn(BY_STAGE, salesStage) ? BY_STAGE[salesStage] : null;
 }
 

@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { FinanceDealPage } from './FinanceDealPage.jsx';
 import { makeFinanceDeal, makeTrack } from '../../test/fixtures/financeDeal.js';
 import { api } from '../../api/index.js';
-import { PhonePayments } from './FinanceDealPhone.jsx';
+import { PhonePayments, PhoneSteps } from './FinanceDealPhone.jsx';
 
 globalThis.React = React;
 
@@ -325,7 +325,7 @@ describe('FinanceDealPage', () => {
 
     it.each([
       ['CREDIT_CUSTOMER', 'PROCUREMENT', 3, true, 'BALANCE'],
-      // The backend never marks the CURRENT step skipped, so only the policy says no deposit is due (S11).
+      // A bypass งาน still current on the deposit step (deposit taken outside the portal): only the policy says so.
       ['NOT_REQUIRED', 'DEPOSIT_RECEIVED', 2, false, 'BALANCE'],
       ['REQUIRED', 'DEPOSIT_RECEIVED', 2, false, 'DEPOSIT'],
     ])('payment kind for a %s deal at %s with nothing billed or paid (step %i, skipped %s) defaults to %s', async (depositPolicy, salesStage, step, skipDeposit, kind) => {
@@ -355,6 +355,19 @@ describe('FinanceDealPage', () => {
       cleanup();
       render(<PhonePayments deal={deal} />);
       expect(screen.getByText(rowTitle)).not.toBeNull();
+    });
+
+    // Board WP4: a passed deposit step reads ข้าม only where no deposit was ever taken; a pre-portal one keeps its check.
+    it.each([
+      ['a no-deposit', false, true],
+      ['a pre-portal deposit', true, false],
+    ])('phone steps, %s งาน past the deposit step', (_, depositTakenOutsidePortal, skippedLook) => {
+      const deal = payDeal(
+        { milestoneTrack: makeTrack(4, { skipDeposit: true }) },
+        { depositPolicy: 'NOT_REQUIRED', depositTakenOutsidePortal, payments: [] },
+      );
+      render(<PhoneSteps deal={deal} />);
+      expect(screen.queryByText('ข้าม') !== null).toBe(skippedLook);
     });
 
     // QA-19 (owner ruling 2026-10-29): account only ever moves a money stage FORWARD.

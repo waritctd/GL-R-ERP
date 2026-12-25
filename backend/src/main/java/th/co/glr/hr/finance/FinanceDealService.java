@@ -311,7 +311,7 @@ public class FinanceDealService {
         // Sales Support works the money but, like the read only viewer, sees no commission data and no draft round files.
         boolean support = isSupportRecorder(actor);
 
-        var current = MoneyMilestone.of(s.salesStage());
+        var current = MoneyMilestone.of(s.salesStage(), s.noDeposit());
         List<FinanceDealDto.Milestone> track = MoneyMilestone.TRACK.stream()
             .map(step -> toMilestone(step, s.depositPolicy(), current.isPresent() && current.get().index() == step.index()))
             .toList();
@@ -459,7 +459,7 @@ public class FinanceDealService {
 
     private static FinanceDealDto.Milestone toMilestone(MoneyMilestone.Step step, String depositPolicy, boolean current) {
         return new FinanceDealDto.Milestone(step.key(), step.index(), step.label(),
-            // A deal sitting on the deposit milestone got there by being paid, whatever its policy says.
+            // The current step is never skipped: a งาน still on the deposit step has or had a deposit.
             !current && MoneyMilestone.isSkipped(step, depositPolicy), current);
     }
 
