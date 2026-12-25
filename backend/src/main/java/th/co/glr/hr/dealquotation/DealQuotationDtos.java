@@ -943,7 +943,7 @@ public final class DealQuotationDtos {
         /** V251 -- optional free-text note printed in parentheses after this item's import lead time; null when blank. */
         String leadTimeNote,
         /** #155 -- PLAIN rows only: "FREIGHT" | "CUTTING" | "OTHER", which decides the หมายเหตุ a Thai document with no
-         * tile row prints (DealQuotationRenderAdapter#kindRemarkLines). Null on every older row: notes print as before. */
+         * tile row prints (PlainKindNotes). Null on every older row: notes print as before. */
         String plainKind
     ) {
         /** The pre-V251 canonical shape (no #leadTimeNote) -- kept so every existing construction site compiles unchanged. */
