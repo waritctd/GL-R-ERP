@@ -244,7 +244,7 @@ public class TicketService {
         return listPage(status, salesStage, movementFrom, movementTo, fold, q, null, null, actor, page);
     }
 
-    /** The finished-date slice a list request names (spec 0035), or null when it names none. 400 on a bad value. */
+    /** The finished-date slice a list request names (spec 0036), or null when it names none. 400 on a bad value. */
     static FinishedRule.Period periodOf(String period, String periodScope) {
         if (period == null || period.isBlank()) {
             if (periodScope != null && !periodScope.isBlank()) {
@@ -271,7 +271,7 @@ public class TicketService {
     public record Listed(Page<TicketSummaryDto> page, Integer olderCount) {}
 
     /**
-     * @param period      optional quarter {@code YYYY-Qn} (spec 0035): keeps the งาน not finished plus those finished in
+     * @param period      optional quarter {@code YYYY-Qn} (spec 0036): keeps the งาน not finished plus those finished in
      *                    that quarter, or with {@code periodScope=older} those finished before it. Absent: every period.
      */
     public Page<TicketSummaryDto> listPage(String status, String salesStage, LocalDate movementFrom,
@@ -309,7 +309,7 @@ public class TicketService {
         // pipeline relevant to their own worklist — see TicketRepository.appendRoleScope.
         // ceo/sales_manager/sales are unaffected (the repository ignores any other role).
         if (fold != null && (reader || FOLD_ROLES.contains(actor.role()))) {
-            // Served whole (spec 0035, AC-6): the old 500-order cut made every count built on this list wrong once
+            // Served whole (spec 0036, AC-6): the old 500-order cut made every count built on this list wrong once
             // there were more. The period is applied after the fold, so the read is every order in scope.
             List<TicketSummaryDto> all = forRole(
                 tickets.findSummaries(status, salesStage, createdByFilter, actor.role(),

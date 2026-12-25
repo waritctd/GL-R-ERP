@@ -43,7 +43,7 @@ public final class SalesBoardDtos {
      * {@code awardedBuyerName}: the AWARDED buyer of the order quotation (owner rule #65,
      * {@code TicketRepository#AWARDED_BUYER_SQL}); on a project row the first order's, with " +N" for N other buyers;
      * null when no party is awarded (the card then names {@code customerName}).
-     * {@code finishedOn}: the Bangkok date the งาน finished ({@code ticket.FinishedRule}, spec 0035); on a board row
+     * {@code finishedOn}: the Bangkok date the งาน finished ({@code ticket.FinishedRule}, spec 0036); on a board row
      * that is a delivered งาน still waiting for its money, null for work still to do.
      */
     public record BoardDeal(long ticketId, String title, String customerName, String projectName, long ownerId,
@@ -130,7 +130,7 @@ public final class SalesBoardDtos {
     /**
      * {@code followUp}: quiet deals plus the caller's returning paused deals (V220), by daysQuiet × value then
      * daysQuiet, max 5. {@code board}: every open deal.
-     * With {@code ?quarter=YYYY-Qn} (spec 0035) {@code board} keeps the rows not finished plus those finished in that
+     * With {@code ?quarter=YYYY-Qn} (spec 0036) {@code board} keeps the rows not finished plus those finished in that
      * quarter, and {@code olderFinished} counts the board rows left out because they finished earlier (delivered งาน
      * still waiting for money); null without the parameter, when the board is whole as before.
      * {@code visitsThisWeek}: the caller's own visits in this ISO week (Mon–Sun, Asia/Bangkok), in
@@ -205,7 +205,7 @@ public final class SalesBoardDtos {
     public record QuarterCount(int count, BigDecimal value) {}
 
     /**
-     * The quarter figures of ภาพรวมทีมขาย (spec 0035), by finished date ({@code FinishedRule}): งาน that ended
+     * The quarter figures of ภาพรวมทีมขาย (spec 0036), by finished date ({@code FinishedRule}): งาน that ended
      * delivered or closed, and งาน lost or cancelled, in {@code quarter} and in the quarter before it. Null when the
      * overview was read without a quarter.
      */

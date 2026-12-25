@@ -11948,7 +11948,7 @@ function mockBoardFoldOps(ownerScope) {
 }
 
 /**
- * Mirrors ticket.FinishedRule#finishedOnSql (spec 0035): the Bangkok day a งาน finished, or null while it is still
+ * Mirrors ticket.FinishedRule#finishedOnSql (spec 0036): the Bangkok day a งาน finished, or null while it is still
  * work to do. Lost / cancelled: that day. Delivered or closed: its latest tax invoice date, else the closing day, else
  * the last stage change. A paused งาน is never finished.
  */
@@ -11968,7 +11968,7 @@ function mockFinishedOn(t) {
 }
 
 /**
- * Mirrors ticket.FinishedRule.Period (spec 0035): the slice a `period` / `quarter` parameter names, or null when it
+ * Mirrors ticket.FinishedRule.Period (spec 0036): the slice a `period` / `quarter` parameter names, or null when it
  * names none. `holds(finishedOn)`: not finished, or finished inside the quarter; with `older`, finished before it.
  */
 function mockPeriod(quarter, scope, paramName = 'period') {
@@ -13223,7 +13223,7 @@ export const api = {
       // unaffected.
       if (user.role === 'import') list = list.filter(importListScopeIncludes);
       if (user.role === 'account') list = list.filter(accountListScopeIncludes);
-      // spec 0035 (TicketService#listPage / #olderCount): `period` keeps the งาน not finished plus those finished in that
+      // spec 0036 (TicketService#listPage / #olderCount): `period` keeps the งาน not finished plus those finished in that
       // quarter, `periodScope=older` those finished before it; olderCount is the caller's whole scope, add-on orders left out.
       // With fold=project the slice is applied to the folded PROJECT rows further down (TicketService#listWithOlder).
       const slice = mockPeriod(params.period, params.periodScope);
@@ -13287,7 +13287,7 @@ export const api = {
         // Slice 6.3 (TicketSummaryDto.expectedQuarter / receiptSource). TicketSummaryDto#withoutMoney withholds both from
         // import, so the mock does too — never more permissive than the Java service on a field this slice adds.
         expectedQuarter: user.role === 'import' ? null : (t.expectedQuarter ?? null),
-        // spec 0035 (TicketSummaryDto.finishedOn): a date only, so every role that lists the row reads it.
+        // spec 0036 (TicketSummaryDto.finishedOn): a date only, so every role that lists the row reads it.
         finishedOn: mockFinishedOn(t),
         receiptSource: user.role === 'import' ? null : mockReceiptSource(t.id),
         noDeposit: user.role === 'import' ? false : mockNoDeposit(t),
@@ -19291,7 +19291,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       const user = requireSession();
       if (!['sales', 'sales_manager', 'ceo'].includes(user.role)) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
       const everyOpen = mockBoardDeals(user.id);
-      // spec 0035: `quarter` narrows the board only; ควรตามต่อ, the visits and the cash are not narrowed.
+      // spec 0036: `quarter` narrows the board only; ควรตามต่อ, the visits and the cash are not narrowed.
       const { rows: board, olderFinished } = mockBoardQuarter(everyOpen, quarter);
       // ควรตามต่อ also takes the caller's OWN returning paused deals (SalesBoardRepository#returningPausedDealsOwnedBy).
       const returning = mockReturningPausedDeals(user.id);
@@ -19318,7 +19318,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       return delay({ board: mockWithPaymentDue(rows), quietDays: MOCK_QUIET_DAYS, olderFinished });
     },
     // SalesBoardService#teamOverview(actor, quarter): with `quarter` the rep rows and the quiet list count that
-    // quarter's board rows only, and `quarterStats` is filled (spec 0035).
+    // quarter's board rows only, and `quarterStats` is filled (spec 0036).
     async teamOverview({ quarter } = {}) {
       const user = requireSession();
       if (!['sales_manager', 'ceo'].includes(user.role)) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);

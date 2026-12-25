@@ -11,7 +11,7 @@ import { baht, cardMoneyChip } from '../salesBoard/boardFormat.js';
 import { orderTotalLabel } from './orderChain.js';
 import { findStage, useStageCatalog } from './stageCatalog.js';
 
-// M01 (phone): the quarter, two chips and one-line cards (spec 0035). The server decides nothing here; both chips are
+// M01 (phone): the quarter, two chips and one-line cards (spec 0036). The server decides nothing here; both chips are
 // a filter over the board rows AllDealsBoard already holds (quiet and overdue are served by SalesBoardRepository).
 const needsAction = (d) => Boolean(d.quiet || d.overdue);
 const CHIPS = [

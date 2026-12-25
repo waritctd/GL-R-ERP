@@ -117,7 +117,7 @@ export const queryKeys = {
   ticketList: (status) => ['tickets', 'list', status ?? ''],
   // Deal list with the movement range (inclusive Bangkok days): rows carry stageChangedInRange / activityInRange.
   // `fold` = 'project': the one-row-per-project list (server-side ProjectFold); a different cache entry from the per-order one.
-  // spec 0035: with `period` ("YYYY-Qn") the entry holds { tickets, olderCount } for that quarter (`scope` 'older' = the
+  // spec 0036: with `period` ("YYYY-Qn") the entry holds { tickets, olderCount } for that quarter (`scope` 'older' = the
   // งาน finished before it); without it the entry is the plain array of every period, as before.
   ticketListByRange: (from, to, fold, period, scope) => {
     const base = fold ? ['tickets', 'list', 'range', from, to, fold] : ['tickets', 'list', 'range', from, to];
@@ -167,7 +167,7 @@ export const queryKeys = {
   dealStageCatalog: () => ['meta', 'deal-stages'],
   // Under 'tickets' so every existing ['tickets'] invalidation (an activity, a stage move, a lost deal) refreshes
   // the boards too.
-  // spec 0035: the board of one quarter keys on it; with no quarter the key is the old one, so invalidation by prefix still hits.
+  // spec 0036: the board of one quarter keys on it; with no quarter the key is the old one, so invalidation by prefix still hits.
   salesBoardMyWork: (quarter) => (quarter ? ['tickets', 'salesBoard', 'myWork', quarter] : ['tickets', 'salesBoard', 'myWork']),
   salesBoardTeam: (quarter) => (quarter ? ['tickets', 'salesBoard', 'team', quarter] : ['tickets', 'salesBoard', 'team']),
   salesBoardTeamBoard: (quarter) => (quarter ? ['tickets', 'salesBoard', 'teamBoard', quarter] : ['tickets', 'salesBoard', 'teamBoard']),

@@ -1,7 +1,7 @@
 // Display helpers shared by งานของฉัน and ภาพรวมทีมขาย. Labels only — every number is served by SalesBoardService.
 import { weekEndDay } from './cashFormat.js';
 
-// The quarter helpers live in utils/quarter.js (spec 0035); these names stay so the board's callers do not change.
+// The quarter helpers live in utils/quarter.js (spec 0036); these names stay so the board's callers do not change.
 export { currentQuarter, quarterLabel } from '../../utils/quarter.js';
 
 /**

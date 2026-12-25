@@ -50,7 +50,7 @@ describe('NotificationBell', () => {
 
     expect(await screen.findByText('คำขอราคาถูกอนุมัติ')).not.toBeNull();
     expect(screen.getByText('ออกใบแจ้งยอดมัดจำแล้ว')).not.toBeNull();
-    // spec 0035: the number counts ต้องทำ only (an unread notice that asks for a decision).
+    // spec 0036: the number counts ต้องทำ only (an unread notice that asks for a decision).
     expect(screen.getByTestId('bell-count').textContent).toBe('1');
   });
 

@@ -1,7 +1,7 @@
 package th.co.glr.hr.ticket;
 
 /**
- * The one "finished" rule for a งาน (spec 0035, AC-1): the Asia/Bangkok calendar date it finished, or NULL while it is
+ * The one "finished" rule for a งาน (spec 0036, AC-1): the Asia/Bangkok calendar date it finished, or NULL while it is
  * still work to do. Lost and cancelled งาน finish when that happened. A delivered or closed งาน finishes on its latest
  * tax invoice date ({@code sales.delivery_request.invoice_date}; a voided invoice clears the column), because the
  * closing date of the imported งาน is the import day; the closing date and then the last stage change are the
@@ -31,7 +31,7 @@ public final class FinishedRule {
     }
 
     /**
-     * A slice of the ticket list by finished date (spec 0035). {@code older == false}: งาน not finished, or finished
+     * A slice of the ticket list by finished date (spec 0036). {@code older == false}: งาน not finished, or finished
      * from {@code from} up to (not including) {@code to}. {@code older == true}: งาน finished before {@code from}.
      */
     public record Period(java.time.LocalDate from, java.time.LocalDate to, boolean older) {

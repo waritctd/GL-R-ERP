@@ -364,7 +364,7 @@ describe('TicketListPage', () => {
       expect(lastListArgs().period).toBe(currentQuarter());
     });
 
-    // spec 0035: งานเก่า reads the งาน finished before the quarter and groups them by the quarter they finished.
+    // spec 0036: งานเก่า reads the งาน finished before the quarter and groups them by the quarter they finished.
     it('งานเก่า asks for the older scope and groups the rows by finished quarter', async () => {
       api.tickets.list.mockResolvedValue({
         olderCount: 2,

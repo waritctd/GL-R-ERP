@@ -62,7 +62,7 @@ describe('TeamOverview', () => {
     renderTeam();
 
     expect(screen.getByRole('heading', { name: 'ภาพรวมทีมขาย' })).toBeTruthy();
-    // spec 0035: the read names a quarter, and the two quarter tiles compare with the quarter before
+    // spec 0036: the read names a quarter, and the two quarter tiles compare with the quarter before
     expect(api.salesBoard.teamOverview).toHaveBeenCalledWith({ quarter: expect.stringMatching(/^\d{4}-Q[1-4]$/) });
     const delivered = await screen.findByTestId('tile-delivered');
     expect(within(delivered).getByText('4 งาน')).toBeTruthy();

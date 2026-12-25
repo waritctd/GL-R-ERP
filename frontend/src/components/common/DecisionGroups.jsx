@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Icon } from './Icon.jsx';
 
-// spec 0035 (AC-12): a request list opens on รอตัดสิน. The decided requests fold to one line per month, newest month
+// spec 0036 (AC-12): a request list opens on รอตัดสิน. The decided requests fold to one line per month, newest month
 // first. Shared by the four HR request lists.
 const DATE_FIELDS = ['ceoApprovedAt', 'reviewedAt', 'decidedAt', 'approvedAt', 'rejectedAt', 'cancelledAt',
   'managerApprovedAt', 'updatedAt', 'requestedAt', 'createdAt', 'workDate'];

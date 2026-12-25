@@ -677,7 +677,7 @@ export function TicketListPage({ user, showToast, viewSwitch = null }) {
   const hasWorklistDistinction = WORKLIST_ROLES.has(user.role);
   const inboxOnly = hasWorklistDistinction && searchParams.get('inbox') !== '0';
   const searchText = searchParams.get('q') ?? '';
-  // spec 0035 (sales roles): the table opens on this quarter. `?older=1` is งานเก่า, the งาน finished before it, grouped
+  // spec 0036 (sales roles): the table opens on this quarter. `?older=1` is งานเก่า, the งาน finished before it, grouped
   // by the quarter they finished. A search reads every period and says which hits are outside the quarter.
   const thisQuarter = currentQuarter();
   const quarter = isSales ? quarterFromParams(searchParams, thisQuarter) : null;
@@ -847,7 +847,7 @@ export function TicketListPage({ user, showToast, viewSwitch = null }) {
     [isSales, baseDeals, weekFilter, weekMatches],
   );
 
-  // One table as before, or (spec 0035) one table per group: งานเก่า by the quarter each finished, a search by whether
+  // One table as before, or (spec 0036) one table per group: งานเก่า by the quarter each finished, a search by whether
   // the hit sits in the quarter on screen.
   const groups = useMemo(() => {
     if (olderView && byPeriod) {
@@ -869,7 +869,7 @@ export function TicketListPage({ user, showToast, viewSwitch = null }) {
 
   const hasActiveMoreFilters = Boolean(lifecycleFilter || flagFilter);
   const showMoreFilters = moreFiltersOpen;
-  // The sales roles keep phase, date range and movement behind ตัวกรอง too (spec 0035: almost no chips on the page).
+  // The sales roles keep phase, date range and movement behind ตัวกรอง too (spec 0036: almost no chips on the page).
   const activeMoreFiltersCount = (lifecycleFilter ? 1 : 0) + (flagFilter ? 1 : 0)
     + (isSales ? (phaseFilter ? 1 : 0) + (weekFilter ? 1 : 0) + (customRange ? 1 : 0) : 0);
   // <=720px the same markup is a fixed bottom sheet over a scrim (a real modal); above that it is

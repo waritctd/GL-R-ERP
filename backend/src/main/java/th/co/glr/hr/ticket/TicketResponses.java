@@ -5,7 +5,7 @@ import java.util.List;
 public final class TicketResponses {
     private TicketResponses() {}
 
-    /** {@code olderCount}: งาน in the caller's scope finished before the requested {@code period} (spec 0035); null
+    /** {@code olderCount}: งาน in the caller's scope finished before the requested {@code period} (spec 0036); null
      * when the request names no period. */
     public record TicketListResponse(List<TicketSummaryDto> tickets, int page, int size, int total, Integer olderCount) {}
     public record TicketDetailResponse(TicketDto ticket) {}

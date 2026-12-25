@@ -113,7 +113,7 @@ class TeamBoardScopeIntegrationTest extends AbstractDealQuotationSlice2Integrati
         assertThat(board.get("quietDays").asInt()).isEqualTo(14);
     }
 
-    // ── spec 0035: the finished date ─────────────────────────────────────────────
+    // ── spec 0036: the finished date ─────────────────────────────────────────────
 
     @Test
     void everyRowCarriesTheDateItFinished_theTaxInvoiceDateFirst() throws Exception {

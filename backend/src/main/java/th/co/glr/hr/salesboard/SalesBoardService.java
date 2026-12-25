@@ -168,7 +168,7 @@ public class SalesBoardService {
         return myWork(actor, null);
     }
 
-    /** The quarter slice a board request names (spec 0035), or null when it names none. 400 on a bad value. */
+    /** The quarter slice a board request names (spec 0036), or null when it names none. 400 on a bad value. */
     static th.co.glr.hr.ticket.FinishedRule.Period quarterOf(String quarter) {
         if (quarter == null || quarter.isBlank()) {
             return null;
@@ -191,7 +191,7 @@ public class SalesBoardService {
             : (int) rows.stream().filter(d -> d.finishedOn() != null && d.finishedOn().isBefore(slice.from())).count();
     }
 
-    /** @param quarter optional {@code YYYY-Qn} (spec 0035): narrows {@code board} to that quarter; ควรตามต่อ, the
+    /** @param quarter optional {@code YYYY-Qn} (spec 0036): narrows {@code board} to that quarter; ควรตามต่อ, the
      *                 visits and the cash are not narrowed. */
     public MyWork myWork(UserPrincipal actor, String quarter) {
         if (!MY_WORK_ROLES.contains(actor.role())) {
@@ -221,7 +221,7 @@ public class SalesBoardService {
     }
 
     /**
-     * @param quarter optional {@code YYYY-Qn} (spec 0035). When given, the per rep rows and the quiet list count only
+     * @param quarter optional {@code YYYY-Qn} (spec 0036). When given, the per rep rows and the quiet list count only
      *                that quarter's board rows (not finished, or finished inside it) and {@code quarterStats} is
      *                filled. The visits (this week) and the cash (this month) keep their own periods.
      */
@@ -277,7 +277,7 @@ public class SalesBoardService {
         return teamBoard(actor, null);
     }
 
-    /** @param quarter optional {@code YYYY-Qn} (spec 0035), as on {@link #myWork(UserPrincipal, String)}. */
+    /** @param quarter optional {@code YYYY-Qn} (spec 0036), as on {@link #myWork(UserPrincipal, String)}. */
     public SalesBoardDtos.TeamBoard teamBoard(UserPrincipal actor, String quarter) {
         if (!TEAM_ROLES.contains(actor.role())
             && !th.co.glr.hr.auth.OversightReader.is(actor, employees::canReadAllSales)) {

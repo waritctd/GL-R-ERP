@@ -105,7 +105,7 @@ function DealCard({ deal, showCode, showOwner }) {
  * (quotation, order, deposit, delivery), so each carries a tag saying what moves a deal in. Five columns on a desktop, three on
  * a tablet, one stacked column on a phone — never a horizontal page scroll. `showOwner` (sales_manager / ceo on
  * งานทั้งหมด) tags each card with its rep's first name; a rep looking at their own deals does not need it.
- * `columnLimit` (spec 0035) shows that many cards a column, then "ดูอีก n งาน" opens the rest of that column.
+ * `columnLimit` (spec 0036) shows that many cards a column, then "ดูอีก n งาน" opens the rest of that column.
  * `olderDelivered` ({ count, to }) is the line under ส่งของ · เก็บเงิน for the delivered งาน the quarter leaves out.
  */
 export function DealBoard({ deals, showOwner = false, columnLimit = null, olderDelivered = null }) {

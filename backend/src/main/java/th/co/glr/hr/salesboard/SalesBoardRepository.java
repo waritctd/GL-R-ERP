@@ -162,7 +162,7 @@ public class SalesBoardRepository {
 
     /**
      * Every rep's orders that finished from {@code from} up to (not including) {@code to}, for the team overview's
-     * quarter figures (spec 0035). Only for sales_manager/ceo, like {@link #activeDealsAllReps}. {@code lost} is true
+     * quarter figures (spec 0036). Only for sales_manager/ceo, like {@link #activeDealsAllReps}. {@code lost} is true
      * for a lost or cancelled order; the others ended delivered or closed.
      */
     public List<FinishedOrder> finishedAllReps(java.time.LocalDate from, java.time.LocalDate to) {

@@ -256,7 +256,7 @@ public class TicketRepository {
         return findSummaries(status, salesStage, createdByFilter, actorRole, page, movementFrom, movementTo, search, null);
     }
 
-    /** As above, plus the optional finished-date slice {@code period} (spec 0035, {@link FinishedRule.Period}). A null
+    /** As above, plus the optional finished-date slice {@code period} (spec 0036, {@link FinishedRule.Period}). A null
      * {@code page} serves every row. */
     public List<TicketSummaryDto> findSummaries(String status, String salesStage, Long createdByFilter,
                                                 String actorRole, PageRequest page,
@@ -329,7 +329,7 @@ public class TicketRepository {
     }
 
     /**
-     * How many orders in the caller's list scope finished before {@code before} (spec 0035), for the per-order list
+     * How many orders in the caller's list scope finished before {@code before} (spec 0036), for the per-order list
      * (no project fold): same owner and role scope as {@link #findSummaries}. The folded list counts its own rows.
      */
     public int countFinishedBefore(Long createdByFilter, String actorRole, LocalDate before) {

@@ -45,7 +45,7 @@ const COLUMNS = [['date', 'วันที่ส่งสินค้า'], ['cu
 // sized itself to each row's buttons and moved every column after it (rows with no button, imported rows).
 const GRID = 'grid-cols-[minmax(0,15fr)_minmax(0,19fr)_minmax(0,14fr)_minmax(0,19fr)_minmax(0,12fr)_minmax(0,21fr)]';
 const shortDate = (iso) => formatThaiDate(iso).replace(/ \d{4}$/, '');
-// spec 0035: the desk opens on what is not delivered, in these groups; delivered rows are one line, opened by quarter.
+// spec 0036: the desk opens on what is not delivered, in these groups; delivered rows are one line, opened by quarter.
 const QUEUE_GROUPS = [['LATE', 'เลยคิวส่ง'], ['WEEK', 'สัปดาห์นี้'], ['NEXT', 'ถัดไป'], ['NO_INVOICE', 'รอใบกำกับ']];
 /** The Sunday that ends the Monday to Sunday week of an ISO day. */
 function weekEnd(iso) {

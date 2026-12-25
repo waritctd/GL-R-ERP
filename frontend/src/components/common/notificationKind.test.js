@@ -5,7 +5,7 @@ const NOW = Date.parse('2026-12-20T05:00:00Z');
 const daysAgo = (n) => new Date(NOW - n * 86_400_000).toISOString();
 const notice = (over) => ({ id: 1, type: 'PAYMENT_RECEIVED', read: false, ticketId: null, ticketCode: null, createdAt: daysAgo(1), ...over });
 
-describe('notificationKind (spec 0035)', () => {
+describe('notificationKind (spec 0036)', () => {
   const items = [
     notice({ id: 1, type: 'PRICE_PROPOSED' }),
     notice({ id: 2, type: 'DISCOUNT_APPROVAL_REQUESTED', read: true, ticketId: 7, ticketCode: 'PR-TEST-0007' }),

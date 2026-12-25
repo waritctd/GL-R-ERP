@@ -3,7 +3,7 @@ import { Button } from './Button.jsx';
 import { Icon } from './Icon.jsx';
 
 /**
- * The shared quarter picker (spec 0035): one quarter back, the quarter's name ("Q4/69") with its months, one quarter
+ * The shared quarter picker (spec 0036): one quarter back, the quarter's name ("Q4/69") with its months, one quarter
  * forward. `value` and `onChange` speak "YYYY-Qn". It never steps past `max` (the current quarter unless told
  * otherwise) and has no whole year view. On a phone it fills the row and the buttons are 44px tap targets.
  */

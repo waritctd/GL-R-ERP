@@ -708,7 +708,7 @@ export const DEAL_QUOTATION_EMAIL_OPTIONS = [
   { value: 'none', label: 'ไม่มีอีเมล' },
 ];
 
-// 'quarter' (spec 0035) is the list's default: a quotation still being worked on shows whatever its date, a
+// 'quarter' (spec 0036) is the list's default: a quotation still being worked on shows whatever its date, a
 // finished one (approved, cancelled, replaced) only when dated in the current quarter.
 export const DEAL_QUOTATION_DEFAULT_PERIOD = 'quarter';
 const DEAL_QUOTATION_WORKING_STATUSES = new Set(['DRAFT', 'PENDING_APPROVAL']);

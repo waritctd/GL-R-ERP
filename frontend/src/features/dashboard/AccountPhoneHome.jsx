@@ -37,7 +37,7 @@ function BandRow({ label, caption, children }) {
 
 function Bell() {
   const navigate = useNavigate();
-  const unread = todoCount(useQuery(notificationsQueryOptions).data ?? []); // spec 0035: ต้องทำ only
+  const unread = todoCount(useQuery(notificationsQueryOptions).data ?? []); // spec 0036: ต้องทำ only
   return (
     <span className="relative flex-none">
       <Button type="button" variant="icon" aria-label={unread > 0 ? `แจ้งเตือน ${unread} รายการใหม่` : 'แจ้งเตือน'} className="border-0 bg-transparent text-primary" onClick={() => navigate('/notifications')}>

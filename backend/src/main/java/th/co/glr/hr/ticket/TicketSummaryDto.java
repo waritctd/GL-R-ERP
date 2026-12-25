@@ -239,7 +239,7 @@ public record TicketSummaryDto(
      */
     boolean noDeposit,
     /**
-     * The Asia/Bangkok date this งาน finished (spec 0035, {@link FinishedRule}): lost, cancelled, or delivered / closed
+     * The Asia/Bangkok date this งาน finished (spec 0036, {@link FinishedRule}): lost, cancelled, or delivered / closed
      * (its latest tax invoice date). Null while it is still work to do. Derived in the list and detail statement, never
      * stored. A date only, so {@link #withoutMoney()} keeps it.
      */
