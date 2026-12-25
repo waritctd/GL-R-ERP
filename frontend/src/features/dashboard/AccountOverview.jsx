@@ -86,7 +86,7 @@ export function AccountOverview({ user, employee, dashboardSummary, showToast })
   const overdueTickets = dealsReady ? allTickets.filter((t) => accountMoneyBucket(t) === 'overdue') : null;
   const depositTickets = dealsReady ? allTickets.filter((t) => accountMoneyBucket(t) === 'depositPending') : null;
   const earliestDue = overdueTickets?.length ? Math.min(...overdueTickets.map(dueTime)) : Infinity;
-  // The value is the server total; the list is capped and scoped, so it may not add up to it. Only claim
+  // The value is the server total; the list is scoped, so it may not add up to it. Only claim
   // a count when it does, otherwise point at the page that has them all.
   const listAddsUp = overdueTickets != null && overdue != null && Math.abs(moneySum(overdueTickets, owed) - Number(overdue)) < 0.005;
   let overdueCaption = '';

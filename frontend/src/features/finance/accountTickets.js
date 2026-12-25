@@ -11,6 +11,24 @@ export function dedupeById(...lists) {
   return [...seen.values()];
 }
 
+/** Every row of GET /api/tickets for `params`: the server caps a page at 500, so the rest is fetched one page at a
+ * time. Any failed or short page throws, so a partial list is never shown as complete. A job created between two
+ * requests shifts a row onto the next page, hence the dedupe. */
+export async function listAllTickets(params) {
+  const first = await api.tickets.list(params);
+  const pages = [first.tickets ?? []];
+  const size = first.size;
+  let total = first.total;
+  for (let page = 1; size > 0 && page * size < total; page += 1) {
+    const next = await api.tickets.list({ ...params, page, size });
+    total = next.total;
+    // Empty although the server still counts rows here: no message, so each screen shows its own load error.
+    if (!next.tickets?.length && page * size < total) throw new Error();
+    pages.push(next.tickets ?? []);
+  }
+  return dedupeById(...pages);
+}
+
 export function rowAmount(ticket) {
   const outstanding = Number(ticket.amountOutstanding ?? 0);
   return outstanding > 0 ? outstanding : Number(ticket.amountPayable ?? 0);
@@ -22,7 +40,7 @@ export function rowAmount(ticket) {
 export function useFinanceSearch(term) {
   const run = (stage) => ({
     queryKey: queryKeys.financeSearch(term, stage),
-    queryFn: () => api.tickets.list(stage ? { q: term, salesStage: stage } : { q: term }).then((r) => r.tickets ?? []),
+    queryFn: () => listAllTickets(stage ? { q: term, salesStage: stage } : { q: term }),
     enabled: term !== '',
   });
   const scopedQuery = useQuery(run(''));
@@ -35,15 +53,16 @@ export function useFinanceSearch(term) {
   };
 }
 
-/** The account role's scoped ticket list plus CLOSED_PAID deals (outside that scope today), toasting on a load error. */
+/** The account role's scoped ticket list plus CLOSED_PAID deals (outside that scope today), toasting on a load error.
+ * Its own query keys: these hold every page, the other screens' list keys hold the first page only. */
 export function useAccountTickets(showToast) {
   const scopedQuery = useQuery({
-    queryKey: queryKeys.ticketList(''),
-    queryFn: () => api.tickets.list({}).then((r) => r.tickets ?? []),
+    queryKey: queryKeys.accountTicketList(''),
+    queryFn: () => listAllTickets({}),
   });
   const closedPaidQuery = useQuery({
-    queryKey: queryKeys.ticketListBySalesStage('CLOSED_PAID'),
-    queryFn: () => api.tickets.list({ salesStage: 'CLOSED_PAID' }).then((r) => r.tickets ?? []),
+    queryKey: queryKeys.accountTicketList('CLOSED_PAID'),
+    queryFn: () => listAllTickets({ salesStage: 'CLOSED_PAID' }),
   });
 
   useEffect(() => {
