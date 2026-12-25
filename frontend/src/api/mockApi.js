@@ -11181,7 +11181,9 @@ function buildTicketActions(user, ticket) {
     // (['account','ceo']) -- it sets billing/due dates, it never records money.
     if (isMockMoneyRecorder(user) && (ticket.paymentStatus === 'DEPOSIT_NOTICE_ISSUED' || (ticket.paymentStatus === 'CUSTOMER_CONFIRMED' && !depositBypassesNotice(ticket)))) add('DEPOSIT_PAID', 'payment', 'รับมัดจำ');
     const paymentFields = derivePaymentFields(ticket);
-    if (isMockMoneyRecorder(user) && paymentFields.amountPayable > 0 && paymentFields.paymentStage !== 'FULLY_PAID') {
+    // TicketService#canRecordPayment: a paid-up deal offers it only while a slip still waits.
+    if (isMockMoneyRecorder(user) && paymentFields.amountPayable > 0 && (paymentFields.paymentStage !== 'FULLY_PAID'
+      || mockSlips.some((s) => s.ticketId === ticket.id && s.status === 'PENDING'))) {
       add('RECORD_PAYMENT', 'payment', 'บันทึกรับชำระเงิน', { requiredFields: ['kind', 'amount'] });
     }
     if (['account', 'ceo'].includes(user.role)) add('SET_BILLING', 'payment', 'ตั้งค่าการวางบิล', { requiredFields: ['dueDate'] });
