@@ -1,6 +1,6 @@
 import thaiLocations from '../data/thai-locations.json';
 import { formatThaiAddress } from '../features/locations/thaiAddress.js';
-import { isPastProcurement } from '../features/finance/moneyMilestone.js';
+import { isPastProcurement, PRE_PORTAL_POLICY_REASON } from '../features/finance/moneyMilestone.js';
 import { accountOwesStep } from '../features/tickets/accountActions.js';
 import { docBelongsToRound, MAX_UPLOAD_BYTES } from '../features/tickets/delivery/deliveryRound.js';
 import { runsImportSteps } from '../app/permissions.js';
@@ -5025,7 +5025,7 @@ function mockBecomePrePortal(ticket, deposit, receivedOn, user) {
   });
 }
 
-const MOCK_PRE_PORTAL_POLICY_REASON = 'งานที่เดินมาก่อนใช้ระบบ: มัดจำรับแล้วนอกระบบ';
+const MOCK_PRE_PORTAL_POLICY_REASON = PRE_PORTAL_POLICY_REASON;
 const MOCK_PRE_PORTAL_POLICY_NOTE = `deposit_policy → NOT_REQUIRED — ${MOCK_PRE_PORTAL_POLICY_REASON} · เดิม `;
 // TicketRepository#depositTakenOutsidePortal: the pre_portal mark, or NOT_REQUIRED with the pre-portal reason.
 const mockDepositTakenOutside = (t) => t?.prePortal === true
@@ -11544,6 +11544,7 @@ function buildFinanceDeal(raw, user, { readOnly = false } = {}) {
       amountPaid: s.amountPaid,
       amountOutstanding: payableInclVat == null ? null : moneyValue(Math.max(payableInclVat - Number(s.amountPaid ?? 0), 0)),
       amountVatBasis: 'INCLUDING_VAT',
+      depositTakenOutsidePortal: mockDepositTakenOutside(ticket),
       depositPolicy: s.depositPolicy, paymentStatus: s.paymentStatus, paymentStage: s.paymentStage,
       fulfillmentStatus: s.fulfillmentStatus,
       // The real server derives these from the quotation's terms + the delivery date. The mock has no delivery-based

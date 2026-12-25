@@ -331,7 +331,8 @@ public class FinanceDealService {
         var money = new FinanceDealDto.Money(s.amountPayable(), tickets.payableAmountExVat(ticketId), s.amountPaid(), s.amountOutstanding(),
             s.depositPolicy(), s.paymentStatus(), s.paymentStage(), s.fulfillmentStatus(),
             s.paymentDueDate(), s.paymentDueBasis(), s.paymentDueCreditDays(), s.overdue(),
-            s.closeConfirmedAt(), s.invoiceOnFile(), s.commissionRecorded(), FinanceDealDto.INCLUDING_VAT, payments);
+            s.closeConfirmedAt(), s.invoiceOnFile(), s.commissionRecorded(), FinanceDealDto.INCLUDING_VAT,
+            tickets.depositTakenOutsidePortal(ticketId), payments);
 
         var notices = depositNotices.findByTicket(ticketId);
         var invoices = remainingInvoices.findByTicket(ticketId);

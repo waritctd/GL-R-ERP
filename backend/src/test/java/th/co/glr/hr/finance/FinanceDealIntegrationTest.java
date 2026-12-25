@@ -6,6 +6,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import java.math.BigDecimal;
 import java.util.List;
 import org.junit.jupiter.api.Test;
+import th.co.glr.hr.ticket.TicketRepository;
+import th.co.glr.hr.ticket.DepositPolicy;
 import th.co.glr.hr.auth.UserPrincipal;
 import th.co.glr.hr.common.ApiException;
 import th.co.glr.hr.ticket.DealStage;
@@ -93,6 +95,10 @@ class FinanceDealIntegrationTest extends FinanceDealTestBase {
         assertThat(money.amountOutstanding()).isEqualByComparingTo("57000.00");
         assertThat(money.payments()).hasSize(1);
         assertThat(money.payments().get(0).kind()).isEqualTo("DEPOSIT");
+        assertThat(money.depositTakenOutsidePortal()).isFalse();
+        // The hand data move's mark: NOT_REQUIRED with the pre-portal reason.
+        tickets.updateDepositPolicy(ticketId, DepositPolicy.NOT_REQUIRED, TicketRepository.PRE_PORTAL_POLICY_REASON, accountUser.id());
+        assertThat(service.get(ticketId, accountUser).money().depositTakenOutsidePortal()).isTrue();
 
         assertThat(dto.documents().acceptedQuotation()).isNotNull();
         assertThat(dto.documents().acceptedQuotation().number()).isEqualTo("QT-FIN-0001");

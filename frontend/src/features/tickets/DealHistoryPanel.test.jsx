@@ -2,7 +2,7 @@ import React from 'react';
 import { cleanup, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 import { DealHistoryPanel } from './DealHistoryPanel.jsx';
-import { hasNoDeposit } from '../finance/moneyMilestone.js';
+import { depositOutsidePortalOf, hasNoDeposit, PRE_PORTAL_POLICY_REASON } from '../finance/moneyMilestone.js';
 
 globalThis.React = React;
 
@@ -19,11 +19,16 @@ describe('DealHistoryPanel', () => {
     ['WAIVED', [{ kind: 'DEPOSIT' }], 'BALANCE', 'ส่วนที่เหลือ'],
     ['CREDIT_CUSTOMER', undefined, 'BALANCE', 'ส่วนที่เหลือ'],
     ['CREDIT_CUSTOMER', [], 'DEPOSIT', 'มัดจำ'],
-  ])('a %s งาน with receipts %j words a %s entry as %s', (depositPolicy, payments, kind, word) => {
+    ['NOT_REQUIRED', [], 'BALANCE', 'ส่วนที่เหลือ', { order: { prePortal: true } }],
+    ['NOT_REQUIRED', [], 'BALANCE', 'ส่วนที่เหลือ', { order: { prePortal: false } }, `${PRE_PORTAL_POLICY_REASON} · เดิม REQUIRED`],
+    ['CREDIT_CUSTOMER', [], 'BALANCE', 'ส่วนที่เหลือ', null],
+  ])('a %s งาน with receipts %j words a %s entry as %s (rounds %j)', (depositPolicy, payments, kind, word, rounds = { order: { prePortal: false } }, depositPolicyReason = null) => {
     render(
       <DealHistoryPanel
         events={[{ id: 1, kind: 'PAYMENT_RECORDED', actorName: 'บัญชี', createdAt: '2026-09-01T03:00:00Z', message: `kind=${kind}, amount=1000, paid=1000, payable=2000` }]}
-        noDeposit={hasNoDeposit({ depositPolicy, payments })}
+        noDeposit={hasNoDeposit({
+          depositPolicy, payments, depositTakenOutsidePortal: depositOutsidePortalOf({ depositPolicy, depositPolicyReason }, rounds),
+        })}
       />,
     );
     expect(screen.getByText(new RegExp(`^${word} ฿`))).not.toBeNull();

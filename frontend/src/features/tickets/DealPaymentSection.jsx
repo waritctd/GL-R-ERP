@@ -28,7 +28,7 @@ import { isSalesOwner } from './dealOwnership.js';
 import { ReceiptSourceChip } from '../finance/ReceiptSourceChip.jsx';
 import { deliveryRoundsQueryOptions } from './delivery/deliveryRoundsQuery.js';
 import { SlipActions, unresolvedReturns, useSlips } from '../paymentSlips/PaymentSlips.jsx';
-import { hasNoDeposit, paymentKindLabel } from '../finance/moneyMilestone.js';
+import { depositOutsidePortalOf, hasNoDeposit, paymentKindLabel } from '../finance/moneyMilestone.js';
 import { ExpressDoneTick, NoticeAiLine } from './NoticeAi.jsx';
 
 /** `Date.parse`-safe timestamp, or `null`: an unparseable row sorts last rather than floating to the top as `NaN` would. */
@@ -271,7 +271,10 @@ export function DealPaymentSection({
   const roundSlip = (r) => slipForReceipt(receiptOfRound(r)) ?? newest((x) => x.sourceInvoiceNumber === r.invoice.number)
     ?? newest((x) => x.note === roundNote(r));
   const usedReceiptIds = new Set([depositReceipt?.receiptId, ...invoicedRounds.map((r) => receiptOfRound(r)?.receiptId)].filter(Boolean));
-  const noDeposit = hasNoDeposit({ depositPolicy: summary.depositPolicy, payments: paymentReceipts });
+  const noDeposit = hasNoDeposit({
+    depositPolicy: summary.depositPolicy, payments: paymentReceipts,
+    depositTakenOutsidePortal: depositOutsidePortalOf(summary, roundsQuery.data),
+  });
   const otherReceipts = paymentReceipts.filter((r) => !usedReceiptIds.has(r.receiptId));
   const roundNotes = new Set(invoicedRounds.map(roundNote));
   const rowSlipIds = new Set([slipForReceipt(depositReceipt), ...invoicedRounds.map(roundSlip), ...otherReceipts.map(slipForReceipt)]

@@ -342,11 +342,13 @@ describe('FinanceDealPage', () => {
     const receipt = (id, kind) => ({ id, kind, amount: 1000, receivedAt: '2026-09-01T03:00:00Z' });
     it.each([
       ['a no-deposit', 'CREDIT_CUSTOMER', ['BALANCE'], 'รับชำระค่าสินค้า', 'ค่าสินค้า'],
+      ['an outside-deposit', 'NOT_REQUIRED', ['BALANCE'], 'รับส่วนที่เหลือ', 'ส่วนที่เหลือ', true],
+      ['an outside-deposit unknown', 'NOT_REQUIRED', ['BALANCE'], 'รับส่วนที่เหลือ', 'ส่วนที่เหลือ', null],
       ['a deposit', 'REQUIRED', ['BALANCE'], 'รับส่วนที่เหลือ', 'ส่วนที่เหลือ'],
       ['a deposit-received', 'REQUIRED', ['DEPOSIT', 'BALANCE'], 'รับส่วนที่เหลือ', 'ส่วนที่เหลือ'],
       ['a bypass-policy, deposit-received', 'WAIVED', ['DEPOSIT', 'BALANCE'], 'รับส่วนที่เหลือ', 'ส่วนที่เหลือ'],
-    ])('names the BALANCE payment on %s งาน (%s, receipts %j): row %s, option %s', async (_, depositPolicy, kinds, rowTitle, option) => {
-      const deal = payDeal({}, { depositPolicy, payments: kinds.map((kind, i) => receipt(i + 1, kind)) });
+    ])('names the BALANCE payment on %s งาน (%s, receipts %j): row %s, option %s', async (_, depositPolicy, kinds, rowTitle, option, depositTakenOutsidePortal = false) => {
+      const deal = payDeal({}, { depositPolicy, depositTakenOutsidePortal, payments: kinds.map((kind, i) => receipt(i + 1, kind)) });
       const dialog = await openPaymentDialog(deal);
       expect(within(dialog).getByLabelText('ประเภท').querySelector('option[value="BALANCE"]').textContent).toBe(option);
       expect(screen.getByText(rowTitle)).not.toBeNull();
