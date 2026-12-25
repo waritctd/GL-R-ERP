@@ -13256,7 +13256,11 @@ export const api = {
           }),
         });
       }
-      return delay({ tickets });
+      // Mirrors PageRequest's 500 cap with `page` and `total`, so a client that pages can be exercised. A smaller `size`
+      // is not applied here.
+      const page = Math.max(0, Number(params.page) || 0);
+      const size = 500;
+      return delay({ tickets: tickets.slice(page * size, (page + 1) * size), page, size, total: tickets.length });
     },
 
     async get(id) {

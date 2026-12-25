@@ -114,13 +114,13 @@ export const queryKeys = {
   // Deal list with the movement range (inclusive Bangkok days): rows carry stageChangedInRange / activityInRange.
   // `fold` = 'project': the one-row-per-project list (server-side ProjectFold); a different cache entry from the per-order one.
   ticketListByRange: (from, to, fold) => (fold ? ['tickets', 'list', 'range', from, to, fold] : ['tickets', 'list', 'range', from, to]),
-  // Account role-scoped views: the CLOSED_PAID picker AccountOverview/ AccountFinancePage/CommissionPage's
-  // createFromDeal flow all use — same `salesStage` query param, distinct key from the plain ticketList above.
   // Top-bar search results (GET /api/tickets?q=); under 'tickets' so a deal change refreshes them.
   ticketSearch: (q) => ['tickets', 'search', q],
   // The งานการเงิน page's search: `stage` is '' for the account-scoped list, 'CLOSED_PAID' for the second list the page unions in.
   financeSearch: (q, stage) => ['tickets', 'list', 'finance-search', q, stage ?? ''],
-  ticketListBySalesStage: (salesStage) => ['tickets', 'list', 'salesStage', salesStage ?? ''],
+  // AccountOverview and AccountFinancePage: every page of the list, so never shared with ticketList's first page.
+  // `salesStage` is '' for the role-scoped list, 'CLOSED_PAID' for the second list those screens union in.
+  accountTicketList: (salesStage) => ['tickets', 'list', 'account', salesStage ?? ''],
   // Coerced to Number: TicketDetailPage reaches this id via useParams() (a STRING), while
   // ImportFulfilmentPage/DealFulfilmentPanel pass the ticket's own numeric `id`/`ticketId`.
   // ['tickets','detail','7'] and ['tickets','detail',7] are DIFFERENT cache keys to react-query,
