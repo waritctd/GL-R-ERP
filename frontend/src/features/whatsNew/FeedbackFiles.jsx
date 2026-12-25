@@ -68,11 +68,14 @@ function useObjectUrl(blob) {
 const TILE = 'grid flex-none place-items-center overflow-hidden rounded-md border border-border bg-info-bg text-info';
 const fileIcon = (mimeType) => <Icon name={isPdf(mimeType) ? 'fileText' : 'image'} aria-hidden="true" />;
 
-/** The stored photo itself, fetched only while this is mounted: unmounting drops it from the cache at once. */
+/**
+ * The stored photo itself, fetched only while this is mounted. It is dropped from the cache a minute after it
+ * leaves the screen, so scrolling up and down a list does not fetch the same photo again and again.
+ */
 function StoredImage({ file }) {
   const { data } = useQuery({
     queryKey: queryKeys.feedbackFile(file.id), queryFn: () => api.feedback.fileBlob(file.id),
-    staleTime: Infinity, gcTime: 0, retry: false,
+    staleTime: Infinity, gcTime: 60_000, retry: false,
   });
   const url = useObjectUrl(data);
   return url ? <img src={url} alt="" className="size-full object-cover" /> : fileIcon(file.mimeType);
@@ -113,10 +116,11 @@ const SUB = 'block text-xs text-text-muted';
 const LIST = 'm-0 list-none rounded-lg border border-border bg-surface p-0';
 
 /**
- * Files picked in the form, before sending. `sending` is `{ done, total }` while the files upload one by one:
- * each row then shows แนบแล้ว, กำลังแนบ or รอคิว in place of its remove button.
+ * Files picked in the form, before sending. `locked` is true from the tap on send: the files are already on
+ * their way, so a row can no longer be removed. `sending` is `{ done, total }` once the text is saved and the files
+ * upload one by one: each row then shows แนบแล้ว, กำลังแนบ or รอคิว.
  */
-export function PickedFileRows({ items, onRemove, sending }) {
+export function PickedFileRows({ items, onRemove, locked, sending }) {
   if (items.length === 0) return null;
   return (
     <ul aria-label="ไฟล์ที่เลือก" className={LIST}>
@@ -131,9 +135,9 @@ export function PickedFileRows({ items, onRemove, sending }) {
                 : formatFileSize(item.file.size)}
             </span>
           </span>
-          {sending ? (
+          {locked || sending ? (
             <span className="flex-none pr-3 text-xs font-bold text-text-muted">
-              {index < sending.done ? 'แนบแล้ว' : index === sending.done ? 'กำลังแนบ' : 'รอคิว'}
+              {!sending || index > sending.done ? 'รอคิว' : index < sending.done ? 'แนบแล้ว' : 'กำลังแนบ'}
             </span>
           ) : (
             <Button variant="icon" className="flex-none border-transparent" aria-label={`ลบ ${item.file.name}`}

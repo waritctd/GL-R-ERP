@@ -55,12 +55,15 @@ function MyFiles({ item, user, showToast }) {
   const add = useMutation({
     mutationFn: async (picked) => {
       const { accepted, rejected } = await prepareFiles(picked, MAX_FILES - files.length);
-      for (const { file } of accepted) {
+      for (let index = 0; index < accepted.length; index += 1) {
         try {
-          await api.feedback.addFile(item.id, file);
+          await api.feedback.addFile(item.id, accepted[index].file);
         } catch (error) {
-          rejected.push({ name: file.name, reason: error.message });
-          if (error.status === 409 || error.status === 401) break;
+          // A 409 or 401 stops the loop: nothing after it can pass, so the rest are listed with the same reason.
+          const stop = error.status === 409 || error.status === 401;
+          (stop ? accepted.slice(index) : [accepted[index]])
+            .forEach(({ file }) => rejected.push({ name: file.name, reason: error.message }));
+          if (stop) break;
         }
       }
       return rejected;
@@ -300,7 +303,7 @@ export function FeedbackTab({ user, showToast }) {
         </fieldset>
         <div className="grid min-w-0 gap-2">
           <span className="text-sm font-bold text-text-secondary">รูปหรือไฟล์ประกอบ (ไม่บังคับ)</span>
-          <PickedFileRows items={picked} sending={sending}
+          <PickedFileRows items={picked} locked={submit.isPending} sending={sending}
             onRemove={(key) => setPicked((current) => current.filter((entry) => entry.key !== key))} />
           <FileProblems problems={problems} />
           {submit.isPending ? null : <AddFilesButton count={picked.length} busy={preparing} onPick={pickFiles} />}
