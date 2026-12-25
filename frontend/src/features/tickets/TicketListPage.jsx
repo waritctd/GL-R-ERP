@@ -11,6 +11,7 @@ import { DataTable } from '../../components/common/DataTable.jsx';
 import { Icon } from '../../components/common/Icon.jsx';
 import { FilterBar } from '../../components/common/Layout.jsx';
 import { PageHeader } from '../../components/common/PageHeader.jsx';
+import { QuarterStepper } from '../../components/common/QuarterStepper.jsx';
 import { WorklistFilters } from '../../components/common/WorklistFilters.jsx';
 import { useIsMobile } from '../../hooks/useIsMobile.js';
 import { SalesTabs } from '../sales/SalesTabs.jsx';
@@ -38,6 +39,10 @@ import {
 } from './stageCatalog.js';
 import { routeName } from './stageMeta.js';
 import { TicketCreateModal } from './TicketCreateModal.jsx';
+import {
+  currentQuarter, finishedAgainst, groupByFinishedQuarter, quarterLabel, quarterMonths,
+} from '../../utils/quarter.js';
+import { quarterFromParams } from './allDealsView.js';
 
 // Same selector Modal.jsx traps on — kept identical so the two overlay surfaces agree on what "focusable"
 // means.
@@ -247,7 +252,7 @@ function groupDealsForPipeline(deals, catalog) {
  * "ภาพรวมทีม": the live-pipeline replacement for the weekly report, computed off the same deal
  * list the table below renders.
  */
-function TeamPipelineSummary({ groups, quietDays }) {
+function TeamPipelineSummary({ groups, quietDays, period = null }) {
   const items = [
     { key: 'won', label: 'ยอดที่สั่งซื้อแล้ว', tone: 'success', group: groups.won },
     { key: 'expected', label: 'ยอดคาดหวัง', tone: 'info', group: groups.expected },
@@ -256,7 +261,7 @@ function TeamPipelineSummary({ groups, quietDays }) {
   return (
     <section className="ticket-pipeline-summary" aria-labelledby="ticket-pipeline-title">
       <div className="ticket-pipeline-heading">
-        <h2 id="ticket-pipeline-title">ภาพรวมทีม</h2>
+        <h2 id="ticket-pipeline-title">{period ? `ภาพรวมทีม · ${period}` : 'ภาพรวมทีม'}</h2>
         {groups.staleActiveCount > 0 ? (
           <StatusBadge tone="warning">
             <Icon name="clock" size={12} /> {groups.staleActiveCount} งานเงียบ
@@ -549,7 +554,8 @@ function SalesDealCard({ deal, catalog, showOwner = false, onOpen }) {
   );
 }
 
-function buildSalesColumns({ role, catalog }) {
+/** `finished` (งานเก่า): the last column is the day the งาน finished, since a finished งาน has no next follow-up. */
+function buildSalesColumns({ role, catalog, finished = false }) {
   const base = buildDealColumns({ role, isManagerView: false, catalog });
   const [customer, owner, stage] = base;
   return [
@@ -575,7 +581,13 @@ function buildSalesColumns({ role, catalog }) {
       sortAccessor: (deal) => lastMovementIso(deal) ?? '',
       render: (deal) => <ActivityCell deal={deal} />,
     },
-    {
+    finished ? {
+      key: 'finished',
+      header: 'จบเมื่อ',
+      sortable: true,
+      sortAccessor: (deal) => deal.finishedOn ?? '',
+      render: (deal) => <span className="text-sm tabular-nums text-text">{deal.finishedOn ? formatThaiDate(deal.finishedOn) : '-'}</span>,
+    } : {
       key: 'next',
       header: 'นัดติดตามถัดไป',
       sortable: true,
@@ -665,6 +677,12 @@ export function TicketListPage({ user, showToast, viewSwitch = null }) {
   const hasWorklistDistinction = WORKLIST_ROLES.has(user.role);
   const inboxOnly = hasWorklistDistinction && searchParams.get('inbox') !== '0';
   const searchText = searchParams.get('q') ?? '';
+  // spec 0035 (sales roles): the table opens on this quarter. `?older=1` is งานเก่า, the งาน finished before it, grouped
+  // by the quarter they finished. A search reads every period and says which hits are outside the quarter.
+  const thisQuarter = currentQuarter();
+  const quarter = isSales ? quarterFromParams(searchParams, thisQuarter) : null;
+  const olderView = isSales && searchParams.get('older') === '1';
+  const searching = isSales && searchText.trim() !== '';
   // Manager live pipeline, sales_manager/ceo only.
   const isManagerView = MANAGER_PIPELINE_ROLES.has(user.role);
   const [creating, setCreating] = useState(false);
@@ -703,18 +721,39 @@ export function TicketListPage({ user, showToast, viewSwitch = null }) {
     staleTime: 60_000,
   });
   const quietDays = teamOverviewQuery.data?.quietDays ?? null;
+  // A period entry holds { tickets, olderCount }; the every-period entry (a search, and the other roles) is the plain
+  // array other screens share. See queryKeys.ticketListByRange.
+  // A movement filter (a week chip or a custom date range, e.g. the dashboard's ทีมขยับ links) also reads every period:
+  // what moved in those days is the question, whenever the งาน finished.
+  const customRange = isSales && Boolean(fromParam || toParam);
+  const byMovement = isSales && (Boolean(weekFilter) || customRange);
+  const periodScope = olderView ? 'older' : undefined;
+  const byPeriod = isSales && !searching && !byMovement;
   const ticketsQuery = useQuery({
-    queryKey: isSales ? queryKeys.ticketListByRange(range.from, range.to, 'project') : queryKeys.ticketList(''),
+    queryKey: !isSales ? queryKeys.ticketList('')
+      : byPeriod ? queryKeys.ticketListByRange(range.from, range.to, 'project', quarter, periodScope)
+        : queryKeys.ticketListByRange(range.from, range.to, 'project'),
     // The project list is served whole; the per-order one (import, account) is paged by the server.
-    queryFn: () => (isSales
-      ? api.tickets.list({ movementFrom: range.from, movementTo: range.to, fold: 'project' }).then((response) => response.tickets || [])
-      : listAllTickets({})),
-    // keep the previous rows on screen while a shifted range loads
+    queryFn: () => (!isSales ? listAllTickets({}) : api.tickets.list({
+      movementFrom: range.from, movementTo: range.to, fold: 'project', ...(byPeriod ? { period: quarter, periodScope } : {}),
+    }).then((response) => (byPeriod
+      ? { tickets: response.tickets || [], olderCount: response.olderCount ?? null }
+      : response.tickets || []))),
+    // keep the previous rows on screen while a shifted range or quarter loads
     placeholderData: isSales ? keepPreviousData : undefined,
   });
+  // The งานเก่า link's count: the last one a period read gave, kept while a search reads every period.
+  const [olderCount, setOlderCount] = useState(null);
+  const servedOlderCount = Array.isArray(ticketsQuery.data) ? undefined : ticketsQuery.data?.olderCount;
+  useEffect(() => {
+    if (servedOlderCount != null) setOlderCount(servedOlderCount);
+  }, [servedOlderCount]);
   // sales / sales_manager / ceo read ONE ROW PER PROJECT (server-side fold, so every count, total and filter below is
   // computed from project rows); import and account keep one row per order.
-  const allDeals = useMemo(() => ticketsQuery.data ?? [], [ticketsQuery.data]);
+  const allDeals = useMemo(
+    () => (Array.isArray(ticketsQuery.data) ? ticketsQuery.data : ticketsQuery.data?.tickets ?? []),
+    [ticketsQuery.data],
+  );
   const loading = ticketsQuery.isLoading;
   const refreshing = ticketsQuery.isFetching && !ticketsQuery.isLoading;
   const openDeal = useCallback((deal) => {
@@ -808,9 +847,31 @@ export function TicketListPage({ user, showToast, viewSwitch = null }) {
     [isSales, baseDeals, weekFilter, weekMatches],
   );
 
+  // One table as before, or (spec 0035) one table per group: งานเก่า by the quarter each finished, a search by whether
+  // the hit sits in the quarter on screen.
+  const groups = useMemo(() => {
+    if (olderView && byPeriod) {
+      return groupByFinishedQuarter(deals).map(({ quarter: q, rows }) => ({
+        key: q, rows, title: `${quarterLabel(q)} · ${quarterMonths(q)}`,
+        detail: `${rows.length} งาน · ${formatMoney(sumAmount(rows))}`,
+      }));
+    }
+    if (searching) {
+      const inside = deals.filter((d) => finishedAgainst(d.finishedOn, quarter) === 'in');
+      const outside = deals.filter((d) => finishedAgainst(d.finishedOn, quarter) !== 'in');
+      return [
+        { key: 'in', rows: inside, title: `ใน ${quarterLabel(quarter)}`, detail: `${inside.length} งาน` },
+        { key: 'out', rows: outside, title: `นอก ${quarterLabel(quarter)}`, detail: `${outside.length} งาน · แสดงเพราะตรงกับคำค้นหา`, finished: true },
+      ].filter((g) => g.rows.length > 0);
+    }
+    return null;
+  }, [byPeriod, deals, olderView, quarter, searching]);
+
   const hasActiveMoreFilters = Boolean(lifecycleFilter || flagFilter);
   const showMoreFilters = moreFiltersOpen;
-  const activeMoreFiltersCount = (lifecycleFilter ? 1 : 0) + (flagFilter ? 1 : 0);
+  // The sales roles keep phase, date range and movement behind ตัวกรอง too (spec 0035: almost no chips on the page).
+  const activeMoreFiltersCount = (lifecycleFilter ? 1 : 0) + (flagFilter ? 1 : 0)
+    + (isSales ? (phaseFilter ? 1 : 0) + (weekFilter ? 1 : 0) + (customRange ? 1 : 0) : 0);
   // <=720px the same markup is a fixed bottom sheet over a scrim (a real modal); above that it is
   // an inline disclosure panel with the scrim hidden (styles.css: .ticket-filter-backdrop). Modal
   // semantics are breakpoint-scoped: Escape closes at any width, but the focus trap, initial focus
@@ -834,13 +895,14 @@ export function TicketListPage({ user, showToast, viewSwitch = null }) {
   ].filter(Boolean).length;
   const activeFilters = useMemo(() => {
     const filters = [];
-    if (searchText.trim()) filters.push('ค้นหาในรายการ');
+    if (searchText.trim()) filters.push(isSales ? 'ค้นหาทุกช่วงเวลา' : 'ค้นหาในรายการ');
     if (phaseFilter) {
       if (stageCatalog.phases.includes(Number(phaseFilter))) {
         filters.push(`เฟส ${phaseFilter}: ${phaseName(Number(phaseFilter))}`);
       }
     }
     if (weekFilter) filters.push(`ช่วงวันที่: ${WEEK_CHIPS.find((c) => c.key === weekFilter)?.label ?? weekFilter}`);
+    if (customRange) filters.push(`ความเคลื่อนไหว ${formatThaiDate(range.from)} – ${formatThaiDate(range.to)}`);
     if (lifecycleFilter) filters.push(`สถานะงาน: ${dealLifecycleLabel(lifecycleFilter).label}`);
     if (flagFilter) {
       const flag = FLAG_FILTERS.find((item) => item.value === flagFilter);
@@ -848,7 +910,7 @@ export function TicketListPage({ user, showToast, viewSwitch = null }) {
     }
     if (hasWorklistDistinction && searchParams.get('inbox') === '0') filters.push('ขอบเขต: ทั้งหมด');
     return filters;
-  }, [flagFilter, hasWorklistDistinction, lifecycleFilter, phaseFilter, searchParams, searchText, stageCatalog, weekFilter]);
+  }, [customRange, flagFilter, hasWorklistDistinction, isSales, lifecycleFilter, phaseFilter, range, searchParams, searchText, stageCatalog, weekFilter]);
 
   // Phase chips, WorklistFilters-driven. The "all" chip is named after its action ("ทั้งหมด"),
   // since clicking it clears the phase filter and lists every deal including
@@ -881,9 +943,13 @@ export function TicketListPage({ user, showToast, viewSwitch = null }) {
     ? WEEK_CHIPS.map((c) => ({ ...c, count: weekCounts[c.key] })) : null), [weekCounts]);
 
   const tableColumns = useMemo(
-    () => (isSales ? buildSalesColumns({ role: user.role, catalog: stageCatalog })
+    () => (isSales ? buildSalesColumns({ role: user.role, catalog: stageCatalog, finished: olderView && byPeriod })
       : buildDealColumns({ role: user.role, isManagerView, catalog: stageCatalog })),
-    [isSales, isManagerView, stageCatalog, user.role],
+    [byPeriod, isSales, isManagerView, olderView, stageCatalog, user.role],
+  );
+  const finishedColumns = useMemo(
+    () => (isSales ? buildSalesColumns({ role: user.role, catalog: stageCatalog, finished: true }) : null),
+    [isSales, stageCatalog, user.role],
   );
 
   const emptyDescription = useMemo(() => {
@@ -1016,6 +1082,53 @@ export function TicketListPage({ user, showToast, viewSwitch = null }) {
     await createMutation.mutateAsync(payload);
   }
 
+  // One DataTable for a set of rows: the whole list, or one group of it.
+  const renderTable = (rows, columns, grouped = false) => (
+      <DataTable
+        columns={columns}
+        rows={rows}
+        getRowKey={(deal) => deal.id}
+        gridClassName={isSales ? (showOwnerCol ? OWNER_GRID : SALES_GRID) : 'ticket-worklist-table'}
+        // No repeated `เปิด ›` column: the row's onClick is a mouse-only convenience for opening
+        // the deal. The identity cell's own `<Link to={`/tickets/${deal.id}`}>` above is the
+        // keyboard/assistive-tech affordance, since a `<tr role="button">` would prune every other
+        // cell (customer name, ผู้ดูแล, stage badge, "ขั้นตอน N/14") from the accessibility tree.
+        // Mobile cards come from `mobileCard` below, separate from `columns`, and carry their own
+        // `DealOpenButton`.
+        onRowClick={openDeal}
+        // `allDeals` is the whole role-scoped population before the phase/lifecycle/flag/inbox/search
+        // filters; it gives the "filtered out of how many" denominator. DataTable appends the
+        // clause only when it differs from what matched.
+        unfilteredTotal={grouped ? undefined : allDeals.length}
+        pageSize={grouped ? 10 : 20}
+        hideSinglePage={grouped}
+        footerRow={isSales ? ({ rows }) => (
+          <tr className={`${showOwnerCol ? OWNER_GRID : SALES_GRID} data-row`} data-testid="deal-list-footer">
+            <td className="text-sm font-extrabold">รวม {rows.length} รายการ</td>
+            {showOwnerCol ? <td /> : null}
+            <td />
+            <td className="text-right text-sm font-extrabold tabular-nums">{formatMoney(sumAmount(rows))}</td>
+            <td />
+            <td />
+          </tr>
+        ) : undefined}
+        mobileCard={(deal) => (
+          isSales ? <SalesDealCard deal={deal} catalog={stageCatalog} showOwner={showOwnerCol} onOpen={openDeal} /> : user.role === 'account'
+            ? <MoneyWorklistCard deal={deal} onOpen={openDeal} />
+            : <DealCard deal={deal} catalog={stageCatalog} reason={worklistReason(user.role, deal, stageCatalog)} showTracking={isManagerView} onOpen={openDeal} />
+        )}
+        initialSort={{ key: 'date', dir: 'desc' }}
+        loading={loading}
+        error={ticketsQuery.error}
+        onRetry={() => ticketsQuery.refetch()}
+        emptyState={{
+          icon: 'fileText',
+          title: activeFilterCount > 0 ? 'ไม่พบงานที่ตรงกับตัวกรอง' : 'ไม่มีงาน',
+          description: emptyDescription,
+        }}
+      />
+  );
+
   // The modal sheet is portalled to <body> so the page root itself can be marked inert while it is open — an
   // ancestor cannot inert its own overlay. On desktop the sheet must stay in the page's normal flow (it is a
   // `.page-stack` child), so it renders in place there.
@@ -1085,48 +1198,51 @@ export function TicketListPage({ user, showToast, viewSwitch = null }) {
           />
         ) : null}
 
-        <WorklistFilters
-          ariaLabel="ตัวกรองเฟสของงาน"
-          items={phaseChipItems}
-          activeKey={phaseFilter}
-          onSelect={selectPhase}
-        />
-
-        {isSales ? (
-          <>
-            <div className="flex flex-wrap items-center gap-2" role="group" aria-label="ช่วงวันที่">
-              <span className="shrink-0 text-2xs font-extrabold text-text-muted">ช่วงวันที่</span>
-              <Button variant="icon" type="button" aria-label="เลื่อนช่วงวันที่ย้อนหลัง 1 วัน" title="เลื่อนช่วงวันที่ย้อนหลัง 1 วัน" onClick={() => shiftBy(-1)}>
-                <Icon name="chevronLeft" size={16} />
-              </Button>
-              <div className="w-44 shrink-0"><ThaiDateInput key={range.from} className="text-base" aria-label="ตั้งแต่วันที่" value={range.from} onChange={(e) => setRange('from', e.target.value)} /></div>
-              <span aria-hidden="true">–</span>
-              <div className="w-44 shrink-0"><ThaiDateInput key={range.to} className="text-base" aria-label="ถึงวันที่" value={range.to} onChange={(e) => setRange('to', e.target.value)} /></div>
-              <Button variant="icon" type="button" aria-label="เลื่อนช่วงวันที่ไปข้างหน้า 1 วัน" title="เลื่อนช่วงวันที่ไปข้างหน้า 1 วัน" onClick={() => shiftBy(1)}>
-                <Icon name="chevronRight" size={16} />
-              </Button>
-              <Button variant="text" type="button" size="sm" className="mobile:min-h-[44px]" onClick={resetRange}>7 วันล่าสุด</Button>
-            </div>
-            {ownerParam ? (
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  className="ticket-filter-chip is-active"
-                  aria-label={`ผู้ดูแล: ${ownerName} (ล้างตัวกรอง)`}
-                  onClick={() => updateParam('owner', '')}
-                >
-                  <span>ผู้ดูแล: {ownerName}</span>
-                  <Icon name="close" size={12} />
+        {isSales && byMovement && !searching ? (
+          <p className="m-0 text-sm text-text-muted">กำลังกรองตามความเคลื่อนไหว · แสดงงานทุกช่วงเวลา</p>
+        ) : isSales ? (
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+            <QuarterStepper value={quarter} onChange={(next) => updateParam('quarter', next === thisQuarter ? '' : next)} />
+            {olderView && byPeriod ? (
+              <>
+                <b className="text-sm font-extrabold text-text">{`งานเก่า · จบก่อน ${quarterLabel(quarter)}`}</b>
+                <button type="button" className="ticket-filter-chip" onClick={() => updateParam('older', '')}>
+                  <Icon name="chevronLeft" size={12} />
+                  <span>{quarter === thisQuarter ? 'กลับไตรมาสนี้' : `กลับ ${quarterLabel(quarter)}`}</span>
                 </button>
-              </div>
+              </>
+            ) : olderCount > 0 ? (
+              <button type="button" className="ticket-filter-chip" onClick={() => updateParam('older', '1')}>
+                <span className="tabular-nums">{`งานเก่า ${olderCount} งาน`}</span>
+                <Icon name="chevronRight" size={12} />
+              </button>
             ) : null}
-            <WorklistFilters
-              ariaLabel="ตัวกรองความเคลื่อนไหว"
-              items={weekChipItems}
-              activeKey={weekFilter}
-              onSelect={(key) => updateParam('week', key)}
-            />
-          </>
+            <span className="text-xs text-text-muted">
+              {searching ? 'กำลังค้นหาทุกช่วงเวลา'
+                : olderView ? 'งานเก่ากลับมาเองเมื่อมีความเคลื่อนไหว · ค้นหาเจอได้เสมอ' : 'งานที่ยังไม่จบจะแสดงเสมอ แม้เริ่มก่อนไตรมาสนี้'}
+            </span>
+          </div>
+        ) : (
+          <WorklistFilters
+            ariaLabel="ตัวกรองเฟสของงาน"
+            items={phaseChipItems}
+            activeKey={phaseFilter}
+            onSelect={selectPhase}
+          />
+        )}
+
+        {isSales && ownerParam ? (
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              className="ticket-filter-chip is-active"
+              aria-label={`ผู้ดูแล: ${ownerName} (ล้างตัวกรอง)`}
+              onClick={() => updateParam('owner', '')}
+            >
+              <span>ผู้ดูแล: {ownerName}</span>
+              <Icon name="close" size={12} />
+            </button>
+          </div>
         ) : null}
 
         {/* Spacing/reflow live here as utilities, not in styles.css: index.css orders
@@ -1142,7 +1258,7 @@ export function TicketListPage({ user, showToast, viewSwitch = null }) {
             <input
               type="search"
               value={searchText}
-              placeholder="ค้นหาเลขที่ / บริษัท / โครงการ / ผู้ดูแล"
+              placeholder={isSales ? 'ค้นทุกช่วงเวลา: เลขที่ / บริษัท / โครงการ' : 'ค้นหาเลขที่ / บริษัท / โครงการ / ผู้ดูแล'}
               onChange={(event) => updateParam('q', event.target.value)}
               aria-label="ค้นหางาน"
             />
@@ -1211,6 +1327,39 @@ export function TicketListPage({ user, showToast, viewSwitch = null }) {
                 <Icon name="close" size={16} />
               </Button>
             </div>
+            {isSales ? (
+              <div className="grid gap-2">
+                <WorklistFilters
+                  ariaLabel="ตัวกรองเฟสของงาน"
+                  items={phaseChipItems}
+                  activeKey={phaseFilter}
+                  onSelect={selectPhase}
+                />
+              </div>
+            ) : null}
+        {isSales ? (
+          <>
+            <div className="flex flex-wrap items-center gap-2" role="group" aria-label="ช่วงวันที่">
+              <span className="shrink-0 text-2xs font-extrabold text-text-muted">ช่วงวันที่</span>
+              <Button variant="icon" type="button" aria-label="เลื่อนช่วงวันที่ย้อนหลัง 1 วัน" title="เลื่อนช่วงวันที่ย้อนหลัง 1 วัน" onClick={() => shiftBy(-1)}>
+                <Icon name="chevronLeft" size={16} />
+              </Button>
+              <div className="w-44 shrink-0"><ThaiDateInput key={range.from} className="text-base" aria-label="ตั้งแต่วันที่" value={range.from} onChange={(e) => setRange('from', e.target.value)} /></div>
+              <span aria-hidden="true">–</span>
+              <div className="w-44 shrink-0"><ThaiDateInput key={range.to} className="text-base" aria-label="ถึงวันที่" value={range.to} onChange={(e) => setRange('to', e.target.value)} /></div>
+              <Button variant="icon" type="button" aria-label="เลื่อนช่วงวันที่ไปข้างหน้า 1 วัน" title="เลื่อนช่วงวันที่ไปข้างหน้า 1 วัน" onClick={() => shiftBy(1)}>
+                <Icon name="chevronRight" size={16} />
+              </Button>
+              <Button variant="text" type="button" size="sm" className="mobile:min-h-[44px]" onClick={resetRange}>7 วันล่าสุด</Button>
+            </div>
+            <WorklistFilters
+              ariaLabel="ตัวกรองความเคลื่อนไหว"
+              items={weekChipItems}
+              activeKey={weekFilter}
+              onSelect={(key) => updateParam('week', key)}
+            />
+          </>
+        ) : null}
             <div className="ticket-filter-group">
               <span>สถานะงาน</span>
               {LIFECYCLE_FILTERS.map((item) => {
@@ -1251,50 +1400,20 @@ export function TicketListPage({ user, showToast, viewSwitch = null }) {
         </>,
       ) : null}
 
-      <DataTable
-        columns={tableColumns}
-        rows={deals}
-        getRowKey={(deal) => deal.id}
-        gridClassName={isSales ? (showOwnerCol ? OWNER_GRID : SALES_GRID) : 'ticket-worklist-table'}
-        // No repeated `เปิด ›` column: the row's onClick is a mouse-only convenience for opening
-        // the deal. The identity cell's own `<Link to={`/tickets/${deal.id}`}>` above is the
-        // keyboard/assistive-tech affordance, since a `<tr role="button">` would prune every other
-        // cell (customer name, ผู้ดูแล, stage badge, "ขั้นตอน N/14") from the accessibility tree.
-        // Mobile cards come from `mobileCard` below, separate from `columns`, and carry their own
-        // `DealOpenButton`.
-        onRowClick={openDeal}
-        // `allDeals` is the whole role-scoped population before the phase/lifecycle/flag/inbox/search
-        // filters; it gives the "filtered out of how many" denominator. DataTable appends the
-        // clause only when it differs from what matched.
-        unfilteredTotal={allDeals.length}
-        footerRow={isSales ? ({ rows }) => (
-          <tr className={`${showOwnerCol ? OWNER_GRID : SALES_GRID} data-row`} data-testid="deal-list-footer">
-            <td className="text-sm font-extrabold">รวม {rows.length} รายการ</td>
-            {showOwnerCol ? <td /> : null}
-            <td />
-            <td className="text-right text-sm font-extrabold tabular-nums">{formatMoney(sumAmount(rows))}</td>
-            <td />
-            <td />
-          </tr>
-        ) : undefined}
-        mobileCard={(deal) => (
-          isSales ? <SalesDealCard deal={deal} catalog={stageCatalog} showOwner={showOwnerCol} onOpen={openDeal} /> : user.role === 'account'
-            ? <MoneyWorklistCard deal={deal} onOpen={openDeal} />
-            : <DealCard deal={deal} catalog={stageCatalog} reason={worklistReason(user.role, deal, stageCatalog)} showTracking={isManagerView} onOpen={openDeal} />
-        )}
-        initialSort={{ key: 'date', dir: 'desc' }}
-        loading={loading}
-        error={ticketsQuery.error}
-        onRetry={() => ticketsQuery.refetch()}
-        emptyState={{
-          icon: 'fileText',
-          title: activeFilterCount > 0 ? 'ไม่พบงานที่ตรงกับตัวกรอง' : 'ไม่มีงาน',
-          description: emptyDescription,
-        }}
-      />
+      {groups && groups.length > 0 ? groups.map((group) => (
+        <section key={group.key} aria-label={group.title} className="grid gap-2">
+          <h2 className="m-0 flex flex-wrap items-baseline gap-x-2 text-md font-extrabold text-text">
+            {group.title}
+            <span className="text-sm font-normal tabular-nums text-text-muted">{group.detail}</span>
+          </h2>
+          {renderTable(group.rows, group.finished ? finishedColumns : tableColumns, true)}
+        </section>
+      )) : renderTable(deals, tableColumns)}
 
       {/* Summary metrics come after the worklist ("next action before summary metrics"). */}
-      {isManagerView && pipelineGroups ? <TeamPipelineSummary groups={pipelineGroups} quietDays={quietDays} /> : null}
+      {/* Built from the rows on screen, so it shows only on the plain quarter view and names that quarter. */}
+      {isManagerView && pipelineGroups && byPeriod && !olderView
+        ? <TeamPipelineSummary groups={pipelineGroups} quietDays={quietDays} period={quarterLabel(quarter)} /> : null}
 
       {creating ? (
         <TicketCreateModal user={user} onClose={() => setCreating(false)} onSubmit={handleCreate} />

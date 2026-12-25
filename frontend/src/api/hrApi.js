@@ -893,9 +893,9 @@ export const api = {
   // teamBoard: { board, quietDays } — every rep's open deals in myWork.board's row shape (owner on each row), for the
   // งานทั้งหมด board; sales_manager / ceo only (SalesBoardService.teamBoard).
   salesBoard: {
-    myWork: () => apiRequest(API_ROUTES.salesBoard.myWork),
+    myWork: ({ quarter } = {}) => apiRequest(withQuery(API_ROUTES.salesBoard.myWork, { quarter })),
     teamOverview: () => apiRequest(API_ROUTES.salesBoard.teamOverview),
-    teamBoard: () => apiRequest(API_ROUTES.salesBoard.teamBoard),
+    teamBoard: ({ quarter } = {}) => apiRequest(withQuery(API_ROUTES.salesBoard.teamBoard, { quarter })),
     // The weekly report (WeeklyReportService): `week` = any date of the week, `ownerId` = one rep's report (sales_manager / ceo; a sales rep always gets their own).
     weeklyReport: ({ week, ownerId } = {}) => apiRequest(withQuery(API_ROUTES.salesBoard.weeklyReport, { week, ownerId })),
     // Mirrors PipelineImportController: multipart `file` (.xlsx / UTF-8 .csv). dryRun=true previews and writes

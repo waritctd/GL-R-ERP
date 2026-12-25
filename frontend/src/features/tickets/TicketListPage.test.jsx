@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { TicketListPage } from './TicketListPage.jsx';
 import { api } from '../../api/index.js';
 import { bangkokTodayIso } from '../../utils/format.js';
+import { currentQuarter } from '../../utils/quarter.js';
 
 globalThis.React = React;
 
@@ -332,6 +333,9 @@ describe('TicketListPage', () => {
       renderTicketListPage(managerUser, ['/tickets?owner=11&week=activity']);
       await screen.findByText('ลูกค้า-ใช้งาน');
       expect(screen.queryByText('ลูกค้า-พักไว้')).toBeNull();
+      // a movement link reads every period, and lands on the list, not on an open filter sheet
+      expect(lastListArgs()).not.toHaveProperty('period');
+      fireEvent.click(screen.getByRole('button', { name: /^ตัวกรอง/ }));
       expect(weekChips().getByRole('button', { name: /^มีกิจกรรม/ }).textContent).toMatch(/1/);
       expect(weekChips().getByRole('button', { name: /^ขยับขั้น/ }).textContent).toMatch(/0/);
     });
@@ -340,6 +344,7 @@ describe('TicketListPage', () => {
       renderTicketListPage(managerUser, ['/tickets?owner=12'], <LocationDisplay />);
       await screen.findByText('ลูกค้า-เงียบ');
       expect(rowNames()).toEqual(['ลูกค้า-เงียบ']);
+      fireEvent.click(screen.getByRole('button', { name: /^ตัวกรอง/ }));
       expect(weekChips().getByRole('button', { name: /^ขยับขั้น/ }).textContent).toMatch(/0/);
       expect(weekChips().getByRole('button', { name: /^ไม่เคลื่อนไหว/ }).textContent).toMatch(/1/);
 
@@ -348,11 +353,46 @@ describe('TicketListPage', () => {
       await waitFor(() => expect(rowNames()).toHaveLength(5));
     });
 
-    it('sales_manager gets the range row and the API is called with movement params', async () => {
+    it('sales_manager opens on this quarter; the range row sits behind ตัวกรอง and the API gets movement params', async () => {
       renderTicketListPage(managerUser, ['/tickets?inbox=0']);
       await screen.findByText('ลูกค้า-ขยับ');
+      expect(screen.getByRole('group', { name: 'เลือกไตรมาส' })).toBeTruthy();
+      expect(screen.queryByRole('group', { name: 'ช่วงวันที่' })).toBeNull();
+      fireEvent.click(screen.getByRole('button', { name: /^ตัวกรอง/ }));
       expect(screen.getByRole('group', { name: 'ช่วงวันที่' })).toBeTruthy();
       expect(lastListArgs()).toHaveProperty('movementFrom');
+      expect(lastListArgs().period).toBe(currentQuarter());
+    });
+
+    // spec 0035: งานเก่า reads the งาน finished before the quarter and groups them by the quarter they finished.
+    it('งานเก่า asks for the older scope and groups the rows by finished quarter', async () => {
+      api.tickets.list.mockResolvedValue({
+        olderCount: 2,
+        tickets: [
+          moveDeal(731, 'ลูกค้า-จบสาม', { salesStage: 'CLOSED_PAID', lifecycle: 'COMPLETED', finishedOn: '2026-08-14' }),
+          moveDeal(732, 'ลูกค้า-จบสอง', { salesStage: 'CLOSED_PAID', lifecycle: 'COMPLETED', finishedOn: '2026-05-02' }),
+        ],
+      });
+      renderTicketListPage(managerUser, ['/tickets?older=1&quarter=2026-Q4']);
+      await screen.findByText('ลูกค้า-จบสาม');
+      expect(lastListArgs()).toMatchObject({ period: '2026-Q4', periodScope: 'older' });
+      expect(within(screen.getByRole('region', { name: /^Q3\/69/ })).getByText('ลูกค้า-จบสาม')).toBeTruthy();
+      expect(within(screen.getByRole('region', { name: /^Q2\/69/ })).getByText('ลูกค้า-จบสอง')).toBeTruthy();
+      expect(columnHeaders().join('|')).toContain('จบเมื่อ');
+    });
+
+    it('a search reads every period and sets apart the hits outside the quarter', async () => {
+      api.tickets.list.mockResolvedValue({
+        tickets: [
+          moveDeal(741, 'ลูกค้า-ค้นเจอ', {}),
+          moveDeal(742, 'ลูกค้า-ค้นเจอเก่า', { salesStage: 'CLOSED_PAID', lifecycle: 'COMPLETED', finishedOn: '2026-02-10' }),
+        ],
+      });
+      renderTicketListPage(managerUser, ['/tickets?q=ค้นเจอ&quarter=2026-Q4']);
+      await screen.findByText('ลูกค้า-ค้นเจอเก่า');
+      expect(lastListArgs()).not.toHaveProperty('period');
+      expect(within(screen.getByRole('region', { name: 'ใน Q4/69' })).getByText('ลูกค้า-ค้นเจอ')).toBeTruthy();
+      expect(within(screen.getByRole('region', { name: 'นอก Q4/69' })).getByText('ลูกค้า-ค้นเจอเก่า')).toBeTruthy();
     });
 
     it('a sales-role read-all holder gets the all-deals header, not งานของฉัน', async () => {

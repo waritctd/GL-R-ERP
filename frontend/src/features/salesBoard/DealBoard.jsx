@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Icon } from '../../components/common/Icon.jsx';
 import { orderTotalLabel } from '../tickets/orderChain.js';
@@ -104,13 +105,18 @@ function DealCard({ deal, showCode, showOwner }) {
  * (quotation, order, deposit, delivery), so each carries a tag saying what moves a deal in. Five columns on a desktop, three on
  * a tablet, one stacked column on a phone — never a horizontal page scroll. `showOwner` (sales_manager / ceo on
  * งานทั้งหมด) tags each card with its rep's first name; a rep looking at their own deals does not need it.
+ * `columnLimit` (spec 0035) shows that many cards a column, then "ดูอีก n งาน" opens the rest of that column.
+ * `olderDelivered` ({ count, to }) is the line under ส่งของ · เก็บเงิน for the delivered งาน the quarter leaves out.
  */
-export function DealBoard({ deals, showOwner = false }) {
+export function DealBoard({ deals, showOwner = false, columnLimit = null, olderDelivered = null }) {
+  const [opened, setOpened] = useState(() => new Set());
   return (
     <div data-testid="deal-board" className="grid grid-cols-5 gap-3 nav-drawer:grid-cols-3 mobile:grid-cols-1">
       {BOARD_COLUMNS.map((col) => {
         const inColumn = deals.filter((d) => d.boardColumn === col.column);
         const showCode = col.column === 3 || col.column === 5;
+        const cut = columnLimit != null && !opened.has(col.column) && inColumn.length > columnLimit;
+        const cards = cut ? inColumn.slice(0, columnLimit) : inColumn;
         return (
           <section
             key={col.column}
@@ -135,11 +141,30 @@ export function DealBoard({ deals, showOwner = false }) {
             </header>
             {inColumn.length ? (
               <ul className="m-0 grid list-none gap-2 p-0">
-                {inColumn.map((deal) => <DealCard key={deal.ticketId} deal={deal} showCode={showCode} showOwner={showOwner} />)}
+                {cards.map((deal) => <DealCard key={deal.ticketId} deal={deal} showCode={showCode} showOwner={showOwner} />)}
               </ul>
             ) : (
               <p className="m-0 px-0.5 text-xs text-text-faint">ไม่มีงาน</p>
             )}
+            {cut ? (
+              <button
+                type="button"
+                className="min-h-9 rounded-md border border-dashed border-border-strong bg-transparent px-2 text-xs font-bold text-text-secondary hover:bg-surface mobile:min-h-11"
+                onClick={() => setOpened((prev) => new Set(prev).add(col.column))}
+              >
+                {`ดูอีก ${inColumn.length - columnLimit} งาน`}
+              </button>
+            ) : null}
+            {col.column === 5 && olderDelivered?.count > 0 ? (
+              <Link
+                to={olderDelivered.to}
+                data-testid="board-older-delivered"
+                className="grid gap-0.5 rounded-md border border-dashed border-border-strong p-2.5 text-xs text-text-muted no-underline hover:bg-surface"
+              >
+                <b className="font-bold tabular-nums text-text-secondary">{`ส่งของครบก่อนไตรมาสนี้ ${olderDelivered.count} งาน`}</b>
+                <span>ไม่แสดงบนบอร์ด · เปิดดูงานเก่า</span>
+              </Link>
+            ) : null}
           </section>
         );
       })}

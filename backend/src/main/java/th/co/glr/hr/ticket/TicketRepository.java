@@ -253,6 +253,15 @@ public class TicketRepository {
     public List<TicketSummaryDto> findSummaries(String status, String salesStage, Long createdByFilter,
                                                 String actorRole, PageRequest page,
                                                 LocalDate movementFrom, LocalDate movementTo, String search) {
+        return findSummaries(status, salesStage, createdByFilter, actorRole, page, movementFrom, movementTo, search, null);
+    }
+
+    /** As above, plus the optional finished-date slice {@code period} (spec 0035, {@link FinishedRule.Period}). A null
+     * {@code page} serves every row. */
+    public List<TicketSummaryDto> findSummaries(String status, String salesStage, Long createdByFilter,
+                                                String actorRole, PageRequest page,
+                                                LocalDate movementFrom, LocalDate movementTo, String search,
+                                                FinishedRule.Period period) {
         StringBuilder sql = new StringBuilder(SUMMARY_SELECT).append("""
              WHERE (:status::varchar IS NULL OR t.status = :status)
                AND (:salesStage::varchar IS NULL OR t.sales_stage = :salesStage)
@@ -266,6 +275,7 @@ public class TicketRepository {
             .addValue("movementTo", movementTo, Types.DATE);
         appendRoleScope(sql, params, actorRole);
         appendSearch(sql, params, search);
+        appendPeriod(sql, params, period);
         // The ticket_id tiebreaker is load-bearing, not decoration: created_at alone is not a
         // total order, and this query is paged with LIMIT/OFFSET below. Ties make each page a
         // separate arbitrary slice, so a row can appear on two pages while another never appears
@@ -296,6 +306,11 @@ public class TicketRepository {
     }
 
     public int countSummaries(String status, String salesStage, Long createdByFilter, String actorRole, String search) {
+        return countSummaries(status, salesStage, createdByFilter, actorRole, search, null);
+    }
+
+    public int countSummaries(String status, String salesStage, Long createdByFilter, String actorRole, String search,
+                              FinishedRule.Period period) {
         StringBuilder sql = new StringBuilder("""
             SELECT COUNT(*) FROM sales.ticket t
              WHERE (:status::varchar IS NULL OR t.status = :status)
@@ -308,8 +323,33 @@ public class TicketRepository {
             .addValue("createdBy", createdByFilter);
         appendRoleScope(sql, params, actorRole);
         appendSearch(sql, params, search);
+        appendPeriod(sql, params, period);
         Integer total = jdbc.queryForObject(sql.toString(), params, Integer.class);
         return total == null ? 0 : total;
+    }
+
+    /**
+     * How many orders in the caller's list scope finished before {@code before} (spec 0035), for the per-order list
+     * (no project fold): same owner and role scope as {@link #findSummaries}. The folded list counts its own rows.
+     */
+    public int countFinishedBefore(Long createdByFilter, String actorRole, LocalDate before) {
+        StringBuilder sql = new StringBuilder("""
+            SELECT COUNT(*) FROM sales.ticket t
+             WHERE (:createdBy::bigint IS NULL OR t.created_by = :createdBy OR t.keyed_by = :createdBy)
+            """);
+        MapSqlParameterSource params = new MapSqlParameterSource().addValue("createdBy", createdByFilter);
+        appendRoleScope(sql, params, actorRole);
+        appendPeriod(sql, params, new FinishedRule.Period(before, before, true));
+        Integer total = jdbc.queryForObject(sql.toString(), params, Integer.class);
+        return total == null ? 0 : total;
+    }
+
+    private static void appendPeriod(StringBuilder sql, MapSqlParameterSource params, FinishedRule.Period period) {
+        if (period == null) {
+            return;
+        }
+        sql.append(FinishedRule.periodSql("t", period));
+        params.addValue("periodFrom", period.from(), Types.DATE).addValue("periodTo", period.to(), Types.DATE);
     }
 
     /** Is this deal inside the import role's list scope — i.e. would GET /api/tickets return it to an import

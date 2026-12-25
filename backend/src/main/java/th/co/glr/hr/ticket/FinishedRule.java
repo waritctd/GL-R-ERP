@@ -30,6 +30,49 @@ public final class FinishedRule {
                 DealLifecycle.DORMANT, DealLifecycle.COMPLETED, DealStage.DELIVERED, DealStage.CLOSED_PAID);
     }
 
+    /**
+     * A slice of the ticket list by finished date (spec 0035). {@code older == false}: งาน not finished, or finished
+     * from {@code from} up to (not including) {@code to}. {@code older == true}: งาน finished before {@code from}.
+     */
+    public record Period(java.time.LocalDate from, java.time.LocalDate to, boolean older) {
+        /** The quarter written {@code YYYY-Qn}, or null when the text is not one. */
+        public static Period of(String quarter, boolean older) {
+            java.time.LocalDate from = quarterStart(quarter);
+            return from == null ? null : new Period(from, from.plusMonths(3), older);
+        }
+
+        /** Does a finished date (null = not finished) fall in this slice. */
+        public boolean holds(java.time.LocalDate finishedOn) {
+            if (older) {
+                return finishedOn != null && finishedOn.isBefore(from);
+            }
+            return finishedOn == null || (!finishedOn.isBefore(from) && finishedOn.isBefore(to));
+        }
+    }
+
+    /** SQL predicate (starts with AND) for {@link Period} on the งาน aliased {@code t}; binds :periodFrom / :periodTo. */
+    public static String periodSql(String t, Period period) {
+        String finished = finishedOnSql(t);
+        return period.older()
+            ? " AND " + finished + " < :periodFrom "
+            : " AND (" + finished + " IS NULL OR (" + finished + " >= :periodFrom AND " + finished + " < :periodTo)) ";
+    }
+
+    /**
+     * When a PROJECT (a root order and its add-on orders, one row after the fold) finished: the latest finished date
+     * of the orders that count (the open ones, else all of them), or null while any of those is still work to do.
+     */
+    public static java.time.LocalDate ofProject(java.util.List<java.time.LocalDate> orderDates) {
+        java.time.LocalDate latest = null;
+        for (java.time.LocalDate day : orderDates) {
+            if (day == null) {
+                return null;
+            }
+            latest = latest == null || day.isAfter(latest) ? day : latest;
+        }
+        return latest;
+    }
+
     /** First day of the quarter written {@code YYYY-Qn}, or null when the text is not a quarter. */
     public static java.time.LocalDate quarterStart(String quarter) {
         java.util.regex.Matcher m = java.util.regex.Pattern.compile("(\\d{4})-Q([1-4])").matcher(quarter == null ? "" : quarter);
