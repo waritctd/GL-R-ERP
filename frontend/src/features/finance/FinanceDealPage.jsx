@@ -337,19 +337,29 @@ export function FinanceDealPage({ user, showToast }) {
     if (deal?.id != null) invalidateDealDocuments(queryClient, deal.id);
   }
 
+  // The deal updates at once from the response, but the cached slip lists wait for the refetch: without this a slip
+  // just used is still offered in that gap, and the backend answers 409.
+  function markSlipUsed(ticketId, slipId) {
+    queryClient.setQueryData(queryKeys.paymentSlips({ ticketId, status: 'PENDING' }),
+      (slips) => slips?.filter((s) => s.id !== slipId));
+    queryClient.setQueryData(queryKeys.paymentSlips({ ticketId }),
+      (slips) => slips?.map((s) => (s.id === slipId ? { ...s, status: 'CONFIRMED' } : s)));
+  }
+
   const actionMutation = useMutation({
     mutationFn: ({ call, options }) => (options ? call(options) : call()),
-    onSuccess: (response, { done }) => {
+    onSuccess: (response, { done, usedSlipId }) => {
+      if (usedSlipId != null) markSlipUsed(response.deal.id, usedSlipId);
       applyDeal(response.deal);
       if (done) showToast?.('success', done);
       setFlow(null);
       setFlowError('');
       setPossibleDuplicate(null);
     },
-    onError: (err, { call, refetchOnConflict }) => {
+    onError: (err, { call, refetchOnConflict, usedSlipId }) => {
       if (err?.status === 409 && err?.details?.code === 'POSSIBLE_DUPLICATE') {
         setFlowError('');
-        setPossibleDuplicate({ call, expressDocNo: err.details.expressDocNo });
+        setPossibleDuplicate({ call, usedSlipId, expressDocNo: err.details.expressDocNo });
         return;
       }
       setFlowError(err.message || 'ดำเนินการไม่สำเร็จ');
@@ -580,6 +590,7 @@ export function FinanceDealPage({ user, showToast }) {
             const body = { slipId: slip?.id, amount: received };
             return api.finance.confirmDepositPaid(deal.id, options ?? {}, body);
           },
+          run: { usedSlipId: slip?.id },
           // A slip that disagrees with the notice (a full-price slip on a 50% notice) must not be confirmed unseen.
           extra: slipVsReceived(slip, received, receivedValid),
           field: receivedField(slip && noticeTotal != null
@@ -611,6 +622,8 @@ export function FinanceDealPage({ user, showToast }) {
           text: `ยืนยันว่าได้รับเงินส่วนที่เหลือของงาน ${deal.code} ครบแล้ว? ยอดคงค้างปัจจุบัน ${money(deal.money.amountOutstanding)}`,
           extra: slipVsReceived(slip, round2(Number(deal.money.amountOutstanding)), true),
           call: (options) => api.finance.confirmFinalPayment(deal.id, options ?? {}, { slipId: slip?.id }),
+          // With nothing left to receive the server uses no slip.
+          run: { usedSlipId: needsSlip ? slip?.id : undefined },
         };
       case 'CONFIRM_CLOSE':
         return {
@@ -675,7 +688,9 @@ export function FinanceDealPage({ user, showToast }) {
         <RecordPaymentModal
           prefill={recordPaymentPrefill} expressUploadEnabled={expressUploadEnabled} busy={busy} error={flowError}
           slip={slip} slipPicker={slipPicker(recordPaymentPrefill.amount)} noDeposit={hasNoDeposit(deal.money)}
-          onSubmit={(body) => run((options) => api.finance.recordPayment(deal.id, options ? { ...body, ...options } : body))}
+          // body.slipId is absent for an ADJUSTMENT, which takes money out and uses no slip.
+          onSubmit={(body) => run((options) => api.finance.recordPayment(deal.id, options ? { ...body, ...options } : body),
+            { usedSlipId: body.slipId })}
           onClose={() => setFlow(null)}
         />
       ) : null}
@@ -693,7 +708,7 @@ export function FinanceDealPage({ user, showToast }) {
               {'อาจซ้ำกับ ' + possibleDuplicate.expressDocNo + ' ที่อัปโหลดแล้ว — ยอดเท่ากันและวันที่ใกล้กันบนงานนี้ บันทึกต่อเฉพาะเมื่อเป็นเงินคนละรายการ'}
             </p>
           )}
-          onConfirm={() => actionMutation.mutate({ call: possibleDuplicate.call, options: { confirmPossibleDuplicate: true } })}
+          onConfirm={() => actionMutation.mutate({ call: possibleDuplicate.call, usedSlipId: possibleDuplicate.usedSlipId, options: { confirmPossibleDuplicate: true } })}
           onCancel={() => { setPossibleDuplicate(null); setFlow(null); }}
         />
       ) : null}
