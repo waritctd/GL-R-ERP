@@ -3,6 +3,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { Button } from '../../components/common/Button.jsx';
 import { Icon } from '../../components/common/Icon.jsx';
 import { notificationsQueryOptions } from '../../components/common/NotificationBell.jsx';
+import { todoCount } from '../../components/common/notificationKind.js';
 import { PhoneHeader } from '../../components/layout/PhoneShell.jsx';
 import { PHONE_PAD, PhoneCard, PhoneKv, PhonePill, PhoneRow, PhoneSection, PhoneStack } from '../../components/common/phone.jsx';
 import { WORKLIST_MAX_ROWS } from './dashboardParts.jsx';
@@ -36,7 +37,7 @@ function BandRow({ label, caption, children }) {
 
 function Bell() {
   const navigate = useNavigate();
-  const unread = (useQuery(notificationsQueryOptions).data ?? []).filter((n) => !n.read).length;
+  const unread = todoCount(useQuery(notificationsQueryOptions).data ?? []); // spec 0035: ต้องทำ only
   return (
     <span className="relative flex-none">
       <Button type="button" variant="icon" aria-label={unread > 0 ? `แจ้งเตือน ${unread} รายการใหม่` : 'แจ้งเตือน'} className="border-0 bg-transparent text-primary" onClick={() => navigate('/notifications')}>

@@ -36,7 +36,7 @@ describe('NotificationBell', () => {
     vi.clearAllMocks();
     api.notifications.list.mockResolvedValue({
       notifications: [
-        { id: 1, message: 'คำขอราคาถูกอนุมัติ', read: false, createdAt: new Date().toISOString(), link: '/tickets/1' },
+        { id: 1, type: 'PRICING_REQUEST_SUBMITTED', message: 'คำขอราคาถูกอนุมัติ', read: false, createdAt: new Date().toISOString(), link: '/tickets/1' },
         { id: 2, message: 'ออกใบแจ้งยอดมัดจำแล้ว', read: true, createdAt: new Date().toISOString(), link: null },
       ],
     });
@@ -50,8 +50,8 @@ describe('NotificationBell', () => {
 
     expect(await screen.findByText('คำขอราคาถูกอนุมัติ')).not.toBeNull();
     expect(screen.getByText('ออกใบแจ้งยอดมัดจำแล้ว')).not.toBeNull();
-    // Unread badge shows the count of unread items (1).
-    expect(screen.getByText('1')).not.toBeNull();
+    // spec 0035: the number counts ต้องทำ only (an unread notice that asks for a decision).
+    expect(screen.getByTestId('bell-count').textContent).toBe('1');
   });
 
   it('marks an item read and invalidates the shared notifications cache', async () => {
