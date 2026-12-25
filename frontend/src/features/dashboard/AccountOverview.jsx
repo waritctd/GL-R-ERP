@@ -31,7 +31,7 @@ function rowMeta(key, t) {
   if (key === 'chaseOverdue') return `${t.code} · เกินกำหนด${t.dueDate ? ` · ครบ ${formatThaiDate(t.dueDate)}` : ''}`;
   if (key === 'confirmCloseReady') return `${t.code} · ชำระครบแล้ว`;
   if (key === 'recordInvoiceCommission') return `${t.code} · ปิดงานแล้ว · รอบันทึกใบกำกับ`;
-  const step = moneyMilestoneOf(t.salesStage);
+  const step = moneyMilestoneOf(t.salesStage, t.noDeposit);
   if (step) return `${t.code} · ขั้น ${step.index} ${step.label}`;
   return `${t.code} · ยังไม่ได้รับคำสั่งซื้อ`;
 }
