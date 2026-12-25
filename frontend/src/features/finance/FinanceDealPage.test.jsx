@@ -52,11 +52,11 @@ async function pickSlip(dialog) {
 
 const action = (name, label, extra = {}) => ({ action: name, label, targetStage: null, requiredFields: [], ...extra });
 
-function renderPage(user = accountUser) {
+function renderPage(user = accountUser, url = '/finance/deals/501') {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
   const utils = render(
     <QueryClientProvider client={queryClient}>
-      <MemoryRouter initialEntries={['/finance/deals/501']}>
+      <MemoryRouter initialEntries={[url]}>
         <Routes>
           <Route path="/finance/deals/:id" element={<FinanceDealPage user={user} showToast={vi.fn()} />} />
           <Route path="/finance" element={<div>WORKLIST-PAGE</div>} />
@@ -398,6 +398,54 @@ describe('FinanceDealPage', () => {
       expect(api.finance.updateStage).not.toHaveBeenCalled();
       fireEvent.click(within(dialog).getByRole('button', { name: /เลื่อนไปขั้น/ }));
       await waitFor(() => expect(api.finance.updateStage).toHaveBeenCalledWith(501, { stage: 'CLOSED_PAID' }));
+    });
+  });
+
+  describe('which money button leads, by the waiting slips', () => {
+    const HINT_MANY = 'สลิปแต่ละใบไม่พอกับยอดคงค้าง ให้บันทึกทีละใบ';
+    const HINT_ONE = 'ยอดในสลิปไม่พอกับยอดคงค้าง ให้บันทึกตามยอดในสลิป';
+    const both = () => [action('FINAL_PAYMENT', 'รับเงินครบ'), action('RECORD_PAYMENT', 'บันทึกรับชำระเงิน')];
+    // The fixture's outstanding amount is 80,000.
+    function arrange(amounts, availableActions = both()) {
+      api.finance.getDeal.mockResolvedValue({ deal: makeFinanceDeal({ availableActions }) });
+      api.paymentSlips.list.mockResolvedValue({ slips: amounts.map((amount, i) => (
+        { id: 7 + i, ticketId: 501, amount, transferDate: '2026-11-01', status: 'PENDING', submittedById: 9 })) });
+    }
+
+    it('two half slips: บันทึกรับชำระ leads with the hint and the final payment moves to the menu', async () => {
+      arrange([40000, 40000]);
+      renderPage();
+      expect(await screen.findByText(HINT_MANY)).not.toBeNull();
+      expect(screen.getByRole('button', { name: 'บันทึกรับชำระ' })).not.toBeNull();
+      expect(screen.queryByRole('button', { name: 'รับชำระส่วนที่เหลือ' })).toBeNull();
+      fireEvent.click(screen.getByRole('button', { name: 'การดำเนินการเพิ่มเติม' }));
+      expect(screen.getByRole('menuitem', { name: 'รับชำระส่วนที่เหลือ' })).not.toBeNull();
+    });
+
+    it('a slip within 1 baht of the outstanding amount leaves the final payment in the lead', async () => {
+      arrange([79999]);
+      const { queryClient } = renderPage();
+      await screen.findByRole('button', { name: 'รับชำระส่วนที่เหลือ' });
+      await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+      expect(screen.getByRole('button', { name: 'รับชำระส่วนที่เหลือ' })).not.toBeNull();
+      expect(screen.queryByText(HINT_ONE)).toBeNull();
+    });
+
+    it('a deposit still to confirm leads however small the slip is', async () => {
+      arrange([100], [action('DEPOSIT_PAID', 'รับมัดจำ'), ...both()]);
+      const { queryClient } = renderPage();
+      await screen.findByRole('button', { name: 'ยืนยันรับมัดจำ' });
+      await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+      expect(screen.queryByText(HINT_ONE)).toBeNull();
+    });
+
+    it('?slip= pointing at a partial slip opens บันทึกรับชำระ with that slip picked', async () => {
+      arrange([40000]);
+      renderPage(accountUser, '/finance/deals/501?slip=7');
+      const dialog = await screen.findByRole('dialog');
+      expect(within(dialog).getByLabelText('ประเภท')).not.toBeNull();
+      expect((await within(dialog).findByRole('radio')).checked).toBe(true);
+      expect(screen.getByText(HINT_ONE)).not.toBeNull();
     });
   });
 });
