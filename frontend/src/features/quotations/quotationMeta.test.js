@@ -161,6 +161,18 @@ describe('canSubmitDealQuotation / canCancelDealQuotation / canReviseDealQuotati
   });
 });
 
+describe('a cancelled or lost job (jobClosed)', () => {
+  it('offers no submit or revise, keeps cancelling a draft, and leaves other jobs alone', () => {
+    for (const jobClosed of ['CANCELLED', 'LOST']) {
+      expect(canSubmitDealQuotation(salesOwner, quotation({ docStatus: 'DRAFT', jobClosed }))).toBe(false);
+      expect(canReviseDealQuotation(salesOwner, quotation({ docStatus: 'APPROVED', jobClosed }))).toBe(false);
+      expect(canPromoteDealQuotationToDeal(salesOwner, quotation({ docStatus: 'APPROVED', jobClosed }))).toBe(false);
+      expect(canCancelDealQuotation(salesOwner, quotation({ docStatus: 'DRAFT', jobClosed }))).toBe(true);
+    }
+    expect(canSubmitDealQuotation(salesOwner, quotation({ docStatus: 'DRAFT', jobClosed: null }))).toBe(true);
+  });
+});
+
 // Revise a PRICING_REQUEST-origin quotation. Mirrors DealQuotationService#createRevision's
 // PRICING_REQUEST branch: ISSUED / REVISION_REQUESTED only, and ONLY the owning sales rep; the
 // wider canEditDealQuotation audience must NOT see the button for this origin. Display-only; the

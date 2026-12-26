@@ -2422,6 +2422,8 @@ public class DealQuotationRepository {
                    -- Quotation <-> deal linking, slice 1: the deal's code and LIVE stage, so list
                    -- and detail can link "ดีล {code}" without a second round trip.
                    tk.code AS ticket_code, tk.sales_stage AS deal_stage,
+                   CASE WHEN tk.lifecycle = 'CANCELLED' OR tk.status = 'cancelled' THEN 'CANCELLED'
+                        WHEN tk.lifecycle = 'CLOSED_LOST' THEN 'LOST' END AS job_closed,
                    -- V204 deal party: the addressed party's LIVE status/headline and the deal's bidder count,
                    -- so the register can group sibling bids under their project without a second round trip.
                    q.party_id, dp.status AS party_status, dp.is_headline AS party_headline,
@@ -2580,7 +2582,8 @@ public class DealQuotationRepository {
             rs.getInt("deal_buyer_count")
         )
             .withApprovalBasis(rs.getString("approval_basis"), rs.getString("approval_source_numbers"))
-            .withDepositKind(rs.getString("deposit_kind"));
+            .withDepositKind(rs.getString("deposit_kind"))
+            .withJobClosed(rs.getString("job_closed"));
     }
 
     /**
@@ -2617,6 +2620,8 @@ public class DealQuotationRepository {
                    q.customer_name, q.customer_address, q.customer_tax_id, q.customer_phone, q.project_name,
                    q.customer_notes, q.validity_date, q.recipient_type, q.recipient_label,
                    tk.code AS ticket_code, tk.sales_stage AS deal_stage,
+                   CASE WHEN tk.lifecycle = 'CANCELLED' OR tk.status = 'cancelled' THEN 'CANCELLED'
+                        WHEN tk.lifecycle = 'CLOSED_LOST' THEN 'LOST' END AS job_closed,
                    q.party_id, dp.status AS party_status, dp.is_headline AS party_headline,
                    (SELECT COUNT(*) FROM sales.deal_party b WHERE b.ticket_id = q.ticket_id AND b.role = 'BUYER') AS deal_buyer_count
               FROM sales.quotation q
@@ -2662,7 +2667,8 @@ public class DealQuotationRepository {
                     rs.getString("recipient_type"), rs.getString("recipient_label"),
                     rs.getString("ticket_code"), rs.getString("deal_stage"), true,
                     nullableLong(rs, "party_id"), rs.getString("party_status"), rs.getBoolean("party_headline"),
-                    rs.getInt("deal_buyer_count"));
+                    rs.getInt("deal_buyer_count"))
+                    .withJobClosed(rs.getString("job_closed"));
             });
     }
 

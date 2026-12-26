@@ -315,6 +315,8 @@ class DealQuotationIntegrationTest extends AbstractPostgresIntegrationTest {
             }
             String message = lost ? th.co.glr.hr.ticket.DirectQuotationLocks.LOST_JOB_MESSAGE
                 : th.co.glr.hr.ticket.DirectQuotationLocks.CANCELLED_JOB_MESSAGE;
+            assertThat(quotationService.get(approved.id(), salesActor).jobClosed())
+                .isEqualTo(lost ? "LOST" : "CANCELLED");
             assertJobClosed(message, () -> quotationService.create(ticketId,
                 upsertRequest(List.of(sampleItem("100.00", 10))), salesActor));
             assertJobClosed(message, () -> quotationService.createRevision(approved.id(), salesActor));
@@ -349,6 +351,7 @@ class DealQuotationIntegrationTest extends AbstractPostgresIntegrationTest {
         DealQuotationDto approved =
             quotationService.approve(draft.id(), new ApproveRequest(null), salesManagerActor);
 
+        assertThat(approved.jobClosed()).isNull();
         assertThat(quotationService.createRevision(approved.id(), salesActor).docStatus())
             .isEqualTo(QuotationStatus.DRAFT);
     }
