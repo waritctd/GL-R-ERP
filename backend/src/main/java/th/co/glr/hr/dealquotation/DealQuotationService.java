@@ -226,14 +226,16 @@ public class DealQuotationService {
     public DealQuotationDto create(long ticketId, UpsertDealQuotationRequest request, UserPrincipal actor) {
         TicketSummaryDto ticket = requireTicketSummary(ticketId);
         requireEditAccess(actor, ticket);
-        // Precedence (mirrored by mockApi.dealQuotations.create): authz 403 -> recipient 400 -> one-pricing-route 409 ->
-        // off-route recipient 409 -> live-quotation 409, all before anything is resolved or written.
+        // Precedence (mirrored by mockApi.dealQuotations.create): authz 403 -> recipient 400 -> closed-job 409 ->
+        // one-pricing-route 409 -> off-route recipient 409 -> live-quotation 409, all before anything is resolved or
+        // written.
         // V204: a partyId names the ผู้รับเหมา this document is for. The party fixes the recipient (its role), the
         // customer snapshot (ITS customer, not the deal's) and the number family. Resolved before the lock so a bad id
         // is a 400, not a wait.
         DealQuotationRepository.PartyRef party = resolvePartyForCreate(ticketId, request.partyId());
         String recipientType = party != null ? party.role() : requireRecipientForCreate(request.recipientType());
         quotations.lockTicket(ticketId);
+        requireJobNotClosed(ticketId);
         // One pricing route per deal: the reverse of DirectQuotationLocks#requireNoLiveDirectQuotation. Only for
         // #create; a revision or reorder is not a new route choice, and #createFromPricingRequest IS the pricing route.
         th.co.glr.hr.ticket.DirectQuotationLocks.requireNoLivePricingRequest(tickets, ticketId);
@@ -403,6 +405,7 @@ public class DealQuotationService {
         }
         // PR lock first, then the deal's advisory lock (see DealQuotationRepository#lockTicket); never reverse.
         quotations.lockTicket(summary.requireTicketId());
+        requireJobNotClosed(summary.requireTicketId()); // re-check: a cancel may have run since the ACTIVE check above
         // QUOTATION_ISSUED is tolerated at the STATUS level only, so an EXPIRED quotation does not dead-end the request:
         // sales may write a FRESH quotation from the same approved decision (the expired one stays as an audit record,
         // never revived). The pricing request never rolls back from QUOTATION_ISSUED, and recordOutcome leaves it there
@@ -867,6 +870,9 @@ public class DealQuotationService {
         // #requireEditAccess(actor, ticket) would let a `CREATE_QUOTATION` grant holder of ANY role update a
         // PRICING_REQUEST-origin quotation.
         requireEditAccessForQuotation(actor, existing);
+        // The deal's lock before this row is written: a save may then update the job's row, and #submit holds that row
+        // (#requireJobNotClosed) before it writes this one. Without it the two can deadlock.
+        quotations.lockTicket(existing.ticketId());
         // ผู้รับ on update. Omitted/null keeps the stored value (an old client, or the editor on a PRICING_REQUEST row,
         // which never sends it). A VALUE is refused before anything is computed or persisted, in
         // mockApi.dealQuotations.update's order: not a DRAFT -> 409; a PRICING_REQUEST row (its recipient belongs to its
@@ -1211,6 +1217,7 @@ public class DealQuotationService {
             quotations.lockTicket(rootId);
         }
         quotations.lockTicket(found.ticketId());
+        requireJobNotClosed(found.ticketId());
         DealQuotationDto quotation = requireQuotation(id);
         requireNoOtherDirectQuotationAfterConfirm(quotation);
         // Submit is live for BOTH origins: every validation below is origin-agnostic; only approve/reject/issue diverge
@@ -1377,13 +1384,19 @@ public class DealQuotationService {
     public DealQuotationDto approve(long id, ApproveRequest request, UserPrincipal actor) {
         requireApproveAccess(actor);
         DealQuotationDto quotation = requireQuotation(id);
+        if ("PRICING_REQUEST".equals(quotation.origin())) {
+            requireCeoApprovalIfChanged(quotation, actor); // a 403, so before the closed-job 409
+        }
+        // PR lock before the deal's lock, as everywhere. Then the job check, before anything is locked or written
+        // under it.
+        if (customerQuotations != null && quotation.pricingRequestId() != null
+                && "PRICING_REQUEST".equals(quotation.origin())) {
+            customerQuotations.lockPricingRequest(quotation.pricingRequestId());
+        }
+        quotations.lockTicket(quotation.ticketId());
+        requireJobNotClosed(quotation.ticketId());
         // A file can be removed while this waits (#91): the approver approves the files they saw.
         if (request.attachmentIds() != null) {
-            // PR lock before the deal's lock, as everywhere; the delete takes the deal's.
-            if (quotation.pricingRequestId() != null && "PRICING_REQUEST".equals(quotation.origin())) {
-                customerQuotations.lockPricingRequest(quotation.pricingRequestId());
-            }
-            quotations.lockTicket(quotation.ticketId());
             quotations.lockQuotationRow(id); // an upload holds this row shared: wait for it, and block later ones
             if (!quotations.ownAttachmentIds(id).equals(new java.util.HashSet<>(request.attachmentIds()))) {
                 throw new ApiException(HttpStatus.CONFLICT, "เอกสารแนบเปลี่ยนไปแล้ว กรุณาตรวจเอกสารแนบอีกครั้งก่อนอนุมัติ");
@@ -1749,7 +1762,6 @@ public class DealQuotationService {
      */
     private DealQuotationDto approveAndIssuePricingRequestOrigin(DealQuotationDto quotation, ApproveRequest request,
                                                                   UserPrincipal actor) {
-        requireCeoApprovalIfChanged(quotation, actor);
         if (pricingRequests == null || customerQuotations == null || ticketService == null) {
             // Same defensive shape as #createFromPricingRequest's guard: only reachable if the bean is wired without the
             // setter-injected dependencies.
@@ -2599,6 +2611,8 @@ public class DealQuotationService {
         } else {
             requireEditAccessForQuotation(actor, source);
         }
+        quotations.lockTicket(source.ticketId());
+        requireJobNotClosed(source.ticketId());
         requireRevisableStatus(source);
         requireNoOpenRevision(source); // locks the ticket
         // RE-CHECK the status AFTER the lock: a concurrent approve() (which supersedes siblings via the
@@ -2653,6 +2667,7 @@ public class DealQuotationService {
         // revision or reorder of the family before #insertCopyOf computes the next {base}-{n} suffix; otherwise two callers
         // could read the same MAX(quotation_revision_no) and race into the number's UNIQUE constraint.
         quotations.lockTicket(source.ticketId());
+        requireJobNotClosed(source.ticketId());
         // RE-CHECK the status AFTER the lock (see #createRevision): a concurrent approve() could have superseded this
         // source between the check and the lock, and without re-fetching this would clone a SUPERSEDED source.
         source = requireApprovedForClone(requireQuotation(id),
@@ -2797,6 +2812,11 @@ public class DealQuotationService {
         }
         throw new ApiException(HttpStatus.CONFLICT,
             "งานนี้ยืนยันคำสั่งซื้อจากใบเสนอราคาอื่นแล้ว จึงส่ง/อนุมัติใบเสนอราคานี้ไม่ได้");
+    }
+
+    /** Request #158: no quotation is created, revised, submitted or approved on a cancelled or lost job. */
+    private void requireJobNotClosed(long ticketId) {
+        th.co.glr.hr.ticket.DirectQuotationLocks.requireJobNotClosed(tickets, ticketId);
     }
 
     private static boolean isPricingRequestOrigin(DealQuotationDto quotation) {

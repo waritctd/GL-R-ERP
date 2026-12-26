@@ -25,7 +25,7 @@ import {
   canApproveDealQuotation, canCreateDealQuotationStandalone, DEAL_QUOTATION_AMOUNT_OPTIONS,
   DEAL_QUOTATION_DEFAULT_PERIOD, dealQuotationDocKey, DEAL_QUOTATION_EMAIL_OPTIONS, DEAL_QUOTATION_PERIOD_OPTIONS, DEAL_QUOTATION_STATUS_TABS, dealQuotationListSeesAll, dealQuotationRepOptions,
   dealQuotationPeriodStart, dealQuotationStatusLabel, dealQuotationStatusTab, defaultDealQuotationStatusTab,
-  filterDealQuotationRows, isDealQuotationReadOnlyViewer, canEditDealQuotation, canReviseDealQuotation,
+  filterDealQuotationRows, isDealQuotationReadOnlyViewer, canEditDealQuotation, canReviseDealQuotation, closedJobLabel,
 } from './quotationMeta.js';
 import { readQuotationListView, writeQuotationListView } from './quotationPrefs.js';
 import { chainListMark } from '../documentChain/documentChainText.js';
@@ -406,6 +406,12 @@ function GroupIndexCircle({ n }) {
   );
 }
 
+/** "งานยกเลิกแล้ว" / "งานเสียแล้ว" under a row whose job is closed. */
+function ClosedJobMark({ row }) {
+  const label = closedJobLabel(row);
+  return label ? <small className="text-xs font-bold text-warning">{`งาน${label}`}</small> : null;
+}
+
 /** The party outcome line a grouped row shows in place of its project name. */
 function PartyChipLine({ row }) {
   const chip = partyStatusLabel(row.partyStatus);
@@ -430,7 +436,7 @@ function QuotationActions({ row, card = false }) {
   const [busy, setBusy] = useState(false);
   const writable = canEditDealQuotation(user, row) && !isDealQuotationReadOnlyViewer(user);
   const confirmedOrder = Boolean(row.chainStage) && row.chainStage !== 'AWAITING_ORDER';
-  const mode = writable && row.docStatus === 'DRAFT' ? 'draft'
+  const mode = writable && row.docStatus === 'DRAFT' && !closedJobLabel(row) ? 'draft'
     : writable && canReviseDealQuotation(user, row, confirmedOrder ? { confirmed: true } : undefined) ? 'revise'
       : 'view';
   const grow = card ? 'flex-1' : '';
@@ -526,6 +532,7 @@ const makeColumns = (searchTotals, { seesRep = false, buyerOf = () => null } = {
           {row.inGroup
             ? <PartyChipLine row={row} />
             : sub ? <span className="text-2xs text-text-muted">{sub}</span> : null}
+          <ClosedJobMark row={row} />
         </span>
       );
     },
@@ -640,6 +647,7 @@ function QuotationCard({ row, seesRep = false }) {
       {row.inGroup
         ? <PartyChipLine row={row} />
         : sub ? <small className="min-w-0 text-xs text-text-muted [overflow-wrap:anywhere]">{sub}</small> : null}
+      <ClosedJobMark row={row} />
       {!row.inGroup ? <VersionControls row={row} /> : null}
       {dateLine ? <small className="min-w-0 text-xs text-text-muted" data-testid="quotation-date-line">{dateLine}</small> : null}
       <span className="flex items-baseline justify-between gap-3">

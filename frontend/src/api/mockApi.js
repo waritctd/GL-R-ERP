@@ -6687,6 +6687,23 @@ function mockDocumentChainFor(ticket, user) {
     viewer: { mayConfirmOrder: mayConfirm, mayWriteDepositNotice: mayWrite, mayWriteRemainingInvoice: mayWrite },
   };
 }
+// Request #158, mirrors DirectQuotationLocks#requireJobNotClosed: no quotation is created, revised,
+// submitted or approved on a cancelled or lost job. Paused and completed jobs pass.
+/** Mirrors DealQuotationDto#jobClosed: 'CANCELLED' | 'LOST' | null. */
+function mockJobClosed(ticket) {
+  if (ticket?.lifecycle === 'CANCELLED' || ticket?.status === 'cancelled') return 'CANCELLED';
+  return ticket?.lifecycle === 'CLOSED_LOST' ? 'LOST' : null;
+}
+
+function requireMockJobNotClosed(ticket) {
+  if (mockJobClosed(ticket) === 'CANCELLED') {
+    fail('งานนี้ถูกยกเลิกแล้ว จึงสร้าง แก้ไข ส่ง หรืออนุมัติใบเสนอราคาไม่ได้', 409);
+  }
+  if (mockJobClosed(ticket) === 'LOST') {
+    fail('งานนี้บันทึกว่าเสียงานแล้ว จึงสร้าง แก้ไข ส่ง หรืออนุมัติใบเสนอราคาไม่ได้ — ถ้าลูกค้ากลับมา ให้เปิดงานอีกครั้งก่อน', 409);
+  }
+}
+
 function requireNoOtherDirectQuotationAfterConfirm(ticket, row) {
   const promoted = mockConfirmedQuotationEvent(ticket);
   if ((row.origin || 'DEAL_DIRECT') === 'PRICING_REQUEST' || !promoted || ticket.orderConfirmedQuotationId === row.id) return;
@@ -9623,6 +9640,7 @@ function mockApproveDealQuotationPricingRequestOrigin(row, payload, user) {
       || dto.itemsRemovedFromCeoCount > 0;
     if (changed) fail('มีรายการที่เปลี่ยนจากราคา CEO — ต้องให้ CEO อนุมัติ', 403);
   }
+  requireMockJobNotClosed(db.tickets.find((t) => t.id === row.ticketId));
   const now = new Date().toISOString();
   row.docStatus = 'ISSUED';
   row.approvedById = user.employeeId ?? null;
@@ -10250,6 +10268,7 @@ function buildDealQuotationDto(row) {
     ticketId: row.ticketId,
     ticketCode: dealTicket?.code ?? null,
     dealStage: dealTicket?.salesStage ?? null,
+    jobClosed: mockJobClosed(dealTicket),
     readOnly: false,
     origin,
     pricingRequestId: origin === 'PRICING_REQUEST' ? (row.pricingRequestId ?? null) : null,
@@ -24622,6 +24641,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       const ticket = mockPrTicket(pr);
       if (!actsAsOwner(ticket, user)) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
       requireMockPrLinked(pr);
+      requireMockJobNotClosed(ticket);
       if (payload.clientRequestId) {
         const replay = mockCustomerQuotations.find(
           (q) => q.issuedById === user.id && q.clientRequestId === payload.clientRequestId);
@@ -24714,6 +24734,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
           return delay({ quotation: replay });
         }
       }
+      requireMockJobNotClosed(mockPrTicket(findPricingRequestRaw(preview.pricingRequestId)));
       if (!['DRAFT', 'READY_TO_ISSUE'].includes(preview.docStatus)) {
         if (preview.docStatus === 'ISSUED') fail('ใบเสนอราคานี้ออกไปแล้ว', 409);
         fail(`ใบเสนอราคาไม่ได้อยู่ในสถานะที่ออกได้ (${preview.docStatus})`, 409);
@@ -24777,6 +24798,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       if (!['ISSUED', 'REVISION_REQUESTED'].includes(source.docStatus)) {
         fail('แก้ไข revision ใหม่ได้จากใบเสนอราคาที่ออกแล้วเท่านั้น', 409);
       }
+      requireMockJobNotClosed(mockPrTicket(findPricingRequestRaw(source.pricingRequestId)));
       if (payload.clientRequestId) {
         const replay = mockCustomerQuotations.find(
           (q) => q.issuedById === user.id && q.clientRequestId === payload.clientRequestId);
@@ -25466,6 +25488,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       // DirectQuotationLocks: while the deal has a LIVE pricing request (any status but CANCELLED /
       // SUPERSEDED — quotationMeta.hasLivePricingRequest, the one definition), a direct quotation
       // may not be started. After the recipient 400, before the live-quotation guard.
+      requireMockJobNotClosed(ticket);
       if (hasLivePricingRequest(mockPricingRequests, ticket.id)) fail(LIVE_PRICING_REQUEST_BLOCK_MESSAGE, 409);
       // Then the deal's route (a property of the deal, so before the live-quotation guard, which is about its documents).
       mockRequireRecipientOnRoute(ticket.entryChannel, recipientType);
@@ -25994,6 +26017,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       if (!row) fail('ไม่พบใบเสนอราคานี้', 404);
       const ticket = db.tickets.find((t) => t.id === row.ticketId);
       requireDealQuotationWriteAccess(ticket, user, row.origin);
+      requireMockJobNotClosed(ticket);
       requireNoOtherDirectQuotationAfterConfirm(ticket, row);
       // Submit is LIVE for a PRICING_REQUEST-origin quotation too — mirrors
       // DealQuotationService#submit, which widened its own origin predicate. Every validation below
@@ -26048,6 +26072,10 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       const user = hasRole('sales_manager', 'ceo');
       const row = mockDealQuotations.find((q) => q.id === Number(id));
       if (!row) fail('ไม่พบใบเสนอราคานี้', 404);
+      // A PRICING_REQUEST row checks this after its CEO-only 403, inside its own branch below.
+      if ((row.origin || 'DEAL_DIRECT') !== 'PRICING_REQUEST') {
+        requireMockJobNotClosed(db.tickets.find((t) => t.id === row.ticketId));
+      }
       if (payload.attachmentIds) {
         const own = mockDealQuotationAttachments.filter((a) => a.quotationId === row.id).map((a) => a.id);
         if (own.length !== payload.attachmentIds.length || own.some((x) => !payload.attachmentIds.includes(x))) {
@@ -26211,6 +26239,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
           fail('ใบเสนอราคานี้ยืนยันคำสั่งซื้อแล้ว จึงสร้างฉบับแก้ไขไม่ได้', 409);
         }
       }
+      requireMockJobNotClosed(ticket);
       // mirrors DealQuotationRepository#hasOpenRevision's own guard -- a double-tap must not silently mint two
       // children sharing the same {base}-{n} number.
       if (hasOpenDealQuotationRevision(parent.id)) {
@@ -26235,6 +26264,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       if (!source) fail('ไม่พบใบเสนอราคานี้', 404);
       const ticket = db.tickets.find((t) => t.id === source.ticketId);
       requireDealQuotationWriteAccess(ticket, user, source.origin);
+      requireMockJobNotClosed(ticket);
       if (source.docStatus !== 'APPROVED') {
         fail('สร้างจากใบเดิมได้เฉพาะใบเสนอราคาที่อนุมัติแล้วเท่านั้น', 409);
       }
