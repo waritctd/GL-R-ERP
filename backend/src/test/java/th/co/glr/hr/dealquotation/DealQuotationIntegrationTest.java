@@ -293,6 +293,104 @@ class DealQuotationIntegrationTest extends AbstractPostgresIntegrationTest {
             .hasMessageContaining("กรุณาระบุจำนวนวันเครดิต อย่างน้อย 1 วัน");
     }
 
+    // Request #158: a cancelled or lost job takes no new, revised, submitted or approved quotation.
+
+    @Test
+    void cancelledOrLostJob_refusesCreateReviseReorderSubmitAndApprove_butStillLetsTheQueueDrain() {
+        DealQuotationDto approved = quotationService.approve(
+            quotationService.submit(quotationService.create(ticketId,
+                upsertRequest(List.of(sampleItem("100.00", 10))), salesActor).id(), salesActor).id(),
+            new ApproveRequest(null), salesManagerActor);
+        DealQuotationDto pending = quotationService.submit(createAlongsideLive(ticketId,
+            upsertRequest(List.of(sampleItem("100.00", 10))), salesActor).id(), salesActor);
+        DealQuotationDto draft = createAlongsideLive(ticketId,
+            upsertRequest(List.of(sampleItem("100.00", 10))), salesActor);
+
+        for (boolean lost : new boolean[] {false, true}) {
+            if (lost) {
+                jdbc.update("UPDATE sales.ticket SET status = 'draft' WHERE ticket_id = :id", Map.of("id", ticketId));
+                tickets.markDealLost(ticketId, "PRICE");
+            } else {
+                cancelJob(ticketId);
+            }
+            String message = lost ? th.co.glr.hr.ticket.DirectQuotationLocks.LOST_JOB_MESSAGE
+                : th.co.glr.hr.ticket.DirectQuotationLocks.CANCELLED_JOB_MESSAGE;
+            assertJobClosed(message, () -> quotationService.create(ticketId,
+                upsertRequest(List.of(sampleItem("100.00", 10))), salesActor));
+            assertJobClosed(message, () -> quotationService.createRevision(approved.id(), salesActor));
+            assertJobClosed(message, () -> quotationService.createReorder(approved.id(), salesActor));
+            assertJobClosed(message, () -> quotationService.submit(draft.id(), salesActor));
+            assertJobClosed(message,
+                () -> quotationService.approve(pending.id(), new ApproveRequest(null), salesManagerActor));
+            // Authorization still answers first.
+            assertForbidden(() -> quotationService.submit(draft.id(), otherSalesActor));
+            assertForbidden(() -> quotationService.approve(pending.id(), new ApproveRequest(null), salesActor));
+        }
+
+        // Nothing gets stuck: ตีกลับ, then the resubmit path is refused, and the draft can still be cancelled.
+        assertThat(quotationService.get(pending.id(), salesActor).docStatus())
+            .isEqualTo(QuotationStatus.PENDING_APPROVAL);
+        quotationService.reject(pending.id(),
+            new DealQuotationRequests.RejectRequest("งานปิดแล้ว"), salesManagerActor);
+        assertJobClosed(th.co.glr.hr.ticket.DirectQuotationLocks.LOST_JOB_MESSAGE,
+            () -> quotationService.submit(pending.id(), salesActor));
+        assertThat(quotationService.cancel(draft.id(),
+            new DealQuotationRequests.CancelRequest(null), salesActor).docStatus())
+            .isEqualTo(QuotationStatus.CANCELLED);
+    }
+
+    @Test
+    void pausedJob_stillSubmitsApprovesAndRevises() {
+        DealQuotationDto draft = quotationService.create(ticketId,
+            upsertRequest(List.of(sampleItem("100.00", 10))), salesActor);
+        tickets.updateLifecycle(ticketId, th.co.glr.hr.ticket.DealLifecycle.ON_HOLD);
+
+        quotationService.submit(draft.id(), salesActor);
+        DealQuotationDto approved =
+            quotationService.approve(draft.id(), new ApproveRequest(null), salesManagerActor);
+
+        assertThat(quotationService.createRevision(approved.id(), salesActor).docStatus())
+            .isEqualTo(QuotationStatus.DRAFT);
+    }
+
+    /** A cancel that has not committed yet: the approval waits on the job's row, then sees the cancel. */
+    @Test
+    void approveDuringAnUncommittedCancel_waitsAndIsRefused() throws Exception {
+        DealQuotationDto pending = quotationService.submit(quotationService.create(ticketId,
+            upsertRequest(List.of(sampleItem("100.00", 10))), salesActor).id(), salesActor);
+        DealQuotationService proxied = transactional(quotationService);
+        ExecutorService executor = Executors.newSingleThreadExecutor();
+        try (java.sql.Connection cancel = jdbc.getJdbcTemplate().getDataSource().getConnection()) {
+            cancel.setAutoCommit(false);
+            try (java.sql.Statement statement = cancel.createStatement()) {
+                statement.executeUpdate(
+                    "UPDATE sales.ticket SET lifecycle = 'CANCELLED' WHERE ticket_id = " + ticketId);
+            }
+            Future<DealQuotationDto> approval = executor.submit(
+                () -> proxied.approve(pending.id(), new ApproveRequest(null), salesManagerActor));
+            assertThatThrownBy(() -> approval.get(1, TimeUnit.SECONDS))
+                .isInstanceOf(java.util.concurrent.TimeoutException.class);
+            cancel.commit();
+            assertThatThrownBy(() -> approval.get(10, TimeUnit.SECONDS))
+                .hasRootCauseMessage(th.co.glr.hr.ticket.DirectQuotationLocks.CANCELLED_JOB_MESSAGE);
+        } finally {
+            executor.shutdownNow();
+        }
+    }
+
+    private void cancelJob(long id) {
+        tickets.cancelDeal(id, th.co.glr.hr.ticket.DealCancelReason.OTHER);
+        jdbc.update("UPDATE sales.ticket SET status = 'cancelled' WHERE ticket_id = :id", Map.of("id", id));
+        tickets.updateLifecycle(id, th.co.glr.hr.ticket.DealLifecycle.CANCELLED);
+    }
+
+    private void assertJobClosed(String message, Runnable action) {
+        assertThatThrownBy(action::run)
+            .isInstanceOf(ApiException.class)
+            .hasFieldOrPropertyWithValue("status", HttpStatus.CONFLICT)
+            .hasMessage(message);
+    }
+
     // Authz — wrong-way-round (the caller must NOT reach what they should not)
 
     @Test
