@@ -126,12 +126,35 @@ to confirm the Thai fonts.
 
 ### 6. Clean up
 
+Do this after every release, once the new version is live and checked. An image built on the server
+leaves unnamed build steps behind, and they fill the disk.
+
+First confirm the new image is saved in the registry. An answer of `manifest unknown` means it is
+not, so push it (step 3) before you go on:
+
+```bash
+docker manifest inspect ghcr.io/waritctd/glr-hr-backend:v2.3.0 > /dev/null && echo saved
+```
+
+Then clear the unnamed leftovers. Make sure no image build is running on the server. Never add `-a`:
+that also deletes the previous image you need for a rollback.
+
+```bash
+df -h /
+docker image prune                                            # asks first; unnamed, unused images only
+df -h /
+```
+
 Keep the previous image for a quick rollback; remove older ones after a week:
 
 ```bash
 docker image ls ghcr.io/waritctd/glr-hr-backend
+docker ps -a --format '{{.Image}}  {{.Names}}'                # keep every image listed here
 docker image rm ghcr.io/waritctd/glr-hr-backend:<old-tag>
 ```
+
+Before you remove an old tag, run the same `docker manifest inspect` check on it. If the registry
+does not have it, the server holds the only copy, so keep it.
 
 `GLR_IMAGE_TAG` in the server's `.env` is the record of what runs. `render.yaml` is no longer used
 for production.
