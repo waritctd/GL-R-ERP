@@ -14,6 +14,30 @@ public final class DirectQuotationLocks {
 
     private DirectQuotationLocks() {}
 
+    public static final String CANCELLED_JOB_MESSAGE =
+        "งานนี้ถูกยกเลิกแล้ว จึงสร้าง แก้ไข ส่ง หรืออนุมัติใบเสนอราคาไม่ได้";
+    public static final String LOST_JOB_MESSAGE =
+        "งานนี้บันทึกว่าเสียงานแล้ว จึงสร้าง แก้ไข ส่ง หรืออนุมัติใบเสนอราคาไม่ได้ — ถ้าลูกค้ากลับมา ให้เปิดงานอีกครั้งก่อน";
+
+    /**
+     * 409 when the job is cancelled or lost; paused and completed jobs pass. Locks the job's row and re-reads it, so a
+     * cancel running at the same time is either seen here or waits for the caller to commit. Callers run authz FIRST,
+     * take any pricing-request and {@code DealQuotationRepository#lockTicket} lock before this, and write nothing to
+     * the job's quotations before it (cancel holds this row while it supersedes them).
+     */
+    public static void requireJobNotClosed(TicketRepository tickets, long ticketId) {
+        tickets.lockTicketAgainstClose(ticketId);
+        TicketSummaryDto job = tickets.findById(ticketId)
+            .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "ไม่พบงานนี้"))
+            .summary();
+        if (DealLifecycle.CANCELLED.equals(job.lifecycle()) || TicketStatus.CANCELLED.equals(job.status())) {
+            throw new ApiException(HttpStatus.CONFLICT, CANCELLED_JOB_MESSAGE);
+        }
+        if (DealLifecycle.CLOSED_LOST.equals(job.lifecycle())) {
+            throw new ApiException(HttpStatus.CONFLICT, LOST_JOB_MESSAGE);
+        }
+    }
+
     /** 409 when ticketId has a live DEAL_DIRECT quotation; a no-op otherwise. Callers run their own authz check
      * FIRST, so a caller with no access gets the 403, never this 409. */
     public static void requireNoLiveDirectQuotation(TicketRepository tickets, long ticketId) {
