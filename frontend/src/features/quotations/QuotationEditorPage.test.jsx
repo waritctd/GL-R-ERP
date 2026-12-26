@@ -340,6 +340,16 @@ describe('QuotationEditorPage approval flow (#M5, #M8)', () => {
     await waitFor(() => expect(api.dealQuotations.approve).toHaveBeenCalledWith('5', { attachmentIds: [] }));
   });
 
+  it('a cancelled job: the approver is told why, keeps ไม่อนุมัติ, and has no อนุมัติ', async () => {
+    api.dealQuotations.get.mockResolvedValue({
+      quotation: baseQuotation({ docStatus: 'PENDING_APPROVAL', jobClosed: 'CANCELLED' }),
+    });
+    renderEditor('/quotations/5', ceoUser);
+    expect((await screen.findByTestId('closed-job-notice')).textContent).toContain('งานนี้ยกเลิกแล้ว — อนุมัติไม่ได้');
+    expect(screen.getByRole('button', { name: 'ไม่อนุมัติ' })).not.toBeNull();
+    expect(screen.queryByRole('button', { name: 'อนุมัติ' })).toBeNull();
+  });
+
   it('a 409 from approve refetches the quotation and surfaces the backend\'s own Thai message', async () => {
     api.dealQuotations.get.mockResolvedValue({
       quotation: baseQuotation({ docStatus: 'PENDING_APPROVAL', number: 'QT-2026-0005' }),

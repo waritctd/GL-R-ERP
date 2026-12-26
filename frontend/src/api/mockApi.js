@@ -6738,11 +6738,17 @@ function mockDocumentChainFor(ticket, user) {
 }
 // Request #158, mirrors DirectQuotationLocks#requireJobNotClosed: no quotation is created, revised,
 // submitted or approved on a cancelled or lost job. Paused and completed jobs pass.
+/** Mirrors DealQuotationDto#jobClosed: 'CANCELLED' | 'LOST' | null. */
+function mockJobClosed(ticket) {
+  if (ticket?.lifecycle === 'CANCELLED' || ticket?.status === 'cancelled') return 'CANCELLED';
+  return ticket?.lifecycle === 'CLOSED_LOST' ? 'LOST' : null;
+}
+
 function requireMockJobNotClosed(ticket) {
-  if (ticket?.lifecycle === 'CANCELLED' || ticket?.status === 'cancelled') {
+  if (mockJobClosed(ticket) === 'CANCELLED') {
     fail('งานนี้ถูกยกเลิกแล้ว จึงสร้าง แก้ไข ส่ง หรืออนุมัติใบเสนอราคาไม่ได้', 409);
   }
-  if (ticket?.lifecycle === 'CLOSED_LOST') {
+  if (mockJobClosed(ticket) === 'LOST') {
     fail('งานนี้บันทึกว่าเสียงานแล้ว จึงสร้าง แก้ไข ส่ง หรืออนุมัติใบเสนอราคาไม่ได้ — ถ้าลูกค้ากลับมา ให้เปิดงานอีกครั้งก่อน', 409);
   }
 }
@@ -10311,6 +10317,7 @@ function buildDealQuotationDto(row) {
     ticketId: row.ticketId,
     ticketCode: dealTicket?.code ?? null,
     dealStage: dealTicket?.salesStage ?? null,
+    jobClosed: mockJobClosed(dealTicket),
     readOnly: false,
     origin,
     pricingRequestId: origin === 'PRICING_REQUEST' ? (row.pricingRequestId ?? null) : null,
