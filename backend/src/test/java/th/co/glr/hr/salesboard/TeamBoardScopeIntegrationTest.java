@@ -199,6 +199,9 @@ class TeamBoardScopeIntegrationTest extends AbstractDealQuotationSlice2Integrati
         assertThat(project.get("olderCount").asInt()).isZero();
         assertThat(project.get("tickets").size()).isEqualTo(2);
         assertThat(okAt("/api/tickets?fold=project&period=2026-Q4&periodScope=older", salesManagerActor).get("tickets").size()).isZero();
+        // and the quarter figures no longer count that root as ended while its add-on is still work to do
+        assertThat(okAt("/api/sales/team-overview?quarter=2026-Q3", salesManagerActor)
+            .get("quarterStats").get("previousDelivered").get("count").asInt()).isZero();
     }
 
     // ── helpers ──────────────────────────────────────────────────────────────
