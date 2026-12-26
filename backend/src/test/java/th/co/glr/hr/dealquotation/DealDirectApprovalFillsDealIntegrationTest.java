@@ -6,6 +6,7 @@ import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIf;
+import org.springframework.http.HttpStatus;
 import th.co.glr.hr.customer.CustomerDto;
 import th.co.glr.hr.dealquotation.DealQuotationDtos.DealQuotationDto;
 import th.co.glr.hr.dealquotation.DealQuotationRequests.ApproveRequest;
@@ -121,7 +122,7 @@ class DealDirectApprovalFillsDealIntegrationTest extends AbstractDealQuotationSl
     }
 
     @Test
-    void lostDealIsNotAdvancedOrFilled() {
+    void lostDealRefusesSubmit_andIsNotAdvancedOrFilled() {
         long ticket = deal(salesActor);
         DealQuotationDto created = quotationService.create(ticket, draft("DESIGNER"), salesActor);
         setUnitCode(created.id(), DESIGNER_CODE);
@@ -129,7 +130,7 @@ class DealDirectApprovalFillsDealIntegrationTest extends AbstractDealQuotationSl
         jdbc.update("UPDATE sales.ticket SET lifecycle = :l WHERE ticket_id = :id",
             Map.of("l", DealLifecycle.CLOSED_LOST, "id", ticket));
 
-        approve(created);
+        refusal(() -> quotationService.submit(created.id(), salesActor), HttpStatus.CONFLICT);
 
         assertThat(summary(ticket).salesStage()).isEqualTo(DealStage.SPEC_APPROVED);
         assertThat(parties(ticket).get("designer_name")).isNull();

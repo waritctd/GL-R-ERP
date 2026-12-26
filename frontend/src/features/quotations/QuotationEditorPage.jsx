@@ -25,7 +25,7 @@ import { addDaysIso, bangkokTodayIso, dealStageLabel, entryChannelLabel, formatS
 import {
   canApproveDealQuotation, canApproveDealQuotationNow, canCancelDealQuotation, canCopyDealQuotation, canCreateDealQuotation,
   canChangeDealCustomer, canCreateDealQuotationStandalone, canDecideDealQuotation, canEditDealQuotation,
-  canPromoteDealQuotationToDeal, canReviseDealQuotation, orderConfirmationOf, canSubmitDealQuotation, DEPOSIT_PERCENT_PRESETS,
+  canPromoteDealQuotationToDeal, canReviseDealQuotation, orderConfirmationOf, canSubmitDealQuotation, closedJobLabel, DEPOSIT_PERCENT_PRESETS,
   CONFIRM_ORDER_FROM_QUOTATION_COPY, REVISION_RECIPIENT_LOCKED_MESSAGE, quotationRecipientOption, recipientForDealStage, recipientForEntryChannel,
   availablePriceModes, PRICE_MODE_OPTIONS, adjustmentDescriptionPreview, buildQuotationChecklist, currencyForLanguage, missingLeadTimeMessage, splitQuotationChecklist, DOCUMENT_LANGUAGE_OPTIONS,
   isEffectiveZeroDeposit,
@@ -56,6 +56,7 @@ import { focusQuotationField, QuotationChecklist } from './QuotationChecklist.js
 import { QuotationContactPicker } from './QuotationContactPicker.jsx';
 import { QuotationDocumentView } from './QuotationDocumentView.jsx';
 import { QuotationChainNotice, QuotationDocumentChain } from './QuotationDocumentChain.jsx';
+import { ClosedJobNotice } from './ClosedJobNotice.jsx';
 import { quotationChainSteps, quotationChainView } from './quotationChain.js';
 import { invalidateDealDocuments, useDocumentChain } from '../documentChain/documentChain.js';
 import { QuotationAttachmentsLink, QuotationAttachmentsPanel } from './QuotationAttachmentsPanel.jsx';
@@ -1801,7 +1802,7 @@ export function QuotationEditorPage({ user, showToast }) {
   // The eligibility flag is computed outside the effect so it, not a re-render, is what the
   // dependency array keys on; `items`/`terms` are the edits that restart the debounce.
   const autoSaveEligible = Boolean(id) && dirty && !hasValidationErrors && !!quotation
-    && isDealQuotationEditable(quotation) && canEditDealQuotation(user, quotation)
+    && isDealQuotationEditable(quotation) && canEditDealQuotation(user, quotation) && !closedJobLabel(quotation)
     && !submitConfirmOpen && !submitMutation.isPending;
   const { isPending: updatePending } = updateMutation;
   useEffect(() => {
@@ -2306,7 +2307,7 @@ export function QuotationEditorPage({ user, showToast }) {
   // "สร้างใบเสนอราคา" link with. isInlineCreate has no ticket to check ownership against yet, so
   // the role-only canCreateDealQuotationStandalone stands in for that moment.
   const isEditable = quotation
-    ? (isDealQuotationEditable(quotation) && canEditDealQuotation(user, quotation))
+    ? (isDealQuotationEditable(quotation) && canEditDealQuotation(user, quotation) && !closedJobLabel(quotation))
     : isInlineCreate
       ? canCreateDealQuotationStandalone(user)
       : canCreateDealQuotation(user, ticket);
@@ -2646,7 +2647,7 @@ export function QuotationEditorPage({ user, showToast }) {
           ) : null}
         </>
       ) : null}
-      {quotation && canDecideDealQuotation(user, quotation)
+      {quotation && canDecideDealQuotation(user, quotation) && !closedJobLabel(quotation)
           && !canApproveDealQuotationNow(user, quotation) ? (
         <p className="m-0 basis-full text-xs text-text-muted">
           มีรายการที่เปลี่ยนจากราคา CEO — ต้องให้ CEO อนุมัติ
@@ -2763,7 +2764,7 @@ export function QuotationEditorPage({ user, showToast }) {
       confirmBusy={promoteMutation.isPending}
       showToast={showToast}
     />
-  ) : chainView.mode === 'notice' ? (
+  ) : chainView.mode === 'notice' && !(closedJobLabel(quotation) && ['DEAL_LOST', 'DEAL_CANCELLED'].includes(chainView.reason)) ? (
     <QuotationChainNotice view={chainView} />
   ) : null;
   // Desktop rail only: while the chain shows, its ยืนยันคำสั่งซื้อ is the status panel's first button.
@@ -3490,6 +3491,7 @@ export function QuotationEditorPage({ user, showToast }) {
           actions={headerActions}
         />
         )}
+          <ClosedJobNotice user={user} quotation={quotation} dealHref={canOpenStripDeal ? `/tickets/${stripDealId}` : null} />
           {deskEdit || (phoneEdit && !id) ? null : dealStrip}
           {chainCard}
           {notices}
@@ -3510,6 +3512,7 @@ export function QuotationEditorPage({ user, showToast }) {
               </span>
             )}
           />
+          <ClosedJobNotice user={user} quotation={quotation} dealHref={canOpenStripDeal ? `/tickets/${stripDealId}` : null} />
           <div className={deskCols}>
             <div className={deskStack}>
               {notices}
@@ -3520,6 +3523,7 @@ export function QuotationEditorPage({ user, showToast }) {
                 <div className="flex flex-wrap items-center gap-2 px-5 pb-1.5 text-xs text-text-muted empty:hidden">
                   {revisionLine ? <span>{revisionLine}</span> : null}
                   <ApprovalBasisPill quotation={quotation} />
+                  {closedJobLabel(quotation) ? <span>{`งาน ${stripDeal?.code ?? ''} · ${closedJobLabel(quotation)}`}</span> : null}
                   {isPricingRequestOrigin && quotation.pricingRequestId ? (
                     <Link to={`/pricing-requests/${quotation.pricingRequestId}`} className="font-bold text-link underline">
                       สร้างจากคำขอราคา {quotation.pricingRequestCode ?? `#${quotation.pricingRequestId}`}

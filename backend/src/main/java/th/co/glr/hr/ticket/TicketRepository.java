@@ -1920,6 +1920,13 @@ public class TicketRepository {
             Map.of("id", ticketId), (rs, n) -> rs.getString(1)).stream().findFirst().orElse(null);
     }
 
+    /** Locks the deal's row against a concurrent cancel/markLost (the lock their UPDATE takes), while leaving the
+     * foreign-key locks of rows that merely point at the deal alone. */
+    public void lockTicketAgainstClose(long ticketId) {
+        jdbc.queryForList("SELECT 1 FROM sales.ticket WHERE ticket_id = :id FOR NO KEY UPDATE",
+            Map.of("id", ticketId), Integer.class);
+    }
+
     /**
      * One finalized quotation per deal, across BOTH คำขอราคา origins:
      * {@code true} when {@code sales.quotation} already carries an {@code ACCEPTED} row for this

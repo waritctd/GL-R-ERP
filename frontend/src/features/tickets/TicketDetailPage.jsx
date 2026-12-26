@@ -660,6 +660,10 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
     mutationFn: ({ fn }) => fn(),
     onSuccess: (response, { successMsg }) => {
       applyTicketUpdate(response.ticket);
+      // A quotation read carries its job's state (jobClosed): cancel / lost / reopen must not leave it stale.
+      queryClient.invalidateQueries({ queryKey: ['dealQuotations'] });
+      // Same for the quotation page's สั่งเพิ่ม button, which only an open job offers.
+      queryClient.invalidateQueries({ queryKey: [...queryKeys.ticketDetail(ticketId), 'addOnSummary'] });
       showToast('success', successMsg);
       resetActionDrafts();
     },

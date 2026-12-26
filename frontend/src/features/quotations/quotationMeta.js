@@ -123,7 +123,32 @@ export function isDealQuotationEditable(quotation) {
   return quotation?.docStatus === 'DRAFT';
 }
 
+/** `quotation.jobClosed` is the server's: 'CANCELLED' | 'LOST' | null. Its job refuses create, revise, submit and
+ * approve (DirectQuotationLocks#requireJobNotClosed); view, download, reject and cancelling a draft stay. */
+const JOB_CLOSED_LABEL = { CANCELLED: 'ยกเลิกแล้ว', LOST: 'เสียแล้ว' };
+
+export function closedJobLabel(quotation) {
+  return JOB_CLOSED_LABEL[quotation?.jobClosed] ?? null;
+}
+
+/** The quotation page's notice for a closed job ({title, body}), or null. */
+export function closedJobNotice(user, quotation) {
+  const label = closedJobLabel(quotation);
+  if (!label) return null;
+  const title = `งานนี้${label}`;
+  const reopen = quotation.jobClosed === 'LOST' ? ' · ถ้าลูกค้ากลับมา ให้เปิดงานอีกครั้งก่อน' : '';
+  if (canDecideDealQuotation(user, quotation)) {
+    return { title: `${title} — อนุมัติไม่ได้`, body: 'กด ไม่อนุมัติ เพื่อนำใบนี้ออกจากคิว' };
+  }
+  if (quotation.docStatus === 'DRAFT') return { title, body: `แก้ไขและส่งขออนุมัติไม่ได้${reopen}` };
+  if (quotation.docStatus === 'APPROVED') {
+    return { title, body: `สร้างฉบับแก้ไขและยืนยันคำสั่งซื้อไม่ได้อีก · ดู ดาวน์โหลด และคัดลอกไปงานใหม่ได้ตามเดิม${reopen}` };
+  }
+  return { title, body: `แก้ไข ส่ง หรืออนุมัติใบเสนอราคาของงานนี้ไม่ได้ · ดูและดาวน์โหลดได้ตามเดิม${reopen}` };
+}
+
 export function canSubmitDealQuotation(user, quotation) {
+  if (closedJobLabel(quotation)) return false;
   return canEditDealQuotation(user, quotation) && canTransitionDealQuotation(quotation?.docStatus, 'PENDING_APPROVAL');
 }
 
@@ -134,6 +159,7 @@ export function canCancelDealQuotation(user, quotation) {
 /** "APPROVED -> (revise) -> new DRAFT child": a DEAL_DIRECT quotation may be revised only when APPROVED.
  * Display-only; the server re-checks. */
 export function canReviseDealQuotation(user, quotation, order) {
+  if (closedJobLabel(quotation)) return false;
   if (quotation?.origin === 'PRICING_REQUEST') {
     return user?.role === 'sales'
       && quotation.salesRepId != null && Number(quotation.salesRepId) === Number(user.id)
@@ -162,6 +188,7 @@ export function orderConfirmationOf(events) {
  * idempotently. Display-only: the server re-checks. */
 export function canPromoteDealQuotationToDeal(user, quotation) {
   return canEditDealQuotation(user, quotation)
+    && !closedJobLabel(quotation)
     && quotation?.docStatus === 'APPROVED'
     && (quotation?.origin ?? 'DEAL_DIRECT') === 'DEAL_DIRECT';
 }
@@ -236,7 +263,7 @@ function dealQuotationRequiresCeoApproval(quotation) {
 /** canDecideDealQuotation, further refused for a sales_manager once the quotation no longer matches the CEO's
  * decision — the one case an otherwise-eligible sales_manager may NOT approve. */
 export function canApproveDealQuotationNow(user, quotation) {
-  if (!canDecideDealQuotation(user, quotation)) return false;
+  if (!canDecideDealQuotation(user, quotation) || closedJobLabel(quotation)) return false;
   return user?.role === 'ceo' || !dealQuotationRequiresCeoApproval(quotation);
 }
 

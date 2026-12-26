@@ -138,6 +138,7 @@ public class CustomerQuotationService {
         requireActiveDeal(summary.requireTicketId());
         String clientRequestId = validateUuid(request.clientRequestId());
         quotations.lockPricingRequest(pricingRequestId);
+        requireJobNotClosed(summary.requireTicketId());
         if (clientRequestId != null) {
             Optional<Long> replay = quotations.findIdByClientRequestId(actor.id(), clientRequestId);
             if (replay.isPresent()) {
@@ -327,6 +328,7 @@ public class CustomerQuotationService {
                 return requireQuotation(replay.get());
             }
         }
+        requireJobNotClosed(preview.ticketId()); // after the replay: a retry of a finished issue still answers
         CustomerQuotationDto quotation = requireQuotation(quotationId);
         if (!isOpenForIssue(quotation.docStatus())) {
             if (QuotationStatus.ISSUED.equals(quotation.docStatus())) {
@@ -434,6 +436,7 @@ public class CustomerQuotationService {
         requireActiveDeal(summary.requireTicketId());
         String clientRequestId = validateUuid(request.clientRequestId());
         quotations.lockPricingRequest(source.pricingRequestId());
+        requireJobNotClosed(summary.requireTicketId());
         if (clientRequestId != null) {
             Optional<Long> replay = quotations.findIdByClientRequestId(actor.id(), clientRequestId);
             if (replay.isPresent()) {
@@ -860,6 +863,10 @@ public class CustomerQuotationService {
             throw new ApiException(HttpStatus.CONFLICT, "แก้ไขได้เฉพาะใบเสนอราคาที่ยังเป็นร่างเท่านั้น (ปัจจุบัน: "
                 + quotation.docStatus() + ")");
         }
+    }
+
+    private void requireJobNotClosed(long ticketId) {
+        th.co.glr.hr.ticket.DirectQuotationLocks.requireJobNotClosed(tickets, ticketId);
     }
 
     private void requireActiveDeal(long ticketId) {
