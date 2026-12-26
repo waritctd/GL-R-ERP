@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Avatar } from '../../components/common/Avatar.jsx';
 import { Button } from '../../components/common/Button.jsx';
+import { useDecisionGroups } from '../../components/common/DecisionGroups.jsx';
 import { ConfirmDialog } from '../../components/common/ConfirmDialog.jsx';
 import { EmptyState } from '../../components/common/EmptyState.jsx';
 import { Icon } from '../../components/common/Icon.jsx';
@@ -15,6 +16,8 @@ import { formatShortDate, requestStatus, formatThaiDate } from '../../utils/form
 export function ProfileRequestsPage({ profileRequests, onReview, showToast }) {
   const pendingCount = profileRequests.filter((request) => request.status === 'pending').length;
   const [confirmState, setConfirmState] = useState(null);
+  // spec 0036: รอตัดสิน on top, the decided requests one line per month.
+  const groupRequests = useDecisionGroups(profileRequests, { isPending: (request) => request.status === 'pending' });
   const [busy, setBusy] = useState(false);
   const isMobile = useIsMobile();
 
@@ -178,7 +181,7 @@ export function ProfileRequestsPage({ profileRequests, onReview, showToast }) {
         </div>
         {profileRequests.length === 0 ? (
           <EmptyState icon="clipboard" title="ยังไม่มีคำขอ" />
-        ) : profileRequests.map((request) => {
+        ) : groupRequests((request) => {
           const status = requestStatus(request.status);
           return (
             <div className="request-table data-row" key={request.id}>

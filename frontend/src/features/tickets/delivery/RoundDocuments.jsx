@@ -13,7 +13,8 @@ import { cn } from '../../../utils/cn.js';
 import { formatMoney, formatThaiDate } from '../../../utils/format.js';
 import { blockedText, depositHint, remainingHint } from '../../documentChain/documentChainText.js';
 import { useDocumentChain } from '../../documentChain/documentChain.js';
-import { DOC_AMBIGUOUS_TEXT, docBelongsToRound, openBlobInTab } from './deliveryRound.js';
+import { openBlobInTab } from '../../../utils/openBlobInTab.js';
+import { DOC_AMBIGUOUS_TEXT, docBelongsToRound } from './deliveryRound.js';
 import { depositNoticesQueryOptions } from '../../deposits/createDepositNoticeDraft.js';
 
 // The PDF of each kind. The routes answer as a download (Content-Disposition: attachment), so a plain link would save the

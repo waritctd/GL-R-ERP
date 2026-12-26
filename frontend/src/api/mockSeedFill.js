@@ -480,6 +480,35 @@ export function seedMockFill(ctx) {
     });
   }
 
+  // งานเก่า (spec 0036): a few made up งาน that finished in earlier quarters, so the quarter stepper, the งานเก่า groups
+  // and the search over every period have something to show. Bare rows: no documents ride on them.
+  if (root && !db.tickets.some((x) => String(x.code).startsWith('PR-OLD-'))) {
+    [
+      ['คอนโด ตัวอย่าง ริเวอร์วิว', 'บริษัท ตัวอย่าง ริเวอร์วิว จำกัด', -100, 'COMPLETED', 412000],
+      ['โรงแรม ตัวอย่าง ซีไซด์', 'บริษัท ตัวอย่าง ซีไซด์ จำกัด', -128, 'COMPLETED', 1280000],
+      ['อาคารสำนักงาน ตัวอย่าง ทาวเวอร์', 'บริษัท ตัวอย่าง ทาวเวอร์ จำกัด', -155, 'CLOSED_LOST', 760000],
+      ['บ้านเดี่ยว ตัวอย่าง การ์เด้น', 'คุณตัวอย่าง การ์เด้น', -205, 'COMPLETED', 96500],
+      ['ร้านอาหาร ตัวอย่าง เทอเรซ', 'บริษัท ตัวอย่าง เทอเรซ จำกัด', -290, 'COMPLETED', 233000],
+    ].forEach(([title, customerName, offset, lifecycle, value], i) => {
+      const done = stamp(t(offset));
+      const lost = lifecycle === 'CLOSED_LOST';
+      db.tickets.push({
+        ...structuredClone({ ...root, events: [], items: [], quotations: [], quotation: null }),
+        id: Math.max(...db.tickets.map((x) => x.id)) + 1, code: `PR-OLD-${String(i + 1).padStart(4, '0')}`,
+        title, customerName, projectId: null, parentTicketId: null, childKind: null,
+        status: 'closed', lifecycle, salesStage: lost ? 'NEGOTIATION' : 'CLOSED_PAID',
+        paymentStatus: lost ? null : 'FULLY_PAID', fulfillmentStatus: lost ? null : 'FULLY_DELIVERED',
+        lostReason: lost ? 'PRICE' : null, lostAt: lost ? done : null,
+        quotationOnly: false, orderConfirmedQuotationId: null, stageUpdatedAt: done,
+        createdAt: t(offset - 60), updatedAt: t(offset), closedAt: lost ? null : done,
+        estimatedValue: value, importedValue: null, expectedQuarter: null, buyerName: null, pauseReturnOn: null,
+        lastFollowUpAt: null, nextFollowUpAt: null,
+        quotations: lost ? [] : [{ id: 9910 + i, docStatus: 'ACCEPTED', totalAmount: value, recipientType: 'BUYER', issuedAt: done, acceptedAt: done }],
+        events: [],
+      });
+    });
+  }
+
   return {
     importRequestSeq: irId, shipmentRoundSeq: roundId, shipmentLotSeq: lotId, shipmentDocSeq: docId, noProjectDocSeq: noProjectSeq,
     deliveryRequestSeq: requestId, receiptImportSeq: 2, receiptRowSeq: 4,

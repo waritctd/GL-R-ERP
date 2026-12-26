@@ -664,6 +664,11 @@ export function buildDemoNotifications() {
     // QT-2026-0001..0008 ever get created.
     { id: 6, userId: 6, ticketId: 5, ticketCode: 'PR-2026-0005', type: 'CUSTOMER_QUOTATION_ISSUED', message: 'ใบเสนอราคา QT-2026-0002 ถูกออกแล้ว', read: true, createdAt: '2026-07-21T09:00:00Z' },
     { id: 7, userId: 7, ticketId: 7, ticketCode: 'PR-2026-0007', type: 'ORDER_CONFIRMED', message: 'ลูกค้ายืนยันคำสั่งซื้อของงาน PR-2026-0007 แล้ว', read: false, createdAt: '2026-07-25T13:00:00Z' },
+    // The CEO's แจ้งเตือน (spec 0036): with id 1 a ต้องทำ notice, with id 5 a งาน that has three notices to group, and
+    // one opened notice old enough to file under "เก่ากว่า 14 วัน".
+    { id: 9, userId: 8, ticketId: 4, ticketCode: 'PR-2026-0004', type: 'ORDER_CONFIRMED', message: 'ลูกค้ายืนยันคำสั่งซื้อของงาน PR-2026-0004 แล้ว', read: false, createdAt: '2026-07-22T09:00:00Z' },
+    { id: 10, userId: 8, ticketId: 4, ticketCode: 'PR-2026-0004', type: 'PAYMENT_RECEIVED', message: 'ได้รับมัดจำของงาน PR-2026-0004 แล้ว', read: true, createdAt: new Date().toISOString() },
+    { id: 11, userId: 8, ticketId: 7, ticketCode: 'PR-2026-0007', type: 'ORDER_CONFIRMED', message: 'ลูกค้ายืนยันคำสั่งซื้อของงาน PR-2026-0007 แล้ว', read: true, createdAt: '2026-07-25T13:00:00Z' },
     { id: 8, userId: 12, ticketId: 16, ticketCode: 'PR-2026-0016', type: 'PRICING_REQUEST_SUBMITTED', message: 'คำขอราคาของคุณถูกส่งเข้าคิวฝ่ายนำเข้าแล้ว', read: false, createdAt: '2026-07-28T10:00:00Z' },
   ];
 }

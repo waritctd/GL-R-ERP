@@ -6,6 +6,7 @@ import { z } from 'zod';
 import { api } from '../../api/index.js';
 import { queryKeys } from '../../api/queryKeys.js';
 import { Button } from '../../components/common/Button.jsx';
+import { useDecisionGroups } from '../../components/common/DecisionGroups.jsx';
 import { CompactStatRow } from '../../components/common/CompactStatRow.jsx';
 import { ConfirmDialog } from '../../components/common/ConfirmDialog.jsx';
 import { DeskPanel, deskBody, deskFoot, deskStack, deskTable } from '../../components/common/desk.jsx';
@@ -281,6 +282,8 @@ export function OvertimePanel({ user, currentEmployee, showToast, renderHead }) 
     refetchOnWindowFocus: true,
   });
   const requests = useMemo(() => requestsQuery.data ?? [], [requestsQuery.data]);
+  // spec 0036: รอตัดสิน on top, the decided requests one line per month. A chosen status shows the plain list.
+  const groupRequests = useDecisionGroups(requests, { isPending: (request) => request.status === 'SUBMITTED' || request.status === 'MANAGER_APPROVED', enabled: !appliedFilters.status });
   const loading = requestsQuery.isLoading || requestsQuery.isFetching;
 
   useEffect(() => {
@@ -1097,7 +1100,7 @@ export function OvertimePanel({ user, currentEmployee, showToast, renderHead }) 
                       {['วันที่', 'แผน OT', 'เหตุผล', 'ขั้นอนุมัติ', 'สถานะ'].map((head) => <th key={head} className={deskTable.th}>{head}</th>)}
                     </tr>
                   </thead>
-                  <tbody>{requests.map(deskRow)}</tbody>
+                  <tbody>{groupRequests(deskRow, (node, key) => <tr key={key}><td colSpan={99} className="p-0">{node}</td></tr>)}</tbody>
                 </table>
               </div>
             )}
@@ -1229,7 +1232,7 @@ export function OvertimePanel({ user, currentEmployee, showToast, renderHead }) 
           <PhoneCard>
             {loading ? <p className="m-0 px-4 py-6 text-center text-text-muted">กำลังโหลดคำขอ OT</p>
               : requests.length === 0 ? <p className="m-0 px-4 py-6 text-center text-text-muted">ยังไม่มีคำขอ OT</p>
-                : requests.map(phoneRow)}
+                : groupRequests(phoneRow)}
           </PhoneCard>
         </PhoneSection>
         {ownOnly ? null : (
@@ -1411,7 +1414,7 @@ export function OvertimePanel({ user, currentEmployee, showToast, renderHead }) 
           <EmptyState icon="clock" title="กำลังโหลดคำขอ OT" />
         ) : requests.length === 0 ? (
           <EmptyState icon="clock" title="ยังไม่มีคำขอ OT" description="ลองเปลี่ยนช่วงวันที่หรือยื่นคำขอใหม่" />
-        ) : requests.map((request) => {
+        ) : groupRequests((request) => {
           const status = statusInfo(request.status, request.pendingApproverRole);
           const isPending = request.status === 'SUBMITTED' || request.status === 'MANAGER_APPROVED';
           const pendingApproverNote = isPending

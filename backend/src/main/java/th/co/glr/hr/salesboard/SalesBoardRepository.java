@@ -64,6 +64,7 @@ public class SalesBoardRepository {
                q.total_amount, q.document_language, q.currency, q.expired, q.number AS quotation_number,
                t.buyer_name,
                %4$s AS awarded_buyer,
+               %5$s AS finished_on,
                (SELECT MIN(ep.expected_week) FROM sales.expected_payment ep
                  WHERE ep.ticket_id = t.ticket_id AND ep.kind = 'DEPOSIT' AND ep.status = 'OPEN') AS expected_deposit_week,
                (t.payment_status IN (:depositInHandStatuses)
@@ -89,7 +90,8 @@ public class SalesBoardRepository {
                ORDER BY a.created_at DESC, a.id DESC
                LIMIT 1
           ) la ON TRUE
-        """.formatted(QuietRule.lastTouchedSql("t"), QuietRule.quietSql("t"), QuietRule.returningSql("t"), TicketRepository.AWARDED_BUYER_SQL);
+        """.formatted(QuietRule.lastTouchedSql("t"), QuietRule.quietSql("t"), QuietRule.returningSql("t"), TicketRepository.AWARDED_BUYER_SQL,
+            th.co.glr.hr.ticket.FinishedRule.finishedOnSql("t"));
 
     /** The board: open ACTIVE deals. */
     private static final String ACTIVE_WHERE = """
@@ -153,6 +155,36 @@ public class SalesBoardRepository {
      * {@link #activeDealsAllReps}. */
     public List<BoardDeal> returningPausedDealsAllReps() {
         return fold(jdbc.query(RETURNING_SELECT + " ORDER BY last_touched_at, t.ticket_id", params(), this::map), null, true);
+    }
+
+    /** One order that finished (FinishedRule): how it ended, and its board value. */
+    public record FinishedOrder(java.time.LocalDate finishedOn, boolean lost, boolean addOn, BigDecimal value, String currency) {}
+
+    /**
+     * Every rep's orders that finished from {@code from} up to (not including) {@code to}, for the team overview's
+     * quarter figures (spec 0036). Only for sales_manager/ceo, like {@link #activeDealsAllReps}. {@code lost} is true
+     * for a lost or cancelled order; the others ended delivered or closed.
+     */
+    public List<FinishedOrder> finishedAllReps(java.time.LocalDate from, java.time.LocalDate to) {
+        String finished = th.co.glr.hr.ticket.FinishedRule.finishedOnSql("t");
+        // A project (a root order and its add-on orders) is not ended while one of its ACTIVE orders is still work to
+        // do, the same as FinishedRule.ofProject on the board, so such an order is left out of the figures.
+        String projectOpen = """
+             AND NOT EXISTS (
+               SELECT 1 FROM sales.ticket o
+                WHERE o.ticket_id <> t.ticket_id AND o.lifecycle = 'ACTIVE' AND %s IS NULL
+                  AND ((o.child_kind = 'ADD_ON' AND o.parent_ticket_id =
+                          CASE WHEN t.child_kind = 'ADD_ON' THEN t.parent_ticket_id ELSE t.ticket_id END)
+                       OR (t.child_kind = 'ADD_ON' AND o.ticket_id = t.parent_ticket_id)))
+            """.formatted(th.co.glr.hr.ticket.FinishedRule.finishedOnSql("o"));
+        return jdbc.query(ROW_SELECT + " WHERE " + finished + " >= :finishedFrom AND " + finished + " < :finishedTo" + projectOpen,
+            params().addValue("finishedFrom", from, java.sql.Types.DATE).addValue("finishedTo", to, java.sql.Types.DATE),
+            (rs, n) -> {
+                Row row = map(rs, n);
+                return new FinishedOrder(row.deal().finishedOn(),
+                    "CLOSED_LOST".equals(row.lifecycle()) || "CANCELLED".equals(row.lifecycle()),
+                    row.isAddOn(), row.deal().value(), row.deal().currency());
+            });
     }
 
     /** The bind parameters every board read needs: the value statuses, the quiet threshold, and the Asia/Bangkok
@@ -232,7 +264,8 @@ public class SalesBoardRepository {
             rs.getBoolean("returning"), rs.getObject("pause_return_on", java.time.LocalDate.class),
             rs.getString("quotation_number"), rs.getString("buyer_name"),
             rs.getObject("expected_deposit_week", java.time.LocalDate.class), rs.getBoolean("deposit_received"),
-            null, false, 1, List.of(rs.getString("code")), 1, rs.getLong("ticket_id"), rs.getString("awarded_buyer"));
+            null, false, 1, List.of(rs.getString("code")), 1, rs.getLong("ticket_id"), rs.getString("awarded_buyer"),
+            rs.getObject("finished_on", java.time.LocalDate.class));
         return new Row(deal, rs.getString("code"), rs.getObject("parent_ticket_id", Long.class),
             rs.getString("child_kind"), rs.getString("lifecycle"), rs.getBoolean("has_add_on"));
     }
@@ -298,7 +331,8 @@ public class SalesBoardRepository {
         long linkId = p.mayOpenRoot() ? root.ticketId() : lead.ticketId();
         BoardDeal deal = lead.asProject(linkId, root, owner.ownerId(), owner.ownerName(), value, currency,
             p.count(), p.open().size(), p.codes(Row::code),
-            ProjectFold.buyerLabel(p.orders(), o -> o.deal().awardedBuyerName()));
+            ProjectFold.buyerLabel(p.orders(), o -> o.deal().awardedBuyerName()))
+            .withFinishedOn(th.co.glr.hr.ticket.FinishedRule.ofProject(counted.stream().map(o -> o.deal().finishedOn()).toList()));
         return new Row(deal, p.root().code(), null, null, p.lead().lifecycle(), false);
     }
 

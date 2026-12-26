@@ -43,6 +43,8 @@ public final class SalesBoardDtos {
      * {@code awardedBuyerName}: the AWARDED buyer of the order quotation (owner rule #65,
      * {@code TicketRepository#AWARDED_BUYER_SQL}); on a project row the first order's, with " +N" for N other buyers;
      * null when no party is awarded (the card then names {@code customerName}).
+     * {@code finishedOn}: the Bangkok date the งาน finished ({@code ticket.FinishedRule}, spec 0036); on a board row
+     * that is a delivered งาน still waiting for its money, null for work still to do.
      */
     public record BoardDeal(long ticketId, String title, String customerName, String projectName, long ownerId,
                             String ownerName, String salesStage, String repCode, int boardColumn, BigDecimal value,
@@ -52,7 +54,7 @@ public final class SalesBoardDtos {
                             LocalDate pauseReturnOn, String quotationNumber, String buyerName,
                             LocalDate expectedDepositWeek, boolean depositReceived, LocalDate paymentDueDate,
                             boolean overdue, int orderCount, List<String> orderCodes, int openOrderCount,
-                            long leadTicketId, String awardedBuyerName) {
+                            long leadTicketId, String awardedBuyerName, LocalDate finishedOn) {
         /** The shape before add-on folding: one order, no codes. */
         public BoardDeal(long ticketId, String title, String customerName, String projectName, long ownerId,
                          String ownerName, String salesStage, String repCode, int boardColumn, BigDecimal value,
@@ -65,7 +67,7 @@ public final class SalesBoardDtos {
             this(ticketId, title, customerName, projectName, ownerId, ownerName, salesStage, repCode, boardColumn,
                 value, currency, valueExpired, designerName, winProbability, expectedQuarter, lastTouchedAt,
                 daysQuiet, quiet, lastActivityKind, lastActivityNote, returning, pauseReturnOn, quotationNumber,
-                buyerName, expectedDepositWeek, depositReceived, paymentDueDate, overdue, 1, List.of(), 1, ticketId, null);
+                buyerName, expectedDepositWeek, depositReceived, paymentDueDate, overdue, 1, List.of(), 1, ticketId, null, null);
         }
 
         /** The shape before slice 6.2's card fields: no quotation number / buyer, no money state. */
@@ -87,7 +89,16 @@ public final class SalesBoardDtos {
                 boardColumn, value, currency, valueExpired, designerName, winProbability, expectedQuarter,
                 lastTouchedAt, daysQuiet, quiet, lastActivityKind, lastActivityNote, returning, pauseReturnOn,
                 quotationNumber, buyerName, expectedDepositWeek, depositReceived, paymentDueDate, overdue,
-                orderCount, orderCodes, openOrderCount, leadTicketId, awardedBuyerName);
+                orderCount, orderCodes, openOrderCount, leadTicketId, awardedBuyerName, finishedOn);
+        }
+
+        /** Copy with the project's finished date (FinishedRule#ofProject). */
+        public BoardDeal withFinishedOn(LocalDate finished) {
+            return new BoardDeal(ticketId, title, customerName, projectName, ownerId, ownerName, salesStage, repCode,
+                boardColumn, value, currency, valueExpired, designerName, winProbability, expectedQuarter,
+                lastTouchedAt, daysQuiet, quiet, lastActivityKind, lastActivityNote, returning, pauseReturnOn,
+                quotationNumber, buyerName, expectedDepositWeek, depositReceived, paymentDueDate, overdue,
+                orderCount, orderCodes, openOrderCount, leadTicketId, awardedBuyerName, finished);
         }
 
         /**
@@ -101,7 +112,7 @@ public final class SalesBoardDtos {
                 salesStage, repCode, boardColumn, totalValue, totalCurrency, valueExpired, designerName,
                 winProbability, expectedQuarter, lastTouchedAt, daysQuiet, quiet, lastActivityKind, lastActivityNote,
                 returning, pauseReturnOn, quotationNumber, buyerName, expectedDepositWeek, depositReceived,
-                paymentDueDate, overdue, count, codes, openCount, ticketId, awardedBuyer);
+                paymentDueDate, overdue, count, codes, openCount, ticketId, awardedBuyer, finishedOn);
         }
 
         /** The shape before {@code returning}/{@code pauseReturnOn}: an ACTIVE board row. */
@@ -119,17 +130,30 @@ public final class SalesBoardDtos {
     /**
      * {@code followUp}: quiet deals plus the caller's returning paused deals (V220), by daysQuiet × value then
      * daysQuiet, max 5. {@code board}: every open deal.
+     * With {@code ?quarter=YYYY-Qn} (spec 0036) {@code board} keeps the rows not finished plus those finished in that
+     * quarter, and {@code olderFinished} counts the board rows left out because they finished earlier (delivered งาน
+     * still waiting for money); null without the parameter, when the board is whole as before.
      * {@code visitsThisWeek}: the caller's own visits in this ISO week (Mon–Sun, Asia/Bangkok), in
      * {@link VisitRepository}'s order.
      */
     public record MyWork(List<BoardDeal> followUp, List<BoardDeal> board, int quietDays,
-                         List<VisitDtos.VisitDto> visitsThisWeek, CashMonth cash) {}
+                         List<VisitDtos.VisitDto> visitsThisWeek, CashMonth cash, Integer olderFinished) {
+        public MyWork(List<BoardDeal> followUp, List<BoardDeal> board, int quietDays,
+                      List<VisitDtos.VisitDto> visitsThisWeek, CashMonth cash) {
+            this(followUp, board, quietDays, visitsThisWeek, cash, null);
+        }
+    }
 
     /**
      * GET /api/sales/team-board: every rep's open deals in {@link BoardDeal} shape (each row names its owner), for the
-     * sales_manager / ceo งานทั้งหมด board. {@code quietDays} is {@link QuietRule#quietDays()}, as on {@link MyWork}.
+     * sales_manager / ceo งานทั้งหมด board. {@code quietDays} is {@link QuietRule#quietDays()}, as on {@link MyWork};
+     * {@code ?quarter=} and {@code olderFinished} too.
      */
-    public record TeamBoard(List<BoardDeal> board, int quietDays) {}
+    public record TeamBoard(List<BoardDeal> board, int quietDays, Integer olderFinished) {
+        public TeamBoard(List<BoardDeal> board, int quietDays) {
+            this(board, quietDays, null);
+        }
+    }
 
     /**
      * One week of the เงินที่จะเข้า bars. {@code weekStart} is the ISO week's Monday; the first week of the month also
@@ -174,5 +198,17 @@ public final class SalesBoardDtos {
      * a {@link RepRow} (0 deals).
      */
     public record TeamOverview(List<RepRow> reps, List<BoardDeal> stale, int quietDays,
-                               List<VisitDtos.VisitDto> teamVisitsThisWeek, CashMonth cash) {}
+                               List<VisitDtos.VisitDto> teamVisitsThisWeek, CashMonth cash, QuarterStats quarterStats) {}
+
+    /** How many งาน ended one way in a quarter, and their ฿ value. An add-on order adds its value, not a count;
+     * a value in another currency is left out of {@code value}. */
+    public record QuarterCount(int count, BigDecimal value) {}
+
+    /**
+     * The quarter figures of ภาพรวมทีมขาย (spec 0036), by finished date ({@code FinishedRule}): งาน that ended
+     * delivered or closed, and งาน lost or cancelled, in {@code quarter} and in the quarter before it. Null when the
+     * overview was read without a quarter.
+     */
+    public record QuarterStats(String quarter, QuarterCount delivered, QuarterCount lost,
+                               String previousQuarter, QuarterCount previousDelivered, QuarterCount previousLost) {}
 }

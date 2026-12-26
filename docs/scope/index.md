@@ -65,10 +65,11 @@ Code pointers are short. `hr/<package>` means `backend/src/main/java/th/co/glr/h
 | 50 | การรับเงิน and การขนส่ง, page by page | Slice 9 | planned |
 | 51 | Dashboard figures worked out by the server | Slice 10 | planned |
 | 52 | ส่งของออก works out each round once | Slice 8 | planned |
+| 65 | Photos and PDF on แจ้งปัญหา / ขอฟีเจอร์ | Platform | in-progress |
 
 ## Epics
 
-- [Platform](platform.md): features 1 to 9, all existing.
+- [Platform](platform.md): features 1 to 9 existing, 65 in-progress.
 - [HR](hr.md): features 10 to 15, all existing.
 - [Payroll](payroll.md): features 16 to 19, all existing.
 - [Sales](sales.md): features 20 to 26 existing, 33, 34 and 41 planned, 35, 36 and 39 in progress, 40, 42 and 43 done.

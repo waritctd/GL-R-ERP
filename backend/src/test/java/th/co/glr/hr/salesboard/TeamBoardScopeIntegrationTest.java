@@ -113,6 +113,97 @@ class TeamBoardScopeIntegrationTest extends AbstractDealQuotationSlice2Integrati
         assertThat(board.get("quietDays").asInt()).isEqualTo(14);
     }
 
+    // ── spec 0036: the finished date ─────────────────────────────────────────────
+
+    @Test
+    void everyRowCarriesTheDateItFinished_theTaxInvoiceDateFirst() throws Exception {
+        long open = deal(salesActor);
+        long delivered = deal(otherSalesActor);
+        jdbc.update("UPDATE sales.ticket SET sales_stage = 'DELIVERED', stage_updated_at = TIMESTAMPTZ '2026-05-10 02:00:00+07' WHERE ticket_id = :id",
+            java.util.Map.of("id", delivered));
+
+        JsonNode board = ok(salesManagerActor).get("board");
+        assertThat(byId(board, open).get("finishedOn").isNull()).isTrue();
+        // no tax invoice: the Bangkok day of the last stage change (19:00 UTC the day before)
+        assertThat(byId(board, delivered).get("finishedOn").asText()).isEqualTo("2026-05-10");
+
+        jdbc.update("""
+            INSERT INTO sales.delivery_request (ticket_id, round_no, status, invoice_number, invoice_date, invoice_total,
+                                                recorded_amount, invoiced_at)
+            VALUES (:t, 1, 'INVOICED', 'FX-FINISHED-1', DATE '2026-06-02', 0, 0, now())
+            """, java.util.Map.of("t", delivered));
+        assertThat(byId(ok(salesManagerActor).get("board"), delivered).get("finishedOn").asText()).isEqualTo("2026-06-02");
+
+        // the ticket list serves the same date
+        JsonNode list = okAt("/api/tickets", salesManagerActor).get("tickets");
+        for (JsonNode t : list) {
+            if (t.get("id").asLong() == delivered) {
+                assertThat(t.get("finishedOn").asText()).isEqualTo("2026-06-02");
+            } else if (t.get("id").asLong() == open) {
+                assertThat(t.get("finishedOn").isNull()).isTrue();
+            }
+        }
+    }
+
+    @Test
+    void aQuarterKeepsWhatIsNotFinishedPlusWhatFinishedInIt_andCountsTheOlderOnes() throws Exception {
+        long open = deal(salesActor);
+        long delivered = deal(otherSalesActor);
+        jdbc.update("UPDATE sales.ticket SET sales_stage = 'DELIVERED', stage_updated_at = TIMESTAMPTZ '2026-05-10 02:00:00+07' WHERE ticket_id = :id",
+            java.util.Map.of("id", delivered));
+
+        // the quarter it finished in: both rows, nothing older
+        JsonNode q2 = okAt(TEAM_BOARD + "?quarter=2026-Q2", salesManagerActor);
+        assertThat(ids(q2.get("board"))).containsExactlyInAnyOrder(open, delivered);
+        assertThat(q2.get("olderFinished").asInt()).isZero();
+        // a later quarter: the open one stays however old, the delivered one is only counted
+        JsonNode q4 = okAt(TEAM_BOARD + "?quarter=2026-Q4", salesManagerActor);
+        assertThat(ids(q4.get("board"))).containsExactly(open);
+        assertThat(q4.get("olderFinished").asInt()).isEqualTo(1);
+        // no quarter: the whole board as before, and no count
+        assertThat(ok(salesManagerActor).get("olderFinished").isNull()).isTrue();
+        assertThat(perform(TEAM_BOARD + "?quarter=2026-Q5", salesManagerActor).getResponse().getStatus()).isEqualTo(400);
+
+        // the งาน list cuts the same way, and the older ones are one request away
+        JsonNode list = okAt("/api/tickets?fold=project&period=2026-Q4", salesManagerActor);
+        assertThat(listIds(list)).contains(open).doesNotContain(delivered);
+        assertThat(list.get("olderCount").asInt()).isEqualTo(1);
+        assertThat(list.get("total").asInt()).isEqualTo(list.get("tickets").size());
+        JsonNode older = okAt("/api/tickets?fold=project&period=2026-Q4&periodScope=older", salesManagerActor);
+        assertThat(listIds(older)).containsExactly(delivered);
+        JsonNode paged = okAt("/api/tickets?period=2026-Q4&periodScope=older", salesManagerActor);
+        assertThat(listIds(paged)).containsExactly(delivered);
+        assertThat(paged.get("total").asInt()).isEqualTo(1);
+        assertThat(okAt("/api/tickets", salesManagerActor).get("olderCount").isNull()).isTrue();
+        assertThat(perform("/api/tickets?period=nope", salesManagerActor).getResponse().getStatus()).isEqualTo(400);
+
+        // ภาพรวมทีมขาย counts the same quarter, and compares with the one before
+        JsonNode overview = okAt("/api/sales/team-overview?quarter=2026-Q3", salesManagerActor);
+        int held = 0;
+        for (JsonNode rep : overview.get("reps")) {
+            held += rep.get("openDeals").asInt();
+        }
+        assertThat(held).isEqualTo(1);
+        JsonNode stats = overview.get("quarterStats");
+        assertThat(stats.get("delivered").get("count").asInt()).isZero();
+        assertThat(stats.get("previousQuarter").asText()).isEqualTo("2026-Q2");
+        assertThat(stats.get("previousDelivered").get("count").asInt()).isEqualTo(1);
+        assertThat(stats.get("previousLost").get("count").asInt()).isZero();
+        assertThat(okAt("/api/sales/team-overview", salesManagerActor).get("quarterStats").isNull()).isTrue();
+
+        // a project is cut as ONE row: an open add-on order keeps its delivered root out of งานเก่า
+        long addOn = deal(otherSalesActor);
+        jdbc.update("UPDATE sales.ticket SET parent_ticket_id = :root, child_kind = 'ADD_ON' WHERE ticket_id = :id",
+            java.util.Map.of("root", delivered, "id", addOn));
+        JsonNode project = okAt("/api/tickets?fold=project&period=2026-Q4", salesManagerActor);
+        assertThat(project.get("olderCount").asInt()).isZero();
+        assertThat(project.get("tickets").size()).isEqualTo(2);
+        assertThat(okAt("/api/tickets?fold=project&period=2026-Q4&periodScope=older", salesManagerActor).get("tickets").size()).isZero();
+        // and the quarter figures no longer count that root as ended while its add-on is still work to do
+        assertThat(okAt("/api/sales/team-overview?quarter=2026-Q3", salesManagerActor)
+            .get("quarterStats").get("previousDelivered").get("count").asInt()).isZero();
+    }
+
     // ── helpers ──────────────────────────────────────────────────────────────
 
     private JsonNode ok(UserPrincipal actor) throws Exception {
@@ -142,6 +233,12 @@ class TeamBoardScopeIntegrationTest extends AbstractDealQuotationSlice2Integrati
 
     private static String body(MvcResult result) throws Exception {
         return result.getResponse().getContentAsString(StandardCharsets.UTF_8);
+    }
+
+    private static List<Long> listIds(JsonNode list) {
+        List<Long> out = new ArrayList<>();
+        list.get("tickets").forEach(t -> out.add(t.get("id").asLong()));
+        return out;
     }
 
     private static List<Long> ids(JsonNode deals) {

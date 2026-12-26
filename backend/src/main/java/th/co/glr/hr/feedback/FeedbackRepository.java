@@ -11,6 +11,7 @@ import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Repository;
 import th.co.glr.hr.feedback.FeedbackDtos.FeedbackDto;
+import th.co.glr.hr.feedback.FeedbackDtos.FeedbackFile;
 import th.co.glr.hr.feedback.FeedbackDtos.Requester;
 
 @Repository
@@ -31,7 +32,7 @@ public class FeedbackRepository {
         rs.getString("viewport"), rs.getLong("reporter_employee_id"), rs.getString("reporter_name"),
         rs.getString("reporter_department"), rs.getString("reporter_role"), rs.getString("status"),
         rs.getObject("eta", LocalDate.class), rs.getString("deny_reason"),
-        rs.getTimestamp("created_at").toInstant(), rs.getTimestamp("updated_at").toInstant(), List.of());
+        rs.getTimestamp("created_at").toInstant(), rs.getTimestamp("updated_at").toInstant(), List.of(), List.of());
 
     private final NamedParameterJdbcTemplate jdbc;
 
@@ -92,7 +93,81 @@ public class FeedbackRepository {
                 byFeedback.computeIfAbsent(rs.getLong("feedback_id"), k -> new ArrayList<>()).add(
                     new Requester(rs.getLong("employee_id"), rs.getString("name"), rs.getString("department")));
             });
-        return rows.stream().map(r -> r.withRequesters(byFeedback.getOrDefault(r.id(), List.of()))).toList();
+        Map<Long, List<FeedbackFile>> files = filesOf(rows.stream().map(FeedbackDto::id).toList());
+        return rows.stream().map(r -> r.withRequesters(byFeedback.getOrDefault(r.id(), List.of()))
+            .withFiles(files.getOrDefault(r.id(), List.of()))).toList();
+    }
+
+    // ── Files (spec 0035) ───────────────────────────────────────────────────────────────────────────────────
+
+    /** What the file rules need from the request, read under its row lock. {@code fresh}: created in the last 10 minutes. */
+    record LockedRequest(long reporterEmployeeId, String status, boolean fresh) {
+    }
+
+    /** A stored file with its disk path; never sent to a client. */
+    record FileRow(long id, long feedbackId, String fileName, String filePath, String mimeType) {
+    }
+
+    /** Locks the request row, so an upload, a removal and an admin decision on it run one after another. */
+    public Optional<LockedRequest> lockForFiles(long feedbackId) {
+        return jdbc.query("""
+            SELECT reporter_employee_id, status, created_at > now() - interval '10 minutes' AS fresh
+              FROM hr.feedback_request WHERE feedback_id = :id FOR UPDATE
+            """, Map.of("id", feedbackId), (rs, n) -> new LockedRequest(
+                rs.getLong("reporter_employee_id"), rs.getString("status"), rs.getBoolean("fresh")))
+            .stream().findFirst();
+    }
+
+    public int countFiles(long feedbackId) {
+        return jdbc.queryForObject("SELECT COUNT(*) FROM hr.feedback_file WHERE feedback_id = :id",
+            Map.of("id", feedbackId), Integer.class);
+    }
+
+    public FeedbackFile insertFile(long feedbackId, String fileName, String filePath, String mimeType, long fileSize,
+                                   long uploadedBy) {
+        return jdbc.queryForObject("""
+            INSERT INTO hr.feedback_file (feedback_id, file_name, file_path, mime_type, file_size, uploaded_by)
+            VALUES (:f, :name, :path, :mime, :size, :by)
+            RETURNING feedback_file_id, file_name, mime_type, file_size, uploaded_at
+            """, new MapSqlParameterSource().addValue("f", feedbackId).addValue("name", fileName)
+            .addValue("path", filePath).addValue("mime", mimeType).addValue("size", fileSize)
+            .addValue("by", uploadedBy), FILE_MAPPER);
+    }
+
+    public Optional<FileRow> findFile(long fileId) {
+        return jdbc.query("""
+            SELECT feedback_file_id, feedback_id, file_name, file_path, mime_type
+              FROM hr.feedback_file WHERE feedback_file_id = :id
+            """, Map.of("id", fileId), (rs, n) -> new FileRow(rs.getLong("feedback_file_id"),
+                rs.getLong("feedback_id"), rs.getString("file_name"), rs.getString("file_path"),
+                rs.getString("mime_type"))).stream().findFirst();
+    }
+
+    public void deleteFile(long fileId) {
+        jdbc.update("DELETE FROM hr.feedback_file WHERE feedback_file_id = :id", Map.of("id", fileId));
+    }
+
+    public boolean isRequester(long feedbackId, long employeeId) {
+        return jdbc.queryForObject("""
+            SELECT EXISTS (SELECT 1 FROM hr.feedback_requester WHERE feedback_id = :f AND employee_id = :e)
+            """, Map.of("f", feedbackId, "e", employeeId), Boolean.class);
+    }
+
+    private static final RowMapper<FeedbackFile> FILE_MAPPER = (rs, n) -> new FeedbackFile(
+        rs.getLong("feedback_file_id"), rs.getString("file_name"), rs.getString("mime_type"),
+        rs.getLong("file_size"), rs.getTimestamp("uploaded_at").toInstant());
+
+    /** Every request's files, oldest first, with ONE query. */
+    private Map<Long, List<FeedbackFile>> filesOf(List<Long> feedbackIds) {
+        Map<Long, List<FeedbackFile>> byFeedback = new HashMap<>();
+        jdbc.query("""
+            SELECT feedback_id, feedback_file_id, file_name, mime_type, file_size, uploaded_at
+              FROM hr.feedback_file WHERE feedback_id IN (:ids) ORDER BY feedback_file_id
+            """, Map.of("ids", feedbackIds), rs -> {
+                byFeedback.computeIfAbsent(rs.getLong("feedback_id"), k -> new ArrayList<>())
+                    .add(FILE_MAPPER.mapRow(rs, 0));
+            });
+        return byFeedback;
     }
 
     public void addRequester(long feedbackId, long employeeId) {

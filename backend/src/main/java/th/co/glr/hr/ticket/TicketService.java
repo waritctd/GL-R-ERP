@@ -241,6 +241,55 @@ public class TicketService {
     /** @param q optional text typed in the top-bar search; trimmed, capped at 100 characters, blank means none. */
     public Page<TicketSummaryDto> listPage(String status, String salesStage, LocalDate movementFrom,
                                            LocalDate movementTo, String fold, String q, UserPrincipal actor, PageRequest page) {
+        return listPage(status, salesStage, movementFrom, movementTo, fold, q, null, null, actor, page);
+    }
+
+    /** The finished-date slice a list request names (spec 0036), or null when it names none. 400 on a bad value. */
+    static FinishedRule.Period periodOf(String period, String periodScope) {
+        if (period == null || period.isBlank()) {
+            if (periodScope != null && !periodScope.isBlank()) {
+                throw new ApiException(HttpStatus.BAD_REQUEST, "ต้องระบุ period เมื่อระบุ periodScope");
+            }
+            return null;
+        }
+        boolean older = "older".equals(periodScope);
+        if (periodScope != null && !periodScope.isBlank() && !older && !"current".equals(periodScope)) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "periodScope ต้องเป็น current หรือ older");
+        }
+        FinishedRule.Period slice = FinishedRule.Period.of(period.strip(), older);
+        if (slice == null) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "period ต้องอยู่ในรูป YYYY-Qn เช่น 2026-Q4");
+        }
+        return slice;
+    }
+
+    private Long listOwnerFilter(UserPrincipal actor, boolean reader) {
+        return "sales".equals(actor.role()) && !reader && !employeeAuth.canManageAllSalesDocuments(actor) ? actor.id() : null;
+    }
+
+    /** A list page plus {@code olderCount}: the งาน finished before the quarter asked for (null with no period). */
+    public record Listed(Page<TicketSummaryDto> page, Integer olderCount) {}
+
+    /**
+     * @param period      optional quarter {@code YYYY-Qn} (spec 0036): keeps the งาน not finished plus those finished in
+     *                    that quarter, or with {@code periodScope=older} those finished before it. Absent: every period.
+     */
+    public Page<TicketSummaryDto> listPage(String status, String salesStage, LocalDate movementFrom,
+                                           LocalDate movementTo, String fold, String q, String period, String periodScope,
+                                           UserPrincipal actor, PageRequest page) {
+        return listWithOlder(status, salesStage, movementFrom, movementTo, fold, q, period, periodScope, actor, page).page();
+    }
+
+    /**
+     * {@link #listPage} plus the "งานเก่า n งาน" count. With {@code fold=project} the period is applied to the PROJECT
+     * (after the fold, on the lead order's finished date, as the board does), so a project with one open order is never
+     * split between this quarter and งานเก่า; the count is the folded rows of this same request that finished earlier.
+     * Without the fold both work per order, in SQL.
+     */
+    public Listed listWithOlder(String status, String salesStage, LocalDate movementFrom,
+                                LocalDate movementTo, String fold, String q, String period, String periodScope,
+                                UserPrincipal actor, PageRequest page) {
+        FinishedRule.Period slice = periodOf(period, periodScope);
         String search = q == null || q.isBlank() ? null : q.strip().substring(0, Math.min(q.strip().length(), 100));
         boolean reader = oversightReader(actor);
         if (!reader) {
@@ -255,27 +304,35 @@ public class TicketService {
         if (movementFrom != null && movementFrom.isAfter(movementTo)) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "movementFrom ต้องไม่เกิน movementTo");
         }
-        Long createdByFilter = "sales".equals(actor.role()) && !reader && !employeeAuth.canManageAllSalesDocuments(actor) ? actor.id() : null;
+        Long createdByFilter = listOwnerFilter(actor, reader);
         // Role-scoped views: import/account only see the slice of the deal
         // pipeline relevant to their own worklist — see TicketRepository.appendRoleScope.
         // ceo/sales_manager/sales are unaffected (the repository ignores any other role).
         if (fold != null && (reader || FOLD_ROLES.contains(actor.role()))) {
-            // Every order in scope, never a page: folding a cut list drops older projects and undersums a split one.
+            // Served whole (spec 0036, AC-6): the old 500-order cut made every count built on this list wrong once
+            // there were more. The period is applied after the fold, so the read is every order in scope.
             List<TicketSummaryDto> all = forRole(
-                tickets.findSummaries(status, salesStage, createdByFilter, actor.role(), null, movementFrom, movementTo,
-                    search),
+                tickets.findSummaries(status, salesStage, createdByFilter, actor.role(),
+                    null, movementFrom, movementTo, search, null),
                 actor.role(), reader);
-            List<TicketSummaryDto> folded = foldProjects(all);
-            return new Page<>(folded, 0, Math.max(folded.size(), 1), folded.size());
+            List<TicketSummaryDto> everyProject = foldProjects(all);
+            if (slice == null) {
+                return new Listed(new Page<>(everyProject, 0, Math.max(everyProject.size(), 1), everyProject.size()), null);
+            }
+            List<TicketSummaryDto> folded = everyProject.stream().filter(t -> slice.holds(t.finishedOn())).toList();
+            int older = (int) everyProject.stream()
+                .filter(t -> t.finishedOn() != null && t.finishedOn().isBefore(slice.from())).count();
+            return new Listed(new Page<>(folded, 0, Math.max(folded.size(), 1), folded.size()), older);
         }
         List<TicketSummaryDto> rows =
-            forRole(tickets.findSummaries(status, salesStage, createdByFilter, actor.role(), page, movementFrom, movementTo, search),
+            forRole(tickets.findSummaries(status, salesStage, createdByFilter, actor.role(), page, movementFrom, movementTo, search, slice),
                 actor.role(), reader);
         // Skip the COUNT round-trip when the whole result set fits on page 0.
         int total = (page.page() == 0 && rows.size() < page.size())
             ? rows.size()
-            : tickets.countSummaries(status, salesStage, createdByFilter, actor.role(), search);
-        return new Page<>(rows, page.page(), page.size(), total);
+            : tickets.countSummaries(status, salesStage, createdByFilter, actor.role(), search, slice);
+        Integer older = slice == null ? null : tickets.countFinishedBefore(createdByFilter, actor.role(), slice.from());
+        return new Listed(new Page<>(rows, page.page(), page.size(), total), older);
     }
 
     /** The list as one row per project (ProjectFold). The rows ARE the viewer's scope: an order is visible when it is in
@@ -310,7 +367,8 @@ public class TicketService {
                 }
                 long linkId = p.mayOpenRoot() ? p.root().id() : p.lead().id();
                 return p.lead().asProject(linkId, p.root(), payable, paid, outstanding, p.count(), p.open().size(),
-                    p.codes(TicketSummaryDto::code), ProjectFold.buyerLabel(p.orders(), TicketSummaryDto::awardedBuyerName));
+                    p.codes(TicketSummaryDto::code), ProjectFold.buyerLabel(p.orders(), TicketSummaryDto::awardedBuyerName))
+                    .withFinishedOn(FinishedRule.ofProject(counted.stream().map(TicketSummaryDto::finishedOn).toList()));
             }
             private java.math.BigDecimal add(java.math.BigDecimal a, java.math.BigDecimal b) {
                 return a == null ? b : b == null ? a : a.add(b);

@@ -1,15 +1,16 @@
 import { useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { api } from '../../api/index.js';
 import { queryKeys } from '../../api/queryKeys.js';
 import { Button } from '../../components/common/Button.jsx';
 import { Icon } from '../../components/common/Icon.jsx';
 import { Panel } from '../../components/common/Layout.jsx';
+import { QuarterStepper } from '../../components/common/QuarterStepper.jsx';
 import { Skeleton } from '../../components/common/Skeleton.jsx';
 import { bangkokTodayIso, formatThaiDate } from '../../utils/format.js';
 import { PipelineImportDialog } from './PipelineImportDialog.jsx';
-import { baht, columnLabel, money, otherCurrencyTotals, sinceLabel, sumValue, totalLabel } from './boardFormat.js';
+import { baht, columnLabel, currentQuarter, money, otherCurrencyTotals, quarterLabel, sinceLabel, sumValue, totalLabel } from './boardFormat.js';
 import { monthLabel } from './cashFormat.js';
 import { UnmatchedReceiptsSummary } from './UnmatchedReceipts.jsx';
 import { VisitDots, VisitWeekGrid } from './VisitWeekGrid.jsx';
@@ -41,6 +42,12 @@ function Tile({ testId, label, value, sub, warn }) {
   );
 }
 
+/** "3 งาน · ฿1,200,000 · Q3/69 5 งาน": one way งาน ended in the quarter, beside the quarter before. */
+const endedSub = (now, before, beforeQuarter) => [
+  Number(now?.value ?? 0) > 0 ? baht(now.value) : null,
+  `${quarterLabel(beforeQuarter)} ${before?.count ?? 0} งาน`,
+].filter(Boolean).join(' · ');
+
 function QuietChip({ count }) {
   return count > 0
     ? <span className="whitespace-nowrap rounded-full bg-warning-bg px-2 py-px text-2xs font-bold text-warning-dark">{count} งาน</span>
@@ -57,8 +64,16 @@ function QuietChip({ count }) {
  * import also allows, and the server re-checks the role on every call.
  */
 export function TeamOverview({ showTitle = true }) {
-  const query = useQuery({ queryKey: queryKeys.salesBoardTeam(), queryFn: () => api.salesBoard.teamOverview() });
+  // spec 0036: the งาน figures count one quarter (the งาน not finished, plus those finished in it). The cash tile
+  // stays on this month and the visits on this week; each says so in its own label.
+  const [quarter, setQuarter] = useState(currentQuarter);
+  const query = useQuery({
+    queryKey: queryKeys.salesBoardTeam(quarter),
+    queryFn: () => api.salesBoard.teamOverview({ quarter }),
+    placeholderData: keepPreviousData,
+  });
   const team = query.data;
+  const stats = team?.quarterStats ?? null;
 
   const openDeals = team?.reps.reduce((sum, r) => sum + r.openDeals, 0) ?? 0;
   const openValue = team?.reps.reduce((sum, r) => sum + Number(r.openValue ?? 0), 0) ?? 0;
@@ -74,7 +89,10 @@ export function TeamOverview({ showTitle = true }) {
     <section aria-label="ภาพรวมทีมขาย" className="grid gap-[18px]">
       {showTitle || team ? (
         <div className="flex flex-wrap items-center justify-between gap-2">
-          {showTitle ? <h2 className="m-0 text-xl font-extrabold text-text">ภาพรวมทีมขาย</h2> : <span />}
+          <div className="flex flex-wrap items-center gap-3">
+            {showTitle ? <h2 className="m-0 text-xl font-extrabold text-text">ภาพรวมทีมขาย</h2> : null}
+            {team ? <QuarterStepper value={quarter} onChange={setQuarter} max={currentQuarter()} /> : null}
+          </div>
           {team ? (
             <Button variant="secondary" onClick={() => setImporting(true)}>
               <Icon name="upload" size={14} />
@@ -94,7 +112,7 @@ export function TeamOverview({ showTitle = true }) {
         </div>
       ) : (
         <>
-          <div className={`grid gap-3 mobile:grid-cols-2 ${cash ? 'grid-cols-4' : 'grid-cols-3'}`}>
+          <div className={`grid gap-3 mobile:grid-cols-2 ${cash && !stats ? 'grid-cols-4' : 'grid-cols-3'}`}>
             {cash ? (
               <Tile
                 testId="tile-cash"
@@ -105,7 +123,7 @@ export function TeamOverview({ showTitle = true }) {
             ) : null}
             <Tile
               testId="tile-held"
-              label="งานที่ถืออยู่"
+              label={`งานที่ถืออยู่ ${quarterLabel(quarter)}`}
               value={`${openDeals} งาน`}
               sub={`มูลค่า ${totalLabel(openValue, mergeOther(team.reps))}`}
             />
@@ -122,6 +140,22 @@ export function TeamOverview({ showTitle = true }) {
               value={`${visitsDone} / ${visitsPlanned}`}
               sub="ไปแล้ว / นัดไว้"
             />
+            {stats ? (
+              <>
+                <Tile
+                  testId="tile-delivered"
+                  label={`ส่งของครบ / ปิดงาน ${quarterLabel(stats.quarter)}`}
+                  value={`${stats.delivered.count} งาน`}
+                  sub={endedSub(stats.delivered, stats.previousDelivered, stats.previousQuarter)}
+                />
+                <Tile
+                  testId="tile-lost"
+                  label={`เสียงาน / ยกเลิก ${quarterLabel(stats.quarter)}`}
+                  value={`${stats.lost.count} งาน`}
+                  sub={endedSub(stats.lost, stats.previousLost, stats.previousQuarter)}
+                />
+              </>
+            ) : null}
           </div>
 
           <Panel flush title="รายคน">

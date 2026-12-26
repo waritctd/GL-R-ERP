@@ -1,6 +1,9 @@
 // Display helpers shared by งานของฉัน and ภาพรวมทีมขาย. Labels only — every number is served by SalesBoardService.
 import { weekEndDay } from './cashFormat.js';
 
+// The quarter helpers live in utils/quarter.js (spec 0036); these names stay so the board's callers do not change.
+export { currentQuarter, quarterLabel } from '../../utils/quarter.js';
+
 /**
  * The five board columns (DealStage.boardColumnOf), with the reps' own S-codes. `moveHint` (slice 6.1) says what moves
  * a deal INTO an auto column, read off TicketService's autoAdvanceStage call sites — DealBoard.test.jsx pins each one
@@ -68,13 +71,6 @@ export function baht(value) {
   return Number.isFinite(amount) ? `฿${BAHT.format(amount)}` : '—';
 }
 
-/** "2026-Q4" → "Q4/69" — the reps' workbook style (Buddhist-era year, two digits). */
-export function quarterLabel(expectedQuarter) {
-  const match = /^(\d{4})-Q([1-4])$/.exec(expectedQuarter ?? '');
-  if (!match) return null;
-  return `Q${match[2]}/${String(Number(match[1]) + 543).slice(-2)}`;
-}
-
 /** วันนี้ / เมื่อวาน / n วันก่อน, from an ISO instant. */
 export function sinceLabel(iso, now = new Date()) {
   if (!iso) return '—';
@@ -112,12 +108,6 @@ export function otherCurrencyTotals(deals) {
 /** "฿2,000 + USD 1,000": the ฿ total, then each other currency on its own. `totals` maps code → amount. */
 export function totalLabel(thb, totals = {}) {
   return [baht(thb), ...Object.keys(totals).sort().map((code) => `+ ${money(totals[code], code)}`)].join(' ');
-}
-
-/** "2026-Q4" for today in Asia/Bangkok — what the board's ไตรมาสนี้ filter keeps. */
-export function currentQuarter(now = new Date()) {
-  const [year, month] = now.toLocaleDateString('sv-SE', { timeZone: 'Asia/Bangkok' }).split('-').map(Number);
-  return `${year}-Q${Math.floor((month - 1) / 3) + 1}`;
 }
 
 /**

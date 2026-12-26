@@ -546,7 +546,7 @@ describe('AppShell phone shell', () => {
   });
 
   it('counts unread notifications on แจ้งเตือน and gives a menu page a back link to เมนู', async () => {
-    api.notifications.list.mockResolvedValueOnce({ notifications: [{ id: 1, read: false }, { id: 2, read: false }, { id: 3, read: true }] });
+    api.notifications.list.mockResolvedValueOnce({ notifications: [{ id: 1, type: 'SUBMITTED', read: false }, { id: 2, type: 'PAYMENT_OVERDUE', read: false }, { id: 3, type: 'SUBMITTED', read: true }, { id: 4, type: 'PAYMENT_RECEIVED', read: false }] });
     stubPhone();
     render(phoneTree({ role: 'employee', employeeId: 4, name: 'ทดสอบ', email: 'x@test.local' }, '/attendance'));
     expect(await screen.findByRole('link', { name: 'แจ้งเตือน 2 รายการใหม่' })).toBeTruthy();
@@ -555,7 +555,7 @@ describe('AppShell phone shell', () => {
     expect(within(screen.getByTestId('phone-bar')).getByRole('heading').textContent).toBe('เวลาทำงาน');
   });
   it('puts the unread count on เมนู for a role without a แจ้งเตือน tab', async () => {
-    api.notifications.list.mockResolvedValueOnce({ notifications: [{ id: 1, read: false }] });
+    api.notifications.list.mockResolvedValueOnce({ notifications: [{ id: 1, type: 'PROFILE_REQUEST_SUBMITTED', read: false }] });
     stubPhone();
     render(phoneTree({ role: 'hr', employeeId: 4, name: 'ทดสอบ', email: 'x@test.local' }, '/employees'));
     expect(await screen.findByRole('link', { name: 'เมนู 1 รายการใหม่' })).toBeTruthy();

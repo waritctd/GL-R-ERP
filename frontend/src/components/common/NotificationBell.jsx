@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { todoCount } from './notificationKind.js';
 import { api } from '../../api/index.js';
 import { queryKeys } from '../../api/queryKeys.js';
 import { cn } from '../../utils/cn.js';
@@ -24,10 +25,11 @@ const TYPE_ICON = {
   DEAL_QUOTATION_REJECTED:  { name: 'close',    color: '#dc2626' },
   // มีอะไรใหม่ release notice (ReleaseNoticePolicy.NOTIFICATION_TYPE). Brand indigo, = --color-primary.
   RELEASE_NOTE:             { name: 'sparkles', color: '#4f46e5' },
-  // แจ้งปัญหา / ขอฟีเจอร์ (FeedbackService). All three link to /whats-new?tab=feedback.
+  // แจ้งปัญหา / ขอฟีเจอร์ (FeedbackService). All four link to /whats-new?tab=feedback.
   FEEDBACK_SUBMITTED:       { name: 'info',     color: '#f59e0b' },
   FEEDBACK_DECIDED:         { name: 'check',    color: '#22c55e' },
   FEEDBACK_UPDATED:         { name: 'sparkles', color: '#4f46e5' },
+  FEEDBACK_FILE_ADDED:      { name: 'paperclip', color: '#f59e0b' },
 };
 
 /** The bell's query, shared with the มีอะไรใหม่ bubble and page so all three read ONE cache entry (one poll). */
@@ -150,9 +152,11 @@ export function NotificationBell({
   }
 
   const unreadCount = items.filter((n) => !n.read).length;
-  const triggerLabel = unreadCount > 0
-    ? `การแจ้งเตือน ${unreadCount} รายการใหม่`
-    : 'การแจ้งเตือน';
+  // spec 0036: the number counts ต้องทำ only. Unread news with nothing to do shows as a plain dot, so it is not lost.
+  const todo = todoCount(items);
+  const triggerLabel = todo > 0
+    ? `การแจ้งเตือน ต้องทำ ${todo} เรื่อง`
+    : unreadCount > 0 ? 'การแจ้งเตือน มีเรื่องแจ้งให้ทราบ' : 'การแจ้งเตือน';
 
   return (
     <div ref={ref} className="relative">
@@ -169,14 +173,16 @@ export function NotificationBell({
         aria-expanded={open}
       >
         <Icon name="bell" size={compact ? 16 : undefined} />
-        {unreadCount > 0 && (
-          <span className={cn(
+        {todo > 0 ? (
+          <span data-testid="bell-count" className={cn(
             'absolute top-[2px] right-[2px] min-w-4 h-4 rounded-md bg-danger !text-surface !text-[10px] !font-extrabold !flex items-center justify-center px-[3px] py-0 leading-none pointer-events-none',
             compact && '-top-[5px] -right-[5px] min-w-[18px] h-[18px] rounded-full !text-2xs !font-bold px-1',
           )}>
-            {unreadCount > 9 ? '9+' : unreadCount}
+            {todo > 9 ? '9+' : todo}
           </span>
-        )}
+        ) : unreadCount > 0 ? (
+          <span data-testid="bell-dot" className="pointer-events-none absolute top-[4px] right-[4px] size-2 rounded-full bg-primary" />
+        ) : null}
       </Button>
 
       {open && (

@@ -94,6 +94,7 @@ import {
 } from '../data/demoPayroll.js';
 import { baseContribution, countsTowardBase } from '../features/commissions/commissionRecord.js';
 import { mockActivityLog, mockHolidayRows, rebaseDealDates, seedMockFill } from './mockSeedFill.js';
+import { quarterRange as mockQuarterRange, shiftQuarter as mockShiftQuarter } from '../utils/quarter.js';
 import { SNAPSHOT_WITH_NOW } from '../test/fixtures/salesAnalyticsSnapshot.js';
 import { ERP_INSIGHT } from '../test/fixtures/salesAnalyticsErp.js';
 import { PEOPLE_FIXTURE } from '../features/insights/peopleInsightsFixture.js';
@@ -6716,7 +6717,7 @@ const mockFeedbackSeed = (id, userId, name, department, role, over) => ({
   pagePath: '/quotations', userAgent: 'Mock', viewport: '390x844', reporterEmployeeId: userId, reporterName: name,
   reporterDepartment: department, reporterRole: role, status: 'PENDING', eta: null, denyReason: null,
   createdAt: '2026-11-14T03:42:00.000Z', updatedAt: '2026-11-14T03:42:00.000Z',
-  requesters: [{ employeeId: userId, name, department }], ...over,
+  requesters: [{ employeeId: userId, name, department }], files: [], ...over,
 });
 const mockFeedback = [
   mockFeedbackSeed(3, 4, 'พนักงานตัวอย่าง', 'ฝ่ายบัญชี', 'employee',
@@ -6748,6 +6749,19 @@ function mockFeedbackNotify(userId, type, title, message) {
     id, userId, ticketId: null, ticketCode: null, type, title, message,
     link: '/whats-new?tab=feedback', read: false, createdAt: new Date().toISOString(),
   });
+}
+
+// FeedbackService file rules (spec 0035). The real File stays in memory so a preview can show it.
+const mockFeedbackFileBlobs = new Map();
+const MOCK_FEEDBACK_FILE_TYPES = ['image/jpeg', 'image/png', 'application/pdf'];
+function mockFeedbackFileOwner(fileId) {
+  const found = mockFeedback.find((f) => f.files.some((file) => file.id === Number(fileId)));
+  if (!found) fail('ไม่พบไฟล์นี้', 404);
+  return found;
+}
+function mockRequireFeedbackFileEdit(found, user) {
+  if (found.reporterEmployeeId !== user.id) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
+  if (found.status !== 'PENDING') fail('เรื่องนี้พิจารณาแล้ว เพิ่มหรือลบไฟล์ไม่ได้', 409);
 }
 
 function mockFeedbackById(id) {
@@ -7394,6 +7408,7 @@ function buildTicketDetail(ticket) {
       estimatedValue: ticket.estimatedValue ?? null,
       // Slice 6.3: คาดปิด (TicketSummaryDto.expectedQuarter, V209) and where the money came from (receiptSource).
       expectedQuarter: ticket.expectedQuarter ?? null,
+      finishedOn: mockFinishedOn(ticket),
       receiptSource: mockReceiptSource(ticket.id),
       noDeposit: mockNoDeposit(ticket),
       closeConfirmedAt: ticket.closeConfirmedAt ?? null,
@@ -10718,8 +10733,15 @@ mockDealQuotations.push(
   seedBidQuotation({ id: 801, number: 'QT-2026-0003-1', revisionNo: 1, customerId: 7, contactId: 9, quotationDate: '2026-09-08', unitPrice: 410 }),
   seedBidQuotation({ id: 802, number: 'QT-2026-0004-2', revisionNo: 2, customerId: 8, contactId: 10, quotationDate: '2026-09-10', unitPrice: 395 }),
 );
-mockDealQuotationNumberSeq = Math.max(mockDealQuotationNumberSeq, 5);
-mockQuotationSeq = Math.max(mockQuotationSeq, 803);
+// Dated today, so the ใบเสนอราคา list (which opens on this quarter, spec 0036) always shows a document with an older
+// version to unfold and a cancelled document for the "ยกเลิกแล้ว" line.
+mockDealQuotations.push(
+  { ...seedBidQuotation({ id: 803, number: 'QT-2026-0006-1', revisionNo: 1, customerId: 7, contactId: 9, quotationDate: mockIsoPlusDays(0), unitPrice: 420 }), docStatus: 'SUPERSEDED' },
+  seedBidQuotation({ id: 804, number: 'QT-2026-0006-2', revisionNo: 2, customerId: 7, contactId: 9, quotationDate: mockIsoPlusDays(0), unitPrice: 405 }),
+  { ...seedBidQuotation({ id: 805, number: 'QT-2026-0007-1', revisionNo: 1, customerId: 8, contactId: 10, quotationDate: mockIsoPlusDays(0), unitPrice: 398 }), docStatus: 'CANCELLED' },
+);
+mockDealQuotationNumberSeq = Math.max(mockDealQuotationNumberSeq, 8);
+mockQuotationSeq = Math.max(mockQuotationSeq, 806);
 
 // Backfill (V204's, in mock form): every deal with a customer gets one headline party from it —
 // AWARDED at/after ORDER_RECEIVED, QUOTED with a live quotation, else ACTIVE — and every quotation of
@@ -11872,7 +11894,8 @@ function mockBoardFoldOps(ownerScope) {
       }
       const owner = orders.includes(root) ? root : lead;
       return {
-        ...lead, ticketId: mayOpenRoot ? root.ticketId : lead.ticketId, title: root.title, customerName: root.customerName,
+        ...lead, finishedOn: mockProjectFinishedOn(open.length ? open : orders),
+        ticketId: mayOpenRoot ? root.ticketId : lead.ticketId, title: root.title, customerName: root.customerName,
         projectName: root.projectName, ownerId: owner.ownerId, ownerName: owner.ownerName, value, currency,
         orderCount: orders.length, openOrderCount: open.length, orderCodes: [...new Set([root, ...orders].map((x) => x.orderCodes[0]))],
         leadTicketId: lead.ticketId,
@@ -11880,6 +11903,83 @@ function mockBoardFoldOps(ownerScope) {
       };
     },
   };
+}
+
+/**
+ * Mirrors ticket.FinishedRule#finishedOnSql (spec 0036): the Bangkok day a งาน finished, or null while it is still
+ * work to do. Lost / cancelled: that day. Delivered or closed: its latest tax invoice date, else the closing day, else
+ * the last stage change. A paused งาน is never finished.
+ */
+function mockFinishedOn(t) {
+  const life = t.lifecycle ?? 'ACTIVE';
+  const day = (iso) => (iso ? new Date(iso).toLocaleDateString('sv-SE', { timeZone: 'Asia/Bangkok' }) : null);
+  const stageDay = day(t.stageUpdatedAt ?? t.updatedAt);
+  if (life === 'CLOSED_LOST') return day(t.lostAt) ?? stageDay;
+  if (life === 'CANCELLED') return day(t.cancelledAt) ?? stageDay;
+  if (life === 'ON_HOLD' || life === 'DORMANT') return null;
+  if (life === 'COMPLETED' || ['DELIVERED', 'CLOSED_PAID'].includes(t.salesStage)) {
+    const invoiced = mockDeliveryRequests.filter((r) => r.ticketId === t.id && r.invoice?.date)
+      .map((r) => r.invoice.date).sort().at(-1);
+    return invoiced ?? day(t.closedAt) ?? stageDay;
+  }
+  return null;
+}
+
+/**
+ * Mirrors ticket.FinishedRule.Period (spec 0036): the slice a `period` / `quarter` parameter names, or null when it
+ * names none. `holds(finishedOn)`: not finished, or finished inside the quarter; with `older`, finished before it.
+ */
+function mockPeriod(quarter, scope, paramName = 'period') {
+  if (scope != null && scope !== '' && scope !== 'older' && scope !== 'current') fail('periodScope ต้องเป็น current หรือ older', 400);
+  if (quarter == null || quarter === '') {
+    if (scope) fail('ต้องระบุ period เมื่อระบุ periodScope', 400);
+    return null;
+  }
+  const range = mockQuarterRange(String(quarter).trim());
+  if (!range) fail(`${paramName} ต้องอยู่ในรูป YYYY-Qn เช่น 2026-Q4`, 400);
+  const older = scope === 'older';
+  return {
+    from: range.from,
+    holds: (finishedOn) => (older
+      ? finishedOn != null && finishedOn < range.from
+      : finishedOn == null || (finishedOn >= range.from && finishedOn <= range.to)),
+  };
+}
+
+/** SalesBoardService#inQuarter / #olderFinished: the board rows of one quarter and how many finished before it. */
+function mockBoardQuarter(rows, quarter) {
+  const slice = mockPeriod(quarter, null, 'quarter');
+  if (!slice) return { rows, olderFinished: null };
+  return {
+    rows: rows.filter((d) => slice.holds(d.finishedOn)),
+    olderFinished: rows.filter((d) => d.finishedOn != null && d.finishedOn < slice.from).length,
+  };
+}
+
+/** SalesBoardService#quarterStats: งาน that ended delivered / closed, or lost / cancelled, in the quarter and the one before. */
+function mockQuarterStats(quarter) {
+  if (!quarter) return null;
+  const previousQuarter = mockShiftQuarter(quarter, -1);
+  const ended = db.tickets.map((t) => ({ t, on: mockFinishedOn(t) })).filter((x) => x.on != null);
+  const count = (key, lost) => {
+    const { from, to } = mockQuarterRange(key);
+    const rows = ended.filter((x) => x.on >= from && x.on <= to
+      && ['CLOSED_LOST', 'CANCELLED'].includes(x.t.lifecycle ?? 'ACTIVE') === lost);
+    return {
+      count: rows.filter((x) => x.t.childKind !== 'ADD_ON').length,
+      value: round2(rows.reduce((sum, x) => sum + Number(x.t.estimatedValue ?? 0), 0)),
+    };
+  };
+  return {
+    quarter, delivered: count(quarter, false), lost: count(quarter, true),
+    previousQuarter, previousDelivered: count(previousQuarter, false), previousLost: count(previousQuarter, true),
+  };
+}
+
+/** FinishedRule#ofProject: the latest finished date of the counted orders, or null while any is still work to do. */
+function mockProjectFinishedOn(counted) {
+  const days = counted.map((x) => x.finishedOn ?? null);
+  return days.includes(null) ? null : days.sort().at(-1) ?? null;
 }
 
 function mockBoardRows(include) {
@@ -11916,6 +12016,7 @@ function mockBoardRows(include) {
         designerName: t.designerName ?? null,
         winProbability: dealEffectiveWinProbability(t.winProbabilityOverride, t.salesStage),
         expectedQuarter: t.expectedQuarter ?? null,
+        finishedOn: mockFinishedOn(t),
         lastTouchedAt: Number.isNaN(last) ? null : new Date(last).toISOString(),
         daysQuiet: mockDaysQuietOf(t, activities, now),
         quiet: mockIsQuiet(t, activities, now, MOCK_QUIET_DAYS, mockHasUpcomingVisit(t.id)),
@@ -13080,6 +13181,14 @@ export const api = {
       // unaffected.
       if (user.role === 'import') list = list.filter(importListScopeIncludes);
       if (user.role === 'account') list = list.filter(accountListScopeIncludes);
+      // spec 0036 (TicketService#listPage / #olderCount): `period` keeps the งาน not finished plus those finished in that
+      // quarter, `periodScope=older` those finished before it; olderCount is the caller's whole scope, add-on orders left out.
+      // With fold=project the slice is applied to the folded PROJECT rows further down (TicketService#listWithOlder).
+      const slice = mockPeriod(params.period, params.periodScope);
+      const foldsProjects = params.fold === 'project' && (['sales', 'sales_manager', 'ceo'].includes(user.role) || holder);
+      const finishedBefore = (rows, finishedOf) => rows.filter((t) => (finishedOf(t) ?? slice.from) < slice.from).length;
+      const olderCount = slice && !foldsProjects ? finishedBefore(list, mockFinishedOn) : null;
+      if (slice && !foldsProjects) list = list.filter((t) => slice.holds(mockFinishedOn(t)));
       if (params.status) list = list.filter((t) => t.status === params.status);
       // Mirrors TicketController's q (top-bar search): contains, case-insensitive, over the deal's code, title, customer, project
       // and the numbers of its documents. Runs after the role scope above, so it only narrows what the caller may list.
@@ -13136,6 +13245,8 @@ export const api = {
         // Slice 6.3 (TicketSummaryDto.expectedQuarter / receiptSource). TicketSummaryDto#withoutMoney withholds both from
         // import, so the mock does too — never more permissive than the Java service on a field this slice adds.
         expectedQuarter: user.role === 'import' ? null : (t.expectedQuarter ?? null),
+        // spec 0036 (TicketSummaryDto.finishedOn): a date only, so every role that lists the row reads it.
+        finishedOn: mockFinishedOn(t),
         receiptSource: user.role === 'import' ? null : mockReceiptSource(t.id),
         noDeposit: user.role === 'import' ? false : mockNoDeposit(t),
         // The real TicketSummaryDto (TicketService.java / TicketRepository.java) carries these
@@ -13181,8 +13292,14 @@ export const api = {
         const listed = new Set(tickets.map((x) => x.id));
         const lifecycleOf = (x) => x.lifecycle ?? 'ACTIVE';
         const sum = (rows, field) => rows.reduce((acc, x) => (x[field] == null ? acc : (acc ?? 0) + Number(x[field])), null);
-        return delay({
-          tickets: mockProjectFold(tickets, {
+        const folded = (every) => {
+          const rows = slice ? every.filter((t) => slice.holds(t.finishedOn)) : every;
+          return {
+            tickets: rows, page: 0, size: Math.max(rows.length, 1), total: rows.length,
+            olderCount: slice ? finishedBefore(every, (t) => t.finishedOn) : null,
+          };
+        };
+        return delay(folded(mockProjectFold(tickets, {
             id: (x) => x.id,
             parentId: (x) => (x.childKind === 'ADD_ON' ? x.parentTicketId : null),
             visible: (x) => listed.has(x.id),
@@ -13195,7 +13312,8 @@ export const api = {
             project: ({ root, lead, orders, open, mayOpenRoot }) => {
               const counted = open.length ? open : orders;
               return {
-                ...lead, id: mayOpenRoot ? root.id : lead.id, code: root.code, title: root.title,
+                ...lead, finishedOn: mockProjectFinishedOn(counted),
+                id: mayOpenRoot ? root.id : lead.id, code: root.code, title: root.title,
                 customerName: root.customerName, projectId: root.projectId ?? null, projectName: root.projectName ?? null,
                 parentTicketId: null, parentCode: null, childKind: null,
                 amountPayable: sum(counted, 'amountPayable'), amountPaid: sum(counted, 'amountPaid'),
@@ -13204,14 +13322,13 @@ export const api = {
                 awardedBuyerName: mockBuyerLabel(orders, (x) => x.awardedBuyerName),
               };
             },
-          }),
-        });
+          })));
       }
       // Mirrors PageRequest's 500 cap with `page` and `total`, so a client that pages can be exercised. A smaller `size`
       // is not applied here.
       const page = Math.max(0, Number(params.page) || 0);
       const size = 500;
-      return delay({ tickets: tickets.slice(page * size, (page + 1) * size), page, size, total: tickets.length });
+      return delay({ tickets: tickets.slice(page * size, (page + 1) * size), page, size, total: tickets.length, olderCount });
     },
 
     async get(id) {
@@ -17499,6 +17616,7 @@ export const api = {
         reporterDepartment: employeeForUser(user)?.departmentTh ?? null,
         status: 'PENDING', eta: null, denyReason: null, createdAt: now, updatedAt: now,
         requesters: [{ employeeId: user.id, name: user.name, department: employeeForUser(user)?.departmentTh ?? null }],
+        files: [],
       };
       mockFeedback.unshift(saved);
       db.users.filter((u) => u.admin && u.active).forEach((admin) => mockFeedbackNotify(
@@ -17508,6 +17626,46 @@ export const api = {
     async listMine() {
       const user = requireSession();
       return delay(mockFeedback.filter((f) => f.requesters.some((r) => r.employeeId === user.id)).map((f) => ({ ...f })));
+    },
+    // FeedbackService#addFile. The type comes from the browser here; the server reads the file's first bytes.
+    async addFile(id, file, withForm = false) {
+      const user = requireSession();
+      const found = mockFeedbackById(id);
+      mockRequireFeedbackFileEdit(found, user);
+      if (found.files.length >= 5) fail('แนบได้ไม่เกิน 5 ไฟล์ต่อเรื่อง', 409);
+      if (!file || file.size === 0) fail('ไฟล์ว่างเปล่า');
+      if (!MOCK_FEEDBACK_FILE_TYPES.includes(file.type)) fail('รองรับเฉพาะไฟล์ PDF, JPG หรือ PNG');
+      if (file.size > 10 * 1024 * 1024) fail('ไฟล์มีขนาดใหญ่เกินไป (ขนาดสูงสุดที่รองรับคือ 10 MB)');
+      const saved = {
+        id: Math.max(0, ...mockFeedback.flatMap((f) => f.files.map((x) => x.id))) + 1,
+        fileName: [...String(file.name ?? '').trim()].slice(0, 255).join('') || 'ไฟล์แนบ', mimeType: file.type,
+        fileSize: file.size, uploadedAt: new Date().toISOString(),
+      };
+      found.files.push(saved);
+      mockFeedbackFileBlobs.set(saved.id, file);
+      if (!(withForm && Date.parse(found.createdAt) > Date.now() - 10 * 60 * 1000)) {
+        db.users.filter((u) => u.admin && u.active).forEach((admin) => mockFeedbackNotify(
+          admin.id, 'FEEDBACK_FILE_ADDED', `เรื่อง #${found.id} มีไฟล์แนบเพิ่ม จาก ${user.name}`, saved.fileName));
+      }
+      return delay({ ...saved });
+    },
+    // FeedbackService#openFile: a requester of the request, or an admin.
+    async fileBlob(fileId) {
+      const user = requireSession();
+      const found = mockFeedbackFileOwner(fileId);
+      if (!user.admin && !found.requesters.some((r) => r.employeeId === user.id)) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
+      const blob = mockFeedbackFileBlobs.get(Number(fileId));
+      if (!blob) fail('ไม่พบไฟล์นี้', 404);
+      return blob;
+    },
+    // FeedbackService#removeFile.
+    async removeFile(fileId) {
+      const user = requireSession();
+      const found = mockFeedbackFileOwner(fileId);
+      mockRequireFeedbackFileEdit(found, user);
+      found.files = found.files.filter((file) => file.id !== Number(fileId));
+      mockFeedbackFileBlobs.delete(Number(fileId));
+      return delay(null);
     },
     async listAll() {
       mockRequireFeedbackAdmin();
@@ -19087,19 +19245,22 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
   // sales_manager / ceo; team-overview and team-board are sales_manager / ceo. Quiet uses the same 14-day rule
   // (features/salesBoard/quietRule.js).
   salesBoard: {
-    async myWork() {
+    async myWork({ quarter } = {}) {
       const user = requireSession();
       if (!['sales', 'sales_manager', 'ceo'].includes(user.role)) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
-      const board = mockBoardDeals(user.id);
+      const everyOpen = mockBoardDeals(user.id);
+      // spec 0036: `quarter` narrows the board only; ควรตามต่อ, the visits and the cash are not narrowed.
+      const { rows: board, olderFinished } = mockBoardQuarter(everyOpen, quarter);
       // ควรตามต่อ also takes the caller's OWN returning paused deals (SalesBoardRepository#returningPausedDealsOwnedBy).
       const returning = mockReturningPausedDeals(user.id);
       return delay({
         // Fix round 2 (SalesBoardService#myWork): the RETURNING followUp rows are DealBoard cards in งานของฉัน's
         // เฉพาะงานเงียบ view, so they carry the due state too; the active followUp rows (ควรตามต่อ list only) do not.
-        followUp: mockRankFollowUp(board, returning, 5).map((d) => (d.returning ? mockWithPaymentDue([d])[0] : d)),
+        followUp: mockRankFollowUp(everyOpen, returning, 5).map((d) => (d.returning ? mockWithPaymentDue([d])[0] : d)),
         board: mockWithPaymentDue(board), quietDays: MOCK_QUIET_DAYS,
         visitsThisWeek: mockVisitsThisWeek(user.id),
         cash: mockCashForMonth(user.id, mockTodayIso().slice(0, 7)),
+        olderFinished,
       });
     },
     // Mirrors SalesBoardService.teamBoard: SalesBoardRepository.activeDealsAllReps (every rep's ACTIVE, non-CLOSED_PAID
@@ -19108,15 +19269,18 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
     async weeklyReport({ week, ownerId } = {}) {
       return delay(mockWeeklyReport(requireSession(), { week, ownerId }));
     },
-    async teamBoard() {
+    async teamBoard({ quarter } = {}) {
       const user = requireSession();
       if (!['sales_manager', 'ceo'].includes(user.role) && !holdsReadAllSalesGrant(user)) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
-      return delay({ board: mockWithPaymentDue(mockBoardDeals()), quietDays: MOCK_QUIET_DAYS });
+      const { rows, olderFinished } = mockBoardQuarter(mockBoardDeals(), quarter);
+      return delay({ board: mockWithPaymentDue(rows), quietDays: MOCK_QUIET_DAYS, olderFinished });
     },
-    async teamOverview() {
+    // SalesBoardService#teamOverview(actor, quarter): with `quarter` the rep rows and the quiet list count that
+    // quarter's board rows only, and `quarterStats` is filled (spec 0036).
+    async teamOverview({ quarter } = {}) {
       const user = requireSession();
       if (!['sales_manager', 'ceo'].includes(user.role)) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
-      const deals = mockBoardDeals();
+      const deals = mockBoardQuarter(mockBoardDeals(), quarter).rows;
       const byRep = new Map();
       for (const d of deals) {
         const row = byRep.get(d.ownerId) ?? {
@@ -19187,6 +19351,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       return delay({
         reps, stale: mockRankFollowUp(deals, returning, 20), quietDays: MOCK_QUIET_DAYS, teamVisitsThisWeek,
         cash: mockCashForMonth(null, month),
+        quarterStats: mockQuarterStats(quarter),
       });
     },
     // Mirrors PipelineImportController / PipelineImportService (salesboard/pipelineimport/). SHAPE ONLY: the mock does

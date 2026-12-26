@@ -173,7 +173,7 @@ export function WhatsNewPage({ user, showToast }) {
             {/* Keyed by tab: the incoming panel fades in, so a switch reads as a cross-fade, not a jump. */}
             <div key={item.id} className="motion-safe:animate-wn-fade">
               {item.id === 'feedback' ? (
-                isAdmin ? <FeedbackInbox showToast={showToast} /> : <FeedbackTab showToast={showToast} />
+                isAdmin ? <FeedbackInbox showToast={showToast} /> : <FeedbackTab user={user} showToast={showToast} />
               ) : item.id === 'mine' ? (
                 mine.length > 0 ? <ChangeList release={release} groups={mineGroups} /> : (
                   <EmptyState icon="info" title="ฉบับนี้ไม่มีเรื่องเฉพาะแผนกของคุณ" description={canSeeAllTab ? 'ดูทุกเรื่องได้ที่แท็บ ทั้งหมด' : undefined} />

@@ -6,6 +6,7 @@ import { z } from 'zod';
 import { api } from '../../api/index.js';
 import { queryKeys } from '../../api/queryKeys.js';
 import { Button } from '../../components/common/Button.jsx';
+import { useDecisionGroups } from '../../components/common/DecisionGroups.jsx';
 import { ConfirmDialog } from '../../components/common/ConfirmDialog.jsx';
 import { DeskPanel, deskBody, deskFoot, deskStack, deskTable } from '../../components/common/desk.jsx';
 import { EmptyState } from '../../components/common/EmptyState.jsx';
@@ -278,6 +279,8 @@ export function SpecialMoneyPanel({ user, currentEmployee, showToast, renderHead
     }).then((response) => response.requests || []),
   });
   const requests = useMemo(() => requestsQuery.data ?? [], [requestsQuery.data]);
+  // spec 0036: รอตัดสิน on top, the decided requests one line per month. A chosen status shows the plain list.
+  const groupRequests = useDecisionGroups(requests, { isPending: (request) => request.status === 'SUBMITTED' || request.status === 'MANAGER_APPROVED', enabled: !statusFilter });
   const loading = requestsQuery.isLoading || requestsQuery.isFetching;
 
   // CEO review queue -- fetched with an EXPLICIT wide date window, deliberately separate from the history
@@ -1148,7 +1151,7 @@ export function SpecialMoneyPanel({ user, currentEmployee, showToast, renderHead
                         {['วันที่', 'ประเภท', 'เหตุผล', 'งวดจ่าย', 'สถานะ'].map((head) => <th key={head} className={deskTable.th}>{head}</th>)}
                       </tr>
                     </thead>
-                    <tbody>{requests.map(deskRows)}</tbody>
+                    <tbody>{groupRequests(deskRows, (node, key) => <tr key={key}><td colSpan={99} className="p-0">{node}</td></tr>)}</tbody>
                   </table>
                 </div>
               )}
@@ -1264,7 +1267,7 @@ export function SpecialMoneyPanel({ user, currentEmployee, showToast, renderHead
           )}
         >
           <PhoneCard>
-            {loading ? <PhoneRow title="กำลังโหลดคำขอ" /> : requests.length === 0 ? <PhoneRow title="ยังไม่มีคำขอเงินสวัสดิการ" lines={['ยื่นคำขอใหม่ด้านบน']} /> : requests.map((request) => {
+            {loading ? <PhoneRow title="กำลังโหลดคำขอ" /> : requests.length === 0 ? <PhoneRow title="ยังไม่มีคำขอเงินสวัสดิการ" lines={['ยื่นคำขอใหม่ด้านบน']} /> : groupRequests((request) => {
               const status = statusInfo(request.status);
               const typeMeta = typeOptions.find((item) => item.requestType === request.requestType);
               const attachable = canAttach(request);
@@ -1411,7 +1414,7 @@ export function SpecialMoneyPanel({ user, currentEmployee, showToast, renderHead
           </div>
         {loading ? (
           <EmptyState icon="badgeDollar" title="กำลังโหลดคำขอ" />
-        ) : requests.length === 0 ? emptyHistory : requests.map((request) => {
+        ) : requests.length === 0 ? emptyHistory : groupRequests((request) => {
           const status = statusInfo(request.status);
           const typeMeta = typeOptions.find((item) => item.requestType === request.requestType);
           const attachable = canAttach(request);

@@ -107,7 +107,7 @@ describe('AllDealsPage (งานทั้งหมด)', () => {
     api.salesBoard.myWork.mockResolvedValue({ followUp: [], board: REP_BOARD, quietDays: 14, visitsThisWeek: [], cash: null });
     api.salesBoard.teamBoard.mockResolvedValue({ board: TEAM_BOARD, quietDays: 14 });
     api.salesBoard.teamOverview.mockResolvedValue({ reps: [], stale: [], quietDays: 14, teamVisitsThisWeek: [] });
-    api.tickets.list.mockResolvedValue({ tickets: TICKETS });
+    api.tickets.list.mockResolvedValue({ tickets: TICKETS, olderCount: 3 });
   });
 
   afterEach(() => {
@@ -120,8 +120,10 @@ describe('AllDealsPage (งานทั้งหมด)', () => {
       renderPage(user);
 
       await board();
-      expect(api.salesBoard.teamBoard).toHaveBeenCalled();
+      // spec 0036: the board opens on this quarter, and the งาน finished before it are one link away
+      expect(api.salesBoard.teamBoard).toHaveBeenCalledWith({ quarter: currentQuarter() });
       expect(api.salesBoard.myWork).not.toHaveBeenCalled();
+      expect((await screen.findByRole('link', { name: /งานเก่า 3 งาน/ })).getAttribute('href')).toBe('/tickets?view=table&older=1');
       const card = await screen.findByTestId('board-card-21');
       expect(within(card).getByTestId('board-card-owner').textContent).toContain('กมล');
       expect(within(screen.getByTestId('board-card-22')).getByTestId('board-card-owner').textContent).toContain('สมหมาย');

@@ -32,6 +32,7 @@
 // requests decides what a row reaches, not which edges the table allows.
 import { holdsAllSalesDocumentsGrant, isOversightReader, isSalesOwner } from '../tickets/dealOwnership.js';
 import { bangkokTodayIso } from '../../utils/format.js';
+import { quarterOf, quarterRange } from '../../utils/quarter.js';
 export const DEAL_QUOTATION_TRANSITIONS = {
   DRAFT: ['PENDING_APPROVAL', 'CANCELLED', 'SUPERSEDED'],
   PENDING_APPROVAL: ['APPROVED', 'DRAFT', 'ISSUED'],
@@ -707,7 +708,26 @@ export const DEAL_QUOTATION_EMAIL_OPTIONS = [
   { value: 'none', label: 'ไม่มีอีเมล' },
 ];
 
+// 'quarter' (spec 0036) is the list's default: a quotation still being worked on shows whatever its date, a
+// finished one (approved, cancelled, replaced) only when dated in the current quarter.
+export const DEAL_QUOTATION_DEFAULT_PERIOD = 'quarter';
+const DEAL_QUOTATION_WORKING_STATUSES = new Set(['DRAFT', 'PENDING_APPROVAL']);
+/** A quotation somebody still has to act on: a draft (rejected ones included) or one waiting for approval. */
+export const isWorkingDealQuotation = (row) => DEAL_QUOTATION_WORKING_STATUSES.has(row?.docStatus);
+
+/** The Bangkok day a quotation was approved, else its document date ('' when it has neither). */
+const quotationDay = (row) => (row?.approvedAt
+  ? new Date(row.approvedAt).toLocaleDateString('sv-SE', { timeZone: 'Asia/Bangkok' })
+  : String(row?.quotationDate ?? '').slice(0, 10));
+
+/** One key per document: revisions share a number up to their 1 to 2 digit "-n" tail (the list page's rule). */
+export function dealQuotationDocKey(row) {
+  const number = String(row?.number ?? '');
+  return /-\d{1,2}$/.test(number) ? `${row.ticketId}:${number.replace(/-\d{1,2}$/, '')}` : `row-${row?.id}`;
+}
+
 export const DEAL_QUOTATION_PERIOD_OPTIONS = [
+  { value: 'quarter', label: 'ไตรมาสนี้' },
   { value: 'today', label: 'วันนี้' },
   { value: '3d', label: '3 วันที่แล้ว' },
   { value: '7d', label: '7 วันที่แล้ว' },
@@ -720,6 +740,7 @@ export const DEAL_QUOTATION_PERIOD_OPTIONS = [
 
 // ISO start date of a period ending `today` (YYYY-MM-DD); months clamp to the target month's last day.
 export function dealQuotationPeriodStart(period, today) {
+  if (period === 'quarter') return quarterRange(quarterOf(today))?.from ?? '';
   const match = /^(today|(\d+)([dmy]))$/.exec(period);
   if (!match) return '';
   const [y, mo, d] = today.split('-').map(Number);
@@ -762,10 +783,17 @@ export function filterDealQuotationRows(rows, { repId = '', text = '', amount = 
     list = list.filter((row) => hasEmail(row) === (email === 'has'));
   }
   const start = dealQuotationPeriodStart(period, today);
-  if (start) list = list.filter((row) => {
-    const date = String(row?.quotationDate ?? '').slice(0, 10);
-    return date !== '' && date >= start;
-  });
+  if (start && period === DEAL_QUOTATION_DEFAULT_PERIOD) {
+    // By DOCUMENT: every version stays when one of them is still being worked on, or was approved (else dated) in
+    // the quarter, so an older version is never cut away from the row it folds under.
+    const kept = new Set(list.filter((row) => isWorkingDealQuotation(row) || quotationDay(row) >= start).map(dealQuotationDocKey));
+    list = list.filter((row) => kept.has(dealQuotationDocKey(row)));
+  } else if (start) {
+    list = list.filter((row) => {
+      const date = String(row?.quotationDate ?? '').slice(0, 10);
+      return date !== '' && date >= start;
+    });
+  }
   return list;
 }
 

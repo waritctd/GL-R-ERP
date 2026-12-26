@@ -78,13 +78,19 @@ public class TicketController {
         // fold=project: one row per project (add-on orders folded in), served whole; sales / sales_manager / ceo only.
         @RequestParam(required = false) String fold,
         @RequestParam(required = false) String q,
+        // Spec 0036: period=YYYY-Qn keeps the งาน not finished plus those finished in that quarter;
+        // periodScope=older keeps those finished before it. The response then carries olderCount.
+        @RequestParam(required = false) String period,
+        @RequestParam(required = false) String periodScope,
         @RequestParam(required = false) Integer page,
         @RequestParam(required = false) Integer size,
         HttpSession session
     ) {
         UserPrincipal user = sessions.requireUser(session);
-        Page<TicketSummaryDto> result = ticketService.listPage(status, salesStage, movementFrom, movementTo, fold, q, user, PageRequest.resolve(page, size));
-        return new TicketListResponse(result.items(), result.page(), result.size(), result.total());
+        TicketService.Listed listed = ticketService.listWithOlder(status, salesStage, movementFrom, movementTo, fold, q,
+            period, periodScope, user, PageRequest.resolve(page, size));
+        Page<TicketSummaryDto> result = listed.page();
+        return new TicketListResponse(result.items(), result.page(), result.size(), result.total(), listed.olderCount());
     }
 
     @PostMapping

@@ -1,4 +1,4 @@
-import { apiFetch, apiRequest, csrfHeaders } from './client.js';
+import { API_BASE_URL, ApiError, apiFetch, apiRequest, csrfHeaders } from './client.js';
 import { API_ROUTES } from './routes.js';
 
 function withQuery(path, params = {}) {
@@ -893,9 +893,9 @@ export const api = {
   // teamBoard: { board, quietDays } — every rep's open deals in myWork.board's row shape (owner on each row), for the
   // งานทั้งหมด board; sales_manager / ceo only (SalesBoardService.teamBoard).
   salesBoard: {
-    myWork: () => apiRequest(API_ROUTES.salesBoard.myWork),
-    teamOverview: () => apiRequest(API_ROUTES.salesBoard.teamOverview),
-    teamBoard: () => apiRequest(API_ROUTES.salesBoard.teamBoard),
+    myWork: ({ quarter } = {}) => apiRequest(withQuery(API_ROUTES.salesBoard.myWork, { quarter })),
+    teamOverview: ({ quarter } = {}) => apiRequest(withQuery(API_ROUTES.salesBoard.teamOverview, { quarter })),
+    teamBoard: ({ quarter } = {}) => apiRequest(withQuery(API_ROUTES.salesBoard.teamBoard, { quarter })),
     // The weekly report (WeeklyReportService): `week` = any date of the week, `ownerId` = one rep's report (sales_manager / ceo; a sales rep always gets their own).
     weeklyReport: ({ week, ownerId } = {}) => apiRequest(withQuery(API_ROUTES.salesBoard.weeklyReport, { week, ownerId })),
     // Mirrors PipelineImportController: multipart `file` (.xlsx / UTF-8 .csv). dryRun=true previews and writes
@@ -1375,6 +1375,26 @@ export const api = {
     update: (id, payload) => apiRequest(API_ROUTES.feedback.detail(id), { method: 'PATCH', body: payload }),
     people: () => apiRequest(API_ROUTES.feedback.people),
     setRequesters: (id, employeeIds) => apiRequest(API_ROUTES.feedback.requesters(id), { method: 'PUT', body: { employeeIds } }),
+    // Photos and PDF on a request (spec 0035, FeedbackController). One file per call; the reporter only, while PENDING.
+    // withForm = the file travels with the form, so it rings no extra bell. -> { id, fileName, mimeType, fileSize, uploadedAt }
+    addFile: async (id, file, withForm = false) => {
+      const formData = new FormData();
+      formData.append('file', file, file.name);
+      if (withForm) formData.append('withForm', 'true');
+      const res = await apiFetch(`${API_BASE_URL}${API_ROUTES.feedback.files(id)}`, {
+        method: 'POST', credentials: 'include', headers: csrfHeaders('POST'), body: formData,
+      });
+      const payload = await res.json().catch(() => ({}));
+      if (!res.ok) throw new ApiError(payload.message || 'แนบไฟล์ไม่สำเร็จ ลองใหม่อีกครั้ง', res.status, payload);
+      return payload;
+    },
+    // The bytes, for a preview or to open in a tab. A requester of the request, or an admin.
+    fileBlob: async (fileId) => {
+      const res = await apiFetch(`${API_BASE_URL}${API_ROUTES.feedback.file(fileId)}`, { credentials: 'include' });
+      if (!res.ok) throw new ApiError('ไม่พบไฟล์นี้', res.status);
+      return res.blob();
+    },
+    removeFile: (fileId) => apiRequest(API_ROUTES.feedback.file(fileId), { method: 'DELETE' }),
   },
   commissions: {
     // Returns the URL to GET (cookie auth), like attachments.fileUrl: the browser opens or saves the file.
