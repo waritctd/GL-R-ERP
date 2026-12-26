@@ -190,3 +190,9 @@ Screen only. No API or database change. The shared piece is `frontend/src/compon
 - **Which month.** The Bangkok month of the newest decision date the row carries (CEO approval, review, manager approval), else the day it was asked, else the work day. A cancelled request files under the month it was cancelled when the row carries that date, else the month it was asked.
 - **A chosen status turns the grouping off** and shows the plain list, so the status filter still works as before. The date range and period filters of OT and เงินสวัสดิการ still decide which rows are loaded, so the months you see stay inside that range.
 - The phone list of คำขอแก้ไขข้อมูล already split รออนุมัติ from the rest, so it was left as it is.
+
+### Decided in the review of slices 3 to 7
+
+- **ภาพรวมทีมขาย quarter figures follow the project rule.** An order is left out of ส่งของครบ / ปิดงาน and เสียงาน / ยกเลิก while another ACTIVE order of the same project (the root or an add-on) is still work to do. This matches the board, where such a project is still open. Once the last order finishes, each order counts in the quarter of its own finished date.
+- **ใบเสนอราคา folds a cancelled document whole.** On ทั้งหมด a document whose latest version is cancelled leaves the list with all its versions, and "ยกเลิกแล้ว n ใบ" counts documents.
+- **Mock data added for the new states.** A quotation with an older version, a cancelled quotation dated today, and for the CEO login a ต้องทำ notice, a งาน with three notices and one notice old enough to file.
