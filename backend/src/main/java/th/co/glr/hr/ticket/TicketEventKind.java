@@ -32,6 +32,7 @@ public final class TicketEventKind {
     public static final String STAGE_CHANGED         = "STAGE_CHANGED";
     public static final String MARKED_LOST           = "MARKED_LOST";
     public static final String REOPENED              = "REOPENED";
+    public static final String CANCEL_UNDONE         = "CANCEL_UNDONE";
     // Deal lifecycle + structured policy events (V51).
     public static final String ON_HOLD                = "ON_HOLD";
     public static final String DORMANT                = "DORMANT";
@@ -109,6 +110,7 @@ public final class TicketEventKind {
     public static final String LINE_NOT_DELIVERED = "LINE_NOT_DELIVERED";
     public static final String LINE_NOT_DELIVERED_CLEARED = "LINE_NOT_DELIVERED_CLEARED";
     public static final String DEAL_REOPENED = "DEAL_REOPENED";
+    public static final String DEAL_CANCEL_UNDONE = "DEAL_CANCEL_UNDONE";
     public static final String DEAL_QUOTATION_CANCELLED = "DEAL_QUOTATION_CANCELLED";
     public static final String DEAL_QUOTATION_DECIDED = "DEAL_QUOTATION_DECIDED";
 

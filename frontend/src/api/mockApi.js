@@ -11207,6 +11207,15 @@ async function mockUpdateStage(id, payload, viaFinance = false) {
 
 // The action list for a deal as seen by `user` -- shared by api.tickets.actions and the finance deal view
 // (api.finance.getDeal's availableActions), like TicketService.buildActions.
+/** Mirrors TicketService.requireUndoableCancel: whoever may cancel; the status is the cancel event's fromStatus. */
+function mockUndoableCancel(ticket, user) {
+  if (!actsAsOwner(ticket, user)) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
+  if (ticket.status !== 'cancelled') fail('งานนี้ไม่ได้ถูกยกเลิก', 409);
+  const cancelled = [...(ticket.events ?? [])].reverse().find((e) => e.kind === 'CANCELLED');
+  if (!cancelled?.fromStatus) fail('งานนี้ระบบยกเลิกให้เองจากผลประมูลหรือการรวมงาน จึงเปิดกลับไม่ได้', 409);
+  return cancelled.fromStatus;
+}
+
 function buildTicketActions(user, ticket) {
   const active = (ticket.lifecycle ?? 'ACTIVE') === 'ACTIVE';
   // Computed once and used for both halves of the response: the ADVANCE_STAGE/UPDATE_STAGE verbs below are
@@ -11356,6 +11365,9 @@ function buildTicketActions(user, ticket) {
     if (ticket.lifecycle === 'ON_HOLD') add('MARK_DORMANT', 'lifecycle', 'พัก dormant');
   } else if (ticket.lifecycle === 'CLOSED_LOST' && dealOwner) {
     add('REOPEN', 'lifecycle', 'เปิดงานอีกครั้ง');
+  } else if (ticket.status === 'cancelled' && actsAsOwner(ticket, user)
+    && (ticket.events ?? []).some((e) => e.kind === 'CANCELLED' && e.fromStatus)) {
+    add('REOPEN_CANCELLED', 'lifecycle', 'เปิดงานอีกครั้ง', { requiredFields: ['reason'] });
   }
   return {
     currentState: {
@@ -13945,6 +13957,32 @@ export const api = {
       const note = (payload.note || '').trim();
       pushEvent(ticket, user, 'CANCELLED', prev, 'cancelled',
         note ? `ยกเลิกงาน (${payload.reason}) — ${note}` : `ยกเลิกงาน (${payload.reason})`);
+      return delay({ ticket: buildTicketDetail(ticket) });
+    },
+
+    // Mirrors TicketService.cancelUndoPreview / undoCancel. The mock cancel touches only the ticket, so there is
+    // no child snapshot to put back. NOT authoritative.
+    async cancelUndoPreview(id) {
+      const user = requireSession();
+      const ticket = findTicketRaw(Number(id));
+      mockUndoableCancel(ticket, user);
+      return delay({ salesStage: ticket.salesStage, lifecycle: 'ACTIVE', unrestoredPricingRequests: 0 });
+    },
+
+    async undoCancel(id, payload = {}) {
+      const user = requireSession();
+      const ticket = findTicketRaw(Number(id));
+      if (!['CANCELLED_BY_MISTAKE', 'CUSTOMER_RETURNED', 'OTHER'].includes(payload.reason)) fail('กรุณาเลือกเหตุผลที่เปิดงานอีกครั้ง', 400);
+      const status = mockUndoableCancel(ticket, user);
+      ticket.status = status;
+      ticket.lifecycle = 'ACTIVE';
+      ticket.cancelReason = null;
+      ticket.cancelledAt = null;
+      ticket.closedAt = null;
+      ticket.updatedAt = new Date().toISOString().slice(0, 10);
+      const note = (payload.note || '').trim();
+      pushEvent(ticket, user, 'CANCEL_UNDONE', 'cancelled', status,
+        `เปิดงานที่ยกเลิก (${payload.reason}, ${ticket.salesStage})${note ? ` — ${note}` : ''}`);
       return delay({ ticket: buildTicketDetail(ticket) });
     },
 

@@ -266,6 +266,19 @@ public class TicketController {
         return detail(user, ticketService.cancel(id, request.reason(), request.note(), user));
     }
 
+    @GetMapping("/{id}/cancel-undo")
+    TicketService.CancelUndoPreview cancelUndoPreview(@PathVariable long id, HttpSession session) {
+        return ticketService.cancelUndoPreview(id, sessions.requireUser(session));
+    }
+
+    @PostMapping("/{id}/cancel-undo")
+    TicketDetailResponse undoCancel(@PathVariable long id,
+                                    @Valid @RequestBody CancelRequest request,
+                                    HttpSession session) {
+        UserPrincipal user = sessions.requireUser(session);
+        return detail(user, ticketService.undoCancel(id, request.reason(), request.note(), user));
+    }
+
     // ── Deal pipeline (V50) ─────────────────────────────────────────────────
 
     @PostMapping("/{id}/stage")

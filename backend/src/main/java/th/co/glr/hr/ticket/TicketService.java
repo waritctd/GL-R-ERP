@@ -14,10 +14,12 @@ import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import th.co.glr.hr.audit.AuditService;
 import th.co.glr.hr.auth.DivisionAccessPolicy;
 import th.co.glr.hr.auth.DealEntryAccess;
 import th.co.glr.hr.auth.EmployeeAuthRepository;
@@ -139,6 +141,13 @@ public class TicketService {
         this.contacts          = contacts;
         this.projects          = projects;
         this.dealQuotations    = dealQuotations;
+    }
+
+    private AuditService audit;
+
+    @Autowired
+    public void setAuditService(AuditService audit) {
+        this.audit = audit;
     }
 
     // Set by ImportRequestService (a constructor argument would be a cycle): a deal back to ACTIVE catches up on a
@@ -4678,6 +4687,8 @@ public class TicketService {
         throw new ApiException(HttpStatus.FORBIDDEN, "ไม่มีสิทธิ์เข้าถึงรายการนี้");
     }
 
+    private static final String REOPENED_AFTER_CANCEL =
+        "สิ่งที่ต้องทำต่อ: งานกลับมาแล้ว ดำเนินการต่อได้ ไม่ต้องทำตามที่แจ้งตอนยกเลิก";
     private static final String IMPORT_STOP =
         "สิ่งที่ต้องทำต่อ: หากสั่งซื้อกับโรงงานไปแล้ว กรุณาแจ้งโรงงานให้หยุดหรือยกเลิกคำสั่งซื้อ";
     private static final String ACCOUNT_REFUND =
@@ -4802,6 +4813,8 @@ public class TicketService {
         if (!ownsDealOrHolder(ticket.summary(), actor)) {
             throw new ApiException(HttpStatus.FORBIDDEN, "ไม่มีสิทธิ์เข้าถึงรายการนี้");
         }
+        // Before anything changes: what the status write and the cascade below are about to overwrite.
+        tickets.saveCancelSnapshot(ticketId, ticket.summary().lifecycle());
         tickets.cancelDeal(ticketId, reason);
         String message = blankToNull(note) == null
             ? "ยกเลิกงาน (" + reason + ")"
@@ -4823,6 +4836,72 @@ public class TicketService {
             log.warn("cancel: ticket {} left {} pricing request(s) still open after the cascade: {}",
                 ticketId, cancelResult.abandonedCount(), cancelResult.abandonedIds());
         }
+        return requireTicket(ticketId);
+    }
+
+    /** Reasons for taking a cancel back (drawing UC1). */
+    private static final Map<String, String> CANCEL_UNDO_REASONS = Map.of(
+        "CANCELLED_BY_MISTAKE", "ยกเลิกผิดงาน",
+        "CUSTOMER_RETURNED", "ลูกค้ากลับมาสั่ง",
+        "OTHER", "อื่น ๆ");
+
+    /** What the เปิดงานอีกครั้ง dialog says will come back, and what will not. */
+    public record CancelUndoPreview(String salesStage, String lifecycle, int unrestoredPricingRequests) {}
+
+    public CancelUndoPreview cancelUndoPreview(long ticketId, UserPrincipal actor) {
+        TicketSummaryDto s = requireTicket(ticketId).summary();
+        requireUndoableCancel(s, actor);
+        return new CancelUndoPreview(s.salesStage(), tickets.lifecycleBeforeCancel(ticketId),
+            tickets.countUnrestorablePricingRequests(ticketId));
+    }
+
+    /** Who may cancel may take it back; returns the status to go back to. */
+    private String requireUndoableCancel(TicketSummaryDto s, UserPrincipal actor) {
+        if (!ownsDealOrHolder(s, actor)) {
+            throw new ApiException(HttpStatus.FORBIDDEN, "ไม่มีสิทธิ์เข้าถึงรายการนี้");
+        }
+        if (!TicketStatus.CANCELLED.equals(s.status())) {
+            throw new ApiException(HttpStatus.CONFLICT, "งานนี้ไม่ได้ถูกยกเลิก");
+        }
+        return tickets.statusBeforeCancel(s.id()).orElseThrow(() -> new ApiException(HttpStatus.CONFLICT,
+            "งานนี้ระบบยกเลิกให้เองจากผลประมูลหรือการรวมงาน จึงเปิดกลับไม่ได้"));
+    }
+
+    /**
+     * Take a cancel back (owner rulings 2026-12-27: no approval, whoever may cancel the job). The ticket goes back
+     * to the status and lifecycle it had, and everything the cancel cascade overwrote is restored from the V309
+     * snapshot. A job cancelled before V309 reopens with its price requests left cancelled.
+     */
+    @Transactional
+    public TicketDto undoCancel(long ticketId, String reason, String note, UserPrincipal actor) {
+        if (reason == null || !CANCEL_UNDO_REASONS.containsKey(reason)) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "กรุณาเลือกเหตุผลที่เปิดงานอีกครั้ง");
+        }
+        tickets.lockTicketForUpdate(ticketId); // two clicks at once: the second reads the reopened job and is refused
+        TicketSummaryDto s = requireTicket(ticketId).summary();
+        String status = requireUndoableCancel(s, actor);
+        if (tickets.hasRequestNewerThanCancel(ticketId)) {
+            throw new ApiException(HttpStatus.CONFLICT,
+                "งานนี้มีคำขอราคาใหม่หลังจากยกเลิก ยกเลิกคำขอราคานั้นก่อนแล้วเปิดงานอีกครั้ง");
+        }
+        String lifecycle = tickets.lifecycleBeforeCancel(ticketId);
+        List<Long> restored = tickets.restoreCancelSnapshot(ticketId).stream()
+            .map(TicketRepository.RestoredRequest::id).toList();
+        if (tickets.restoreCancelledTicket(ticketId, status, lifecycle) != 1) {
+            throw new ApiException(HttpStatus.CONFLICT, "สถานะงานถูกเปลี่ยนโดยผู้ใช้อื่น กรุณาโหลดข้อมูลใหม่");
+        }
+        importReconciler.accept(ticketId, actor); // as reopenDeal: a shipment may have completed meanwhile
+        // "(reason, stage)" is read back by DealHistoryPanel, like the cancel's own "(CODE)".
+        tickets.addEvent(ticketId, actor.id(), actor.name(), TicketEventKind.CANCEL_UNDONE,
+            TicketStatus.CANCELLED, status,
+            "เปิดงานที่ยกเลิก (" + reason + ", " + s.salesStage() + ")" + noteSuffix(note));
+        audit.record(actor, "UNDO_CANCEL_TICKET", "ticket", ticketId,
+            Map.of("status", s.status(), "lifecycle", s.lifecycle(), "cancelReason", String.valueOf(s.cancelReason())),
+            Map.of("status", status, "lifecycle", lifecycle, "reason", reason, "restoredPricingRequests", restored));
+        notifyDealLifecycle(s, actor, TicketEventKind.DEAL_CANCEL_UNDONE,
+            actor.name() + " เปิดงานที่ยกเลิกอีกครั้ง (" + CANCEL_UNDO_REASONS.get(reason) + ")" + noteSuffix(note),
+            REOPENED_AFTER_CANCEL, REOPENED_AFTER_CANCEL);
+        pricingRequests.notifyRestored(restored, actor);
         return requireTicket(ticketId);
     }
 
@@ -5046,6 +5125,9 @@ public class TicketService {
             }
         } else if (DealLifecycle.CLOSED_LOST.equals(s.lifecycle()) && canDealOwnership(s, actor)) {
             actions.add(new TicketActionDto("REOPEN", "lifecycle", "เปิดงานอีกครั้ง"));
+        } else if (TicketStatus.CANCELLED.equals(s.status()) && ownsDealOrHolder(s, actor)
+                && tickets.statusBeforeCancel(s.id()).isPresent()) {
+            actions.add(new TicketActionDto("REOPEN_CANCELLED", "lifecycle", "เปิดงานอีกครั้ง", List.of("reason")));
         }
         TicketActionState state = new TicketActionState(s.lifecycle(), s.salesStage(), s.paymentStatus(),
             s.fulfillmentStatus(), s.status());

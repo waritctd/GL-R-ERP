@@ -248,6 +248,7 @@ public class NotificationRepository {
         Map.entry("CLOSE_CONFIRMATION_REVOKED", "ถอนการยืนยันพร้อมปิดงานแล้ว"),
         Map.entry("DEAL_LOST", "งานถูกบันทึกว่าเสียงาน"),
         Map.entry("DEAL_CANCELLED", "งานถูกยกเลิก"),
+        Map.entry("DEAL_CANCEL_UNDONE", "งานที่ยกเลิกถูกเปิดกลับมาอีกครั้ง"),
         Map.entry("DEAL_ON_HOLD", "งานถูกพักไว้ชั่วคราว"),
         Map.entry("DEAL_DORMANT", "งานถูกพักไว้ระยะยาว"),
         Map.entry("DEAL_RESUMED", "งานกลับมาดำเนินการต่อแล้ว"),

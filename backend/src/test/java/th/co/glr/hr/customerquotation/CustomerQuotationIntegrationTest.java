@@ -145,6 +145,8 @@ class CustomerQuotationIntegrationTest extends AbstractPostgresIntegrationTest {
         ticketService = new TicketService(tickets, notifications,
             objectMapper, customers, new QuotationRenderer(), pricingRequestService, new th.co.glr.hr.auth.EmployeeAuthRepository(jdbc), new th.co.glr.hr.customer.ContactRepository(jdbc), new th.co.glr.hr.customer.ProjectRepository(jdbc),
             new th.co.glr.hr.dealquotation.DealQuotationRepository(jdbc, new th.co.glr.hr.catalog.CatalogRepository(jdbc)));
+        ticketService.setAuditService(new th.co.glr.hr.audit.AuditService(
+            new th.co.glr.hr.audit.AuditLogRepository(jdbc), objectMapper));
         quotationRepository = new CustomerQuotationRepository(jdbc);
         quotationService = new CustomerQuotationService(quotationRepository, pricingRequests, decisionRepository,
             tickets, ticketService, customers, new QuotationRenderer(), notifications, new th.co.glr.hr.customerquotation.DiscountApprovalRepository(jdbc));
@@ -424,6 +426,79 @@ class CustomerQuotationIntegrationTest extends AbstractPostgresIntegrationTest {
         CustomerQuotationDto reloaded = quotationService.get(draft.id(), salesActor);
         assertThat(reloaded.vatAmount()).isEqualByComparingTo(expectedVat);
         assertThat(reloaded.grandTotal()).isEqualByComparingTo(expectedGrandTotal);
+    }
+
+    // Un-cancel a job (V309, drawing UC1)
+
+    @Test
+    void cancelThenUndo_putsEveryChildBackExactly_andTheJobCarriesOn() {
+        long pricingRequestId = approvedPricingRequest();
+        CustomerQuotationDto draft = quotationService.create(pricingRequestId,
+            new CreateCustomerQuotationRequest(null, null, null, null, null, null), salesActor);
+        CustomerQuotationDto issued = quotationService.issue(draft.id(), new IssueCustomerQuotationRequest(null), salesActor);
+        String statusBefore = ticketService.get(ticketId, salesActor).summary().status();
+        String childrenBefore = childState(pricingRequestId);
+        TicketService jobs = transactional(ticketService); // the restore relies on cancel being one transaction
+
+        jobs.cancel(ticketId, "DUPLICATE_DEAL", null, salesActor);
+        assertThat(childState(pricingRequestId)).isNotEqualTo(childrenBefore);
+        assertThat(jobs.actions(ticketId, salesActor).availableActions())
+            .anyMatch(a -> a.action().equals("REOPEN_CANCELLED"));
+        assertThat(jobs.cancelUndoPreview(ticketId, salesActor).unrestoredPricingRequests()).isZero();
+
+        // Refused: not one of the people who may cancel this job.
+        for (UserPrincipal other : List.of(otherSalesActor, accountActor, ceoActor, salesManagerActor, importActor)) {
+            assertThatThrownBy(() -> jobs.undoCancel(ticketId, "CANCELLED_BY_MISTAKE", null, other))
+                .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getStatus()).isEqualTo(HttpStatus.FORBIDDEN));
+        }
+
+        TicketDto back = jobs.undoCancel(ticketId, "CANCELLED_BY_MISTAKE", "กดผิด", salesActor);
+
+        assertThat(back.summary().status()).isEqualTo(statusBefore);
+        assertThat(back.summary().lifecycle()).isEqualTo("ACTIVE");
+        assertThat(back.summary().cancelReason()).isNull();
+        assertThat(childState(pricingRequestId)).isEqualTo(childrenBefore);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM hr.audit_log WHERE action = 'UNDO_CANCEL_TICKET'",
+            Map.of(), Long.class)).isEqualTo(1L);
+        assertThatThrownBy(() -> jobs.undoCancel(ticketId, "OTHER", null, salesActor))
+            .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getStatus()).isEqualTo(HttpStatus.CONFLICT));
+        // The job carries on where it was: the issued quotation can still be revised.
+        assertThat(quotationService.createRevision(issued.id(),
+            new CreateRevisionRequest("แก้ไข", UUID.randomUUID().toString()), salesActor).docStatus())
+            .isEqualTo(QuotationStatus.DRAFT);
+    }
+
+    @Test
+    void jobCancelledBeforeV309_reopensOnHold_andLeavesItsPriceRequestCancelled() {
+        long pricingRequestId = approvedPricingRequest();
+        TicketService jobs = transactional(ticketService);
+        ticketService.placeOnHold(ticketId, null, null, salesActor);
+        jobs.cancel(ticketId, "OTHER", null, salesActor);
+        jdbc.update("DELETE FROM sales.ticket_cancel_snapshot", Map.of()); // as a job cancelled before the snapshot existed
+
+        assertThat(jobs.cancelUndoPreview(ticketId, salesActor).unrestoredPricingRequests()).isEqualTo(1);
+        TicketDto back = jobs.undoCancel(ticketId, "CUSTOMER_RETURNED", null, salesActor);
+
+        assertThat(back.summary().lifecycle()).isEqualTo("ON_HOLD");
+        assertThat(pricingRequestService.get(pricingRequestId, salesActor).summary().status())
+            .isEqualTo(PricingRequestStatus.CANCELLED);
+    }
+
+    /** Every column the cancel cascade writes, across the request and its children. */
+    private String childState(long pricingRequestId) {
+        return jdbc.queryForObject("""
+            SELECT concat_ws(' | ',
+              (SELECT concat_ws(',', status, cancelled_at, cancelled_by) FROM sales.pricing_request
+                WHERE pricing_request_id = :id),
+              (SELECT string_agg(concat_ws(',', factory_quote_id, status, is_current, cancel_reason, cancelled_at), ';'
+                                 ORDER BY factory_quote_id) FROM sales.factory_quote WHERE pricing_request_id = :id),
+              (SELECT string_agg(concat_ws(',', pricing_costing_id, status), ';' ORDER BY pricing_costing_id)
+                 FROM sales.pricing_costing WHERE pricing_request_id = :id),
+              (SELECT string_agg(concat_ws(',', pricing_decision_id, status), ';' ORDER BY pricing_decision_id)
+                 FROM sales.pricing_decision WHERE pricing_request_id = :id),
+              (SELECT string_agg(concat_ws(',', quotation_id, doc_status), ';' ORDER BY quotation_id)
+                 FROM sales.quotation WHERE pricing_request_id = :id))
+            """, Map.of("id", pricingRequestId), String.class);
     }
 
     // Helpers

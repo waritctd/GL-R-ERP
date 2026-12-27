@@ -1059,6 +1059,19 @@ public class PricingRequestService {
         return new CancelOpenForTicketResult(cancelledCount, abandonedIds);
     }
 
+    /** The job's cancel was taken back: tell whoever at Import was told to stop, unless the deal notice (issued IR)
+     * already reaches import. No authorization of its own; the one caller is TicketService#undoCancel. */
+    public void notifyRestored(List<Long> requestIds, UserPrincipal actor) {
+        for (Long id : requestIds) {
+            requests.findSummary(id)
+                .filter(summary -> IMPORT_LIVE_STATUSES.contains(summary.status())
+                    && !tickets.hasIssuedImportRequest(summary.ticketId()))
+                .ifPresent(summary -> notifyAssignedImport(summary, actor, PricingRequestEventKind.PRICING_REQUEST_CANCELLED,
+                    "งานที่ยกเลิกถูกเปิดอีกครั้ง — คำขอราคา " + summary.requestCode() + " กลับมาแล้ว",
+                    "สิ่งที่ต้องทำต่อ: ดำเนินการคำขอนี้ต่อได้"));
+        }
+    }
+
     /** Result of #cancelOpenForTicket: distinguishes "nothing was open" / "cancelled everything that was open" from
      * "gave up on N requests after retrying" — a plain int count cannot express that distinction, which matters
      * because an abandoned row is left open on an otherwise-dead deal. */

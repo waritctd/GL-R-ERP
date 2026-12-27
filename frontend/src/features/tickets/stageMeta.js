@@ -66,6 +66,13 @@ export const LOST_REASON_F_CODE = {
  * for. The OFFERED code set comes from the catalog (DealCancelReason.OFFERED); every VALID code — the three retired
  * on 2026-11-16 included, which already-cancelled deals still carry — is labelled here. Same wording as
  * DealCancelReason.label (labels say งาน, owner ruling 2026-11-16). */
+/** Reasons for taking a cancel back (TicketService.CANCEL_UNDO_REASONS). */
+export const CANCEL_UNDO_REASON_LABEL = {
+  CANCELLED_BY_MISTAKE: 'ยกเลิกผิดงาน',
+  CUSTOMER_RETURNED: 'ลูกค้ากลับมาสั่ง',
+  OTHER: 'อื่น ๆ',
+};
+
 export const CANCEL_REASON_LABEL = {
   DUPLICATE_DEAL:            'เปิดซ้ำกับงานอื่น',
   WRONG_CUSTOMER_OR_PROJECT: 'เปิดผิดลูกค้า / โครงการ',

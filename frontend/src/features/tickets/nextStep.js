@@ -36,7 +36,7 @@ const BY_LIFECYCLE = {
   ON_HOLD: { kind: 'resume', title: 'งานนี้พักไว้ชั่วคราว', hint: RESUME_HINT, tab: null },
   DORMANT: { kind: 'resume', title: 'งานนี้พักยาว', hint: RESUME_HINT, tab: null },
   CLOSED_LOST: { kind: 'reopen', title: 'เสียงานแล้ว', hint: 'เปิดงานอีกครั้งได้ ขั้นเดิมยังอยู่', tab: null },
-  CANCELLED: { kind: 'closed', title: 'ยกเลิกงานแล้ว', hint: null, tab: null },
+  CANCELLED: { kind: 'closed', title: 'งานนี้ถูกยกเลิก', hint: null, tab: null },
   COMPLETED: { kind: 'closed', title: 'งานเสร็จสมบูรณ์', hint: null, tab: null },
 };
 
