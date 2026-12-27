@@ -125,6 +125,8 @@ public class RemainingInvoiceService {
         depositNoticeService.requireTicketViewer(doc.ticketId(), actor);
         try {
             return renderer.toPdf(toRenderable(doc));
+        } catch (ApiException e) {
+            throw e;
         } catch (Exception e) {
             throw new ApiException(HttpStatus.INTERNAL_SERVER_ERROR, "สร้างไฟล์ PDF ไม่สำเร็จ: " + e.getMessage());
         }

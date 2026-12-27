@@ -6,7 +6,7 @@ import org.springframework.boot.flyway.autoconfigure.FlywayMigrationInitializer;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
-/** Keeps Flyway eager even when spring.main.lazy-initialization=true (prod profile). Global lazy initialization
+/** Keeps Flyway eager even if spring.main.lazy-initialization=true is ever set again. Global lazy initialization
  * defers every bean until first use. This filter excludes Flyway's beans from lazy init so migrations run
  * during startup, before the app accepts traffic, exactly as they do without lazy init. */
 @Configuration

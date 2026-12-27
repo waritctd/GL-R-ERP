@@ -10,11 +10,14 @@ import org.slf4j.ILoggerFactory;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Component;
 
 /** Attaches DatabaseLogAppender to the root logger and drains AppEventBuffer into hr.app_event on a single
  * background thread. This class must not report its own failures through slf4j. That is the feedback loop this
  * design exists to avoid, so its own errors go to System.err, which no appender reads. */
+// Nothing injects this bean, so under spring.main.lazy-initialization=true it would never start.
+@Lazy(false)
 @Component
 public class AppEventWriter {
 

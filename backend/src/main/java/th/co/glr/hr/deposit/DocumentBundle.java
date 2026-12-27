@@ -21,6 +21,7 @@ import th.co.glr.hr.attachment.AttachmentRepository;
 import org.springframework.http.HttpStatus;
 import th.co.glr.hr.auth.UserPrincipal;
 import th.co.glr.hr.common.ApiException;
+import th.co.glr.hr.common.LibreOfficePdfConverter;
 import th.co.glr.hr.common.PdfPages;
 import th.co.glr.hr.dealquotation.DealQuotationService;
 import th.co.glr.hr.ticket.AttachType;
@@ -172,6 +173,9 @@ public class DocumentBundle {
                     } else {
                         importAll(out, quotations.renderPdfForDealDocument(quotationId, ticketId, actor), open);
                     }
+                } catch (LibreOfficePdfConverter.TryAgainException e) {
+                    // Passing on: a bundle that silently lacks the quotation is worse than asking the user to retry.
+                    throw e;
                 } catch (Exception e) {
                     log.warn("Quotation {} could not be added to the PDF bundle of ticket {}", quotationNumber, ticketId, e);
                     addOnce(skipped, "quotation");

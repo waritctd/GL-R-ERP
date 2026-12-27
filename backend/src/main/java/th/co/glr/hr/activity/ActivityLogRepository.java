@@ -82,6 +82,16 @@ public class ActivityLogRepository {
             """, batch);
     }
 
+    /** Deletes events older than {@code keepDays}, then everything but the newest {@code keepRows}: the age alone would
+     * not stop a failure that repeats all day. */
+    public int deleteOldAppEvents(int keepDays, int keepRows) {
+        return jdbc.update("""
+            DELETE FROM hr.app_event
+             WHERE at < now() - make_interval(days => :days)
+                OR id <= (SELECT id FROM hr.app_event ORDER BY id DESC OFFSET :rows LIMIT 1)
+            """, Map.of("days", keepDays, "rows", keepRows));
+    }
+
     /** WARN/ERROR events and job runs, newest first, optionally narrowed to one kind. Selects first_frame but never
      * a full trace, because no full trace is stored — see V159. If a column ever appears here holding one, that is
      * a data-exposure change. */
