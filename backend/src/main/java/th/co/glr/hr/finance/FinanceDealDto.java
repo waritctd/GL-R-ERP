@@ -4,6 +4,7 @@ import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
+import th.co.glr.hr.paymentreversal.PaymentReversalDtos;
 import th.co.glr.hr.ticket.TicketRepository;
 
 /** Finance-only read model of one deal (GET /api/finance/deals/{id}) for the account and ceo roles.
@@ -58,11 +59,6 @@ public record FinanceDealDto(
     public record Item(String description, BigDecimal qty, String unit, BigDecimal unitPrice, BigDecimal lineTotal,
                        String vatBasis) {}
 
-    /** {@code source}: MANUAL (typed by account) or EXPRESS (uploaded, V213) — the finance page's source chip. */
-    public record Payment(long id, String kind, BigDecimal amount, String currency, Instant receivedAt,
-                          String receiptRef, String note, Long depositNoticeId, String recordedByName,
-                          String source, Long splitFromReceiptId) {}
-
     public record Money(
         BigDecimal amountPayable, BigDecimal amountPayableExVat, BigDecimal amountPaid, BigDecimal amountOutstanding,
         String depositPolicy, String paymentStatus, String paymentStage, String fulfillmentStatus,
@@ -73,7 +69,11 @@ public record FinanceDealDto(
         boolean overdue, Instant closeConfirmedAt,
         boolean invoiceOnFile, boolean commissionRecorded, String amountVatBasis,
         // TicketRepository#depositTakenOutsidePortal: a pre-portal deal whose deposit may have no DEPOSIT receipt here.
-        boolean depositTakenOutsidePortal, List<Payment> payments) {}
+        boolean depositTakenOutsidePortal,
+        // Reversed rows included (V310); they count in no figure above. canReversePayments: the viewer is a money recorder.
+        List<PaymentReversalDtos.ReversalReceipt> payments,
+        /** Receipts that were reversed: shown struck through, never summed. */
+        List<PaymentReversalDtos.ReversalReceipt> reversedPayments, boolean canReversePayments) {}
 
     /** The invoice the account recorded for the deal's commission, as finance may see it: the invoice fields and
      * the approval status only -- never a commission amount, weight, tier or payroll month. downloadPath is

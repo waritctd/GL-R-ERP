@@ -2685,7 +2685,10 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         var tickets = new TicketRepository(jdbc);
         var finance = new th.co.glr.hr.finance.FinanceDealService(tickets, new th.co.glr.hr.finance.FinanceDealRepository(jdbc),
             new th.co.glr.hr.deposit.DepositNoticeRepository(jdbc), new th.co.glr.hr.deposit.RemainingInvoiceRepository(jdbc),
-            new AttachmentRepository(jdbc), ticketService, null, null, rounds);
+            new AttachmentRepository(jdbc), ticketService, null, null, rounds,
+            new th.co.glr.hr.paymentreversal.PaymentReversalService(
+                new th.co.glr.hr.paymentreversal.PaymentReversalRepository(jdbc), tickets, null, null),
+            new th.co.glr.hr.paymentreversal.PaymentReversalRepository(jdbc));
         UserPrincipal ceo = actor(salesActor.id(), "ceo");
         long deal = dealCustomerId(ticketId);
         String dealName = tickets.findSummaryById(ticketId).orElseThrow().customerName();

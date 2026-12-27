@@ -11580,6 +11580,45 @@ function mockFinanceDocumentNames(ticket, quotation) {
   return names;
 }
 
+// Mirrors PaymentReversalService (the blockers the mock can see): a reversed receipt moves aside, so every sum skips it.
+const mockReceiptRow = (r) => ({
+  id: r.receiptId, kind: r.kind, amount: r.amount, currency: r.currency ?? 'THB', receivedAt: r.receivedAt,
+  receiptRef: r.receiptRef ?? null, note: r.note ?? null, depositNoticeId: r.depositNoticeId ?? null,
+  recordedByName: r.recordedByName ?? null, source: r.source ?? 'MANUAL', splitFromReceiptId: r.splitFromReceiptId ?? null,
+  fromSlip: mockSlips.some((s) => s.receiptId === r.receiptId),
+  reversedAt: r.reversedAt ?? null, reversedByName: r.reversedByName ?? null,
+  reversalReason: r.reversalReason ?? null, reversalNote: r.reversalNote ?? null,
+});
+
+function mockReversalPlan(id, receiptId) {
+  const user = hasMoneyRecorder();
+  const ticket = findTicketRaw(Number(id));
+  requireMockMoneyScope(user, ticket);
+  const receipt = receiptsForTicket(ticket.id).find((r) => r.receiptId === Number(receiptId));
+  if (!receipt) fail('รายการนี้ถูกยกเลิกไปแล้ว กรุณาโหลดใหม่', 409);
+  const payable = mockPayableInclVat(ticket);
+  const paidBefore = sumPaid(ticket.id);
+  const paidAfter = moneyValue(paidBefore - Number(receipt.amount));
+  const before = ticket.paymentStatus ?? null;
+  let after = before;
+  if (['FULLY_PAID', 'DEPOSIT_PAID', 'AWAITING_FINAL_PAYMENT'].includes(before) && paidAfter < payable) {
+    if (paidAfter <= 0) after = 'CUSTOMER_CONFIRMED';
+    else if (before === 'FULLY_PAID') after = 'DEPOSIT_PAID';
+  }
+  const blockers = [];
+  const block = (code, title, detail) => blockers.push({ code, title, detail, link: null, linkLabel: null });
+  if (receipt.source === 'TAX_INVOICE') block('TAX_INVOICE', 'ใบกำกับภาษีของรอบส่งของ', 'ยกเลิกใบกำกับที่รอบส่งของแทน');
+  if (ticket.closeConfirmedAt) block('CLOSE_CONFIRMED', 'การยืนยันปิดงาน', 'ยืนยันแล้ว · ฝ่ายบัญชีหรือ CEO ถอนการยืนยันก่อน');
+  if (hasRecordedCommission(ticket)) block('COMMISSION', 'ค่าคอมมิชชัน', 'ต้องตีกลับหรือเรียกคืนก่อน');
+  const preview = {
+    receiptId: receipt.receiptId, kind: receipt.kind, amount: receipt.amount, paidBefore, paidAfter,
+    outstandingBefore: moneyValue(Math.max(payable - paidBefore, 0)), outstandingAfter: moneyValue(Math.max(payable - paidAfter, 0)),
+    paymentStatusBefore: before, paymentStatusAfter: after,
+    slipReturns: mockSlips.some((s) => s.receiptId === receipt.receiptId && s.status === 'CONFIRMED'), blockers,
+  };
+  return { user, ticket, receipt, preview };
+}
+
 // The finance view of one deal -- an explicit allowlist (no pricing requests, costs, tracking, events).
 function buildFinanceDeal(raw, user, { readOnly = false } = {}) {
   const ticket = structuredClone(raw);
@@ -11630,12 +11669,9 @@ function buildFinanceDeal(raw, user, { readOnly = false } = {}) {
       paymentDueCreditDays: s.paymentDueCreditDays ?? null, overdue: s.overdue,
       closeConfirmedAt: s.closeConfirmedAt, invoiceOnFile: s.invoiceOnFile,
       commissionRecorded: hasRecordedCommission(ticket),
-      payments: receiptsForTicket(ticket.id).map((r) => ({
-        id: r.receiptId, kind: r.kind, amount: r.amount, currency: r.currency ?? 'THB', receivedAt: r.receivedAt,
-        receiptRef: r.receiptRef ?? null, note: r.note ?? null, depositNoticeId: r.depositNoticeId ?? null,
-        recordedByName: r.recordedByName ?? null, source: r.source ?? 'MANUAL',
-        splitFromReceiptId: r.splitFromReceiptId ?? null,
-      })),
+      payments: receiptsForTicket(ticket.id).map(mockReceiptRow),
+      reversedPayments: (db.reversedPaymentReceipts ?? []).filter((r) => r.ticketId === ticket.id).map(mockReceiptRow),
+      canReversePayments: !readOnly && isMockMoneyRecorder(user),
     },
     documents: {
       acceptedQuotation: quotation && {
@@ -20210,6 +20246,30 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
     async getDeal(id) {
       const { user, raw, readOnly } = requireMockFinanceRead(id);
       return delay({ deal: buildFinanceDeal(raw, user, { readOnly }) });
+    },
+
+    async reversalPreview(id, receiptId) {
+      return delay({ preview: mockReversalPlan(id, receiptId).preview });
+    },
+
+    async reversePayment(id, receiptId, payload = {}) {
+      const { user, ticket, receipt, preview } = mockReversalPlan(id, receiptId);
+      if (!['RECORDED_WRONG_JOB', 'WRONG_AMOUNT', 'MONEY_NOT_RECEIVED', 'OTHER'].includes(payload.reason)) {
+        fail('ต้องเลือกเหตุผลที่ยกเลิกการรับเงิน', 400);
+      }
+      if (preview.blockers.length) fail(`ยังยกเลิกไม่ได้: ${preview.blockers[0].title}`, 409);
+      db.paymentReceipts.splice(db.paymentReceipts.indexOf(receipt), 1);
+      db.reversedPaymentReceipts = db.reversedPaymentReceipts ?? [];
+      db.reversedPaymentReceipts.push({
+        ...receipt, reversedAt: new Date().toISOString(), reversedByName: user.name,
+        reversalReason: payload.reason, reversalNote: payload.note ?? null,
+      });
+      mockSlips.filter((s) => s.receiptId === receipt.receiptId && s.status === 'CONFIRMED')
+        .forEach((s) => Object.assign(s, { status: 'PENDING', receiptId: null, confirmedAt: null, confirmedByName: null }));
+      ticket.paymentStatus = preview.paymentStatusAfter;
+      if (ticket.salesStage === 'CLOSED_PAID' && preview.outstandingAfter > 0) ticket.salesStage = 'DELIVERED';
+      pushEvent(ticket, user, 'PAYMENT_REVERSED', ticket.status, ticket.status, payload.reason);
+      return delay({ deal: buildFinanceDeal(ticket, user) });
     },
 
     async addComment(id, payload) {
