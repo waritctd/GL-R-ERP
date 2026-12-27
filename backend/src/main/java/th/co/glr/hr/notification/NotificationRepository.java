@@ -255,7 +255,8 @@ public class NotificationRepository {
         Map.entry("DEAL_REOPENED", "งานที่บันทึกว่าเสียงานถูกเปิดกลับมาอีกครั้ง"),
         Map.entry("DEAL_QUOTATION_CANCELLED", "ใบเสนอราคาถูกยกเลิก — ไม่ต้องอนุมัติแล้ว"),
         Map.entry("DEAL_QUOTATION_DECIDED", "มีผู้พิจารณาใบเสนอราคาแล้ว — ไม่ต้องดำเนินการ"),
-        Map.entry("PRICING_REQUEST_CANCELLED", "คำขอราคาถูกยกเลิก")
+        Map.entry("PRICING_REQUEST_CANCELLED", "คำขอราคาถูกยกเลิก"),
+        Map.entry("PRICING_REQUEST_RESTORED", "คำขอราคากลับมาแล้ว")
     );
 
     public void notifyEmployee(long employeeId, long ticketId, String type, String message) {

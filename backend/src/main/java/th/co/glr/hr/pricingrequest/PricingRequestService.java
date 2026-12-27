@@ -1066,7 +1066,7 @@ public class PricingRequestService {
             requests.findSummary(id)
                 .filter(summary -> IMPORT_LIVE_STATUSES.contains(summary.status())
                     && !tickets.hasIssuedImportRequest(summary.ticketId()))
-                .ifPresent(summary -> notifyAssignedImport(summary, actor, PricingRequestEventKind.PRICING_REQUEST_CANCELLED,
+                .ifPresent(summary -> notifyAssignedImport(summary, actor, PricingRequestEventKind.PRICING_REQUEST_RESTORED,
                     "งานที่ยกเลิกถูกเปิดอีกครั้ง — คำขอราคา " + summary.requestCode() + " กลับมาแล้ว",
                     "สิ่งที่ต้องทำต่อ: ดำเนินการคำขอนี้ต่อได้"));
         }

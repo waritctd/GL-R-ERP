@@ -43,13 +43,13 @@ export function ReopenCancelledModal({ ticketId, entryChannel, onClose, onSubmit
           <div data-testid="cancel-undo-returns" className="grid gap-1 rounded-lg bg-info-bg px-3.5 py-3 text-sm leading-relaxed">
             <b>สิ่งที่จะกลับมา</b>
             <span>งานกลับไปขั้น {dealStageLabel(preview.data.salesStage, entryChannel).label} เหมือนก่อนยกเลิก</span>
-            <span>ใบเสนอราคา เงินที่รับแล้ว และการส่งของ อยู่ครบเหมือนเดิม</span>
+            <span>{lost > 0 ? 'เงินที่รับแล้ว และการส่งของ อยู่ครบเหมือนเดิม' : 'ใบเสนอราคา เงินที่รับแล้ว และการส่งของ อยู่ครบเหมือนเดิม'}</span>
           </div>
         ) : null}
         {lost > 0 ? (
           <div data-testid="cancel-undo-lost" className="grid gap-1 rounded-lg bg-warning-bg px-3.5 py-3 text-sm leading-relaxed">
             <b>ราคาโรงงานของคำขอราคา {lost} ใบ ไม่กลับมาเอง</b>
-            <span>งานนี้ยกเลิกก่อนระบบเก็บค่าเดิมไว้ เปิดงานแล้วส่งคำขอราคาใหม่ให้ฝ่ายนำเข้า</span>
+            <span>งานนี้ยกเลิกก่อนระบบเก็บค่าเดิมไว้ เปิดงานแล้วส่งคำขอราคาใหม่ให้ฝ่ายนำเข้า ใบเสนอราคาของคำขอเหล่านั้นต้องออกใหม่</span>
           </div>
         ) : null}
         <div className="grid gap-1.5">

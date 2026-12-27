@@ -2133,7 +2133,7 @@ public class TicketRepository {
     public int restoreCancelledTicket(long ticketId, String status, String lifecycle) {
         return jdbc.update("""
             UPDATE sales.ticket
-               SET status = :status, lifecycle = :lifecycle, cancel_reason = NULL, cancelled_at = NULL,
+               SET status = :status, lifecycle = :lifecycle, cancel_reason = NULL, cancelled_at = NULL, closed_at = NULL,
                    updated_at = now()
              WHERE ticket_id = :id AND status = 'cancelled'
             """, Map.of("id", ticketId, "status", status, "lifecycle", lifecycle));
