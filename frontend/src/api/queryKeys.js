@@ -135,6 +135,7 @@ export const queryKeys = {
   // entry below that has no "no id yet" caller.
   ticketDetail: (id) => queryKeysTicketDetail(id),
   ticketCancelUndo: (id) => [...queryKeysTicketDetail(id), 'cancelUndo'],
+  paymentReversal: (id, receiptId) => ['finance', 'deal', Number(id), 'reversal', receiptId],
   // The project's orders (root + add-ons) for the order box / switcher; under 'tickets' so a stage or money change refreshes it.
   stockModels: (q) => ['stock', 'models', q ?? ''],
   stockModel: (id) => ['stock', 'model', id ?? ''],

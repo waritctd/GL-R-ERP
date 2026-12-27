@@ -1109,6 +1109,9 @@ export const api = {
   },
   finance: {
     getDeal: (id) => apiRequest(API_ROUTES.finance.deal(id)),
+    reversalPreview: (id, receiptId) => apiRequest(API_ROUTES.finance.action(id, `payments/${receiptId}/reversal`)),
+    reversePayment: (id, receiptId, body) =>
+      apiRequest(API_ROUTES.finance.action(id, `payments/${receiptId}/reverse`), { method: 'POST', body }),
     addComment: (id, payload) => apiRequest(API_ROUTES.finance.action(id, 'comments'), { method: 'POST', body: payload }),
     // { confirmPossibleDuplicate: true } re-sends after the 409 POSSIBLE_DUPLICATE warning (a matching Express receipt
     // is already on the deal, review H1); it travels as a query parameter.

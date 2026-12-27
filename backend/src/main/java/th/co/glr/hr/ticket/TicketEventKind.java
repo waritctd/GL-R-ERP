@@ -33,6 +33,7 @@ public final class TicketEventKind {
     public static final String MARKED_LOST           = "MARKED_LOST";
     public static final String REOPENED              = "REOPENED";
     public static final String CANCEL_UNDONE         = "CANCEL_UNDONE";
+    public static final String PAYMENT_REVERSED      = "PAYMENT_REVERSED";
     // Deal lifecycle + structured policy events (V51).
     public static final String ON_HOLD                = "ON_HOLD";
     public static final String DORMANT                = "DORMANT";

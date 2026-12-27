@@ -1,14 +1,14 @@
 import { Icon } from '../../components/common/Icon.jsx';
-import { PHONE_PAD, PhoneCard, PhonePill, PhoneKv, PhoneRow, PhoneSection } from '../../components/common/phone.jsx';
+import { PHONE_PAD, PhoneCard, PhonePill, PhoneKv, PhoneSection } from '../../components/common/phone.jsx';
 import { cn } from '../../utils/cn.js';
-import { StatusBadge } from '../../components/common/StatusBadge.jsx';
 import { formatThaiDate, fulfilmentStatusLabel } from '../../utils/format.js';
 import { money } from './FinanceMilestoneSections.jsx';
-import { hasNoDeposit, paymentRowTitle } from './moneyMilestone.js';
+import { hasNoDeposit } from './moneyMilestone.js';
 import { paymentDueBasisText } from './paymentDueText.js';
+import { hasPaymentStatusWords, paymentStatusWords } from './paymentReversal.js';
 
-// The finance deal page on a phone (board M73): a hero, the money summary, five compact steps, the receipts and the
-// notes. The full document list stays reachable under "เอกสารและรายละเอียดงาน" (FinanceDealPage). Presentation only.
+// The finance deal page on a phone (board M73): a hero, the money summary, five compact steps and the
+// notes (the receipts are ReceiptsPanel). The full document list stays reachable under "เอกสารและรายละเอียดงาน" (FinanceDealPage). Presentation only.
 const BLEED = '-mt-[var(--deal-scroll-pad-y)] -mr-[var(--deal-scroll-pad-x)] -ml-[var(--deal-scroll-pad-left)]';
 const VAT_WORDS = { INCLUDING_VAT: 'ราคารวมภาษีมูลค่าเพิ่ม', EXCLUDING_VAT: 'ราคาไม่รวมภาษีมูลค่าเพิ่ม' };
 const Code = ({ children }) => <span className="font-mono">{children}</span>;
@@ -40,6 +40,7 @@ export function PhoneMoneyBand({ deal }) {
         </div>
         <PhoneKv label="ยอดที่ต้องชำระ">{money(m.amountPayable)}</PhoneKv>
         <PhoneKv label="รับแล้ว">{money(m.amountPaid)}</PhoneKv>
+        {hasPaymentStatusWords(m.paymentStatus) ? <PhoneKv label="สถานะเงิน">{paymentStatusWords(m.paymentStatus)}</PhoneKv> : null}
         {note ? <p className="m-0 text-md text-text-muted">{note}</p> : null}
       </PhoneCard>
     </PhoneSection>
@@ -94,37 +95,6 @@ export function PhoneSteps({ deal, waiting }) {
             </div>
           );
         })}
-      </PhoneCard>
-    </PhoneSection>
-  );
-}
-
-const SOURCE_WORDS = { EXPRESS: 'Express', TAX_INVOICE: 'ใบกำกับ', PRE_PORTAL: 'ก่อนใช้ระบบ' };
-
-export function PhonePayments({ deal }) {
-  const payments = deal.money.payments ?? [];
-  if (payments.length === 0) return null;
-  return (
-    <PhoneSection title="รับชำระ" meta={`${payments.length} รายการ`}>
-      <PhoneCard>
-        {payments.map((p) => (
-          <PhoneRow
-            key={p.id}
-            title={(
-              <>
-                {paymentRowTitle(p, deal.money)}
-                {p.splitFromReceiptId != null ? <> <StatusBadge tone="info">แบ่งจากมัดจำ</StatusBadge></> : null}
-              </>
-            )}
-            lines={[[
-              p.receivedAt ? formatThaiDate(p.receivedAt) : null,
-              p.receiptRef ? `อ้างอิง ${p.receiptRef}` : null,
-              SOURCE_WORDS[p.source] ?? 'บันทึกเอง',
-              p.note || null,
-            ].filter(Boolean).join(' · ')]}
-            trailing={<span className="whitespace-nowrap text-phone-md font-bold tabular-nums">{money(p.amount)}</span>}
-          />
-        ))}
       </PhoneCard>
     </PhoneSection>
   );

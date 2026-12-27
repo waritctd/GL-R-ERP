@@ -86,7 +86,12 @@ abstract class FinanceDealTestBase extends AbstractPostgresIntegrationTest {
                 new th.co.glr.hr.audit.AuditLogRepository(jdbc), new ObjectMapper().findAndRegisterModules()),
             new th.co.glr.hr.paymentslip.PaymentSlipRepository(jdbc),
             // the round names of spec 0014 are covered in DeliveryRequestIntegrationTest; no round exists here
-            org.mockito.Mockito.mock(th.co.glr.hr.deliveryrequest.DeliveryRequestService.class));
+            org.mockito.Mockito.mock(th.co.glr.hr.deliveryrequest.DeliveryRequestService.class),
+            new th.co.glr.hr.paymentreversal.PaymentReversalService(
+                new th.co.glr.hr.paymentreversal.PaymentReversalRepository(jdbc), tickets, notifications,
+                new th.co.glr.hr.audit.AuditService(new th.co.glr.hr.audit.AuditLogRepository(jdbc),
+                    new ObjectMapper().findAndRegisterModules())),
+            new th.co.glr.hr.paymentreversal.PaymentReversalRepository(jdbc));
         financeMvc = MockMvcBuilders.standaloneSetup(new FinanceDealController(service, new SessionContext()))
             .setControllerAdvice(new ApiExceptionHandler()).build();
 

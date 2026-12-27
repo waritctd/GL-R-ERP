@@ -29,6 +29,7 @@ export const EVENT_KIND_LABEL = {
   RESUMED:            'ดำเนินการต่อ',
   POLICY_CHANGED:     'เปลี่ยนนโยบายงาน',
   PAYMENT_RECORDED:   'บันทึกรับชำระเงิน',
+  PAYMENT_REVERSED:   'ยกเลิกการรับเงิน',
   BILLING_UPDATED:    'อัปเดตข้อมูลวางบิล',
   SUBMITTED:          'ส่งเรื่องเข้าระบบ',
   PICKED_UP:          'รับมอบหมาย',
@@ -156,7 +157,7 @@ function eventMessage(event, noDeposit) {
 // an event would silently stop appearing on one of the two surfaces.
 export const PAYMENT_TRACK_KINDS = new Set([
   'CUSTOMER_CONFIRMED', 'DEPOSIT_NOTICE_ISSUED', 'DEPOSIT_PAID',
-  'AWAITING_FINAL_PAYMENT', 'FULLY_PAID', 'PAYMENT_RECORDED', 'BILLING_UPDATED',
+  'AWAITING_FINAL_PAYMENT', 'FULLY_PAID', 'PAYMENT_RECORDED', 'PAYMENT_REVERSED', 'BILLING_UPDATED',
 ]);
 const FULFILLMENT_TRACK_KINDS = new Set([
   'IR_ISSUED', 'IR_SENT', 'SHIPPING', 'GOODS_RECEIVED',

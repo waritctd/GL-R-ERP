@@ -2632,7 +2632,7 @@ public class TicketService {
             s.status(), s.status(),
             "kind=" + kind + ", amount=" + amount + ", paid=" + newPaid + ", payable=" + payable + " — " + eventLabel + " " + ref,
             RelatedDocumentType.PAYMENT_RECEIPT, receiptId);
-        tickets.applyReceiptToExpectedPayments(ticketId, kind, amount, bangkokDate(receivedAt), receiptId);
+        tickets.applyReceiptRecordingDeltas(ticketId, kind, amount, bangkokDate(receivedAt), receiptId);
         reconcilePaymentStatus(ticketId, actor, false);
         boolean settledNow = depositSettled(requireTicket(ticketId).summary());
         if (settledNow) {

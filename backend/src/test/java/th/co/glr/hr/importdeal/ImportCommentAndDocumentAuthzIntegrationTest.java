@@ -153,7 +153,10 @@ class ImportCommentAndDocumentAuthzIntegrationTest extends AbstractPostgresInteg
         th.co.glr.hr.finance.FinanceDealService finance = new th.co.glr.hr.finance.FinanceDealService(tickets,
             new th.co.glr.hr.finance.FinanceDealRepository(jdbc), new th.co.glr.hr.deposit.DepositNoticeRepository(jdbc),
             new th.co.glr.hr.deposit.RemainingInvoiceRepository(jdbc), new AttachmentRepository(jdbc), ticketService, null, null,
-            org.mockito.Mockito.mock(th.co.glr.hr.deliveryrequest.DeliveryRequestService.class));
+            org.mockito.Mockito.mock(th.co.glr.hr.deliveryrequest.DeliveryRequestService.class),
+            new th.co.glr.hr.paymentreversal.PaymentReversalService(
+                new th.co.glr.hr.paymentreversal.PaymentReversalRepository(jdbc), tickets, null, null),
+            new th.co.glr.hr.paymentreversal.PaymentReversalRepository(jdbc));
         var asAccount = finance.get(inScopeId, accountUser).money();
         assertThat(asAccount.amountPayable()).isEqualByComparingTo(PAYABLE);
         assertThat(asAccount.amountPaid()).isEqualByComparingTo(PAID);
