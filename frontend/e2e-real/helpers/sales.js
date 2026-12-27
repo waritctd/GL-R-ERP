@@ -825,14 +825,14 @@ export async function declareStockCoverage(sessions, role, ticketId, lines) {
  * The old POST /api/tickets/{id}/deliveries[/complete] routes answer 403 to everyone now: sales may no longer record goods
  * (TicketService#canRecordGoods) and the warehouse never reads the priced deal they return (TicketController).
  *
- * The demo seed's one warehouse person counts as the manager (WarehouseStaff#managerRecipientIds). The UAT seed has no
+ * Only the warehouse manager may record it: `sessions.warehouseManager` (demo.warehousemanager). The UAT seed has no
  * warehouse persona, so uat-sales-journeys.spec.js cannot pass this step until one is seeded there.
  *
  * The source is STOCK for a deal fulfilled from stock, else WAREHOUSE, which needs the goods received first: see
  * {@link markGoodsReceived}. Recording the last goods moves the deal to DELIVERED. Returns the deal as the owning rep reads it.
  */
 export async function completeDelivery(sessions, ticketId, { note, recipientName } = {}) {
-  expect(sessions.warehouse, 'completeDelivery needs a warehouse manager session').toBeTruthy();
+  expect(sessions.warehouseManager, 'completeDelivery needs a warehouse manager session').toBeTruthy();
   const step = async (role, method, path, data) => {
     const response = await apiWrite(sessions[role], method, path, data);
     expect(response.status(), `${role} ${method.toUpperCase()} ${path}: ${await response.text()}`).toBe(200);
@@ -845,7 +845,7 @@ export async function completeDelivery(sessions, ticketId, { note, recipientName
     invoiceCustomerSource: 'DEAL',
   });
   await step('sales', 'post', `/api/delivery-requests/${draft.id}/send`, { systemDocs: [] });
-  await step('warehouse', 'post', `/api/delivery-requests/${draft.id}/deliveries`, {
+  await step('warehouseManager', 'post', `/api/delivery-requests/${draft.id}/deliveries`, {
     complete: true,
     note: note ?? null,
     recipientName: recipientName ?? null,

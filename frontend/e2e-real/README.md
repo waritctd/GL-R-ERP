@@ -344,6 +344,15 @@ Every persona shares the password **`Demo@2026`** (V21 seeds one BCrypt hash for
 | `import` | `demo.import@demo.invalid` |
 | `ceo` | `demo.ceo@demo.invalid` |
 
+Three more sign in with rights that come from a grant or a title (`GRANT_PERSONAS` in `helpers/accounts.js`, seeded
+by `db/migration-demo-only/V308.2__demo_grant_personas.sql`). The role sweeps do not include them.
+
+| key | role | email | holds |
+|---|---|---|---|
+| `salesSupport` | `sales` | `demo.salessupport@demo.invalid` | manage and read all sales documents, issue tax invoices and billing notes, create quotations |
+| `warehouseManager` | `warehouse` | `demo.warehousemanager@demo.invalid` | the ผู้จัดการ title: plans trips and records deliveries |
+| `taxIssuer` | `qc` | `demo.taxissuer@demo.invalid` | issue tax invoices, which also lets them record money |
+
 None of these roles is configured. `DivisionAccessPolicy.roleFor` derives each one from the
 employee's division at login time, so `helpers/api.js` refuses to hand back a session whose
 resolved role differs from the one asked for — seed drift fails loudly instead of quietly

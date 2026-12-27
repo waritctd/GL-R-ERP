@@ -66,13 +66,39 @@ export const PERSONAS = {
   },
 };
 
+// People who hold a right by grant or title and share a role with someone above
+// (db/migration-demo-only/V308.2__demo_grant_personas.sql). Keyed by what they are, with `role` naming what the
+// backend resolves. Not in REAL_ROLES, so the role sweeps stay one login per role.
+export const GRANT_PERSONAS = {
+  salesSupport: {
+    role: 'sales',
+    email: 'demo.salessupport@demo.invalid',
+    employeeCode: 'DEMO-SUP01',
+    division: 'SA',
+  },
+  warehouseManager: {
+    // `warehouse` above is ordinary warehouse staff once this person exists.
+    role: 'warehouse',
+    email: 'demo.warehousemanager@demo.invalid',
+    employeeCode: 'DEMO-WHM01',
+    division: 'WH',
+  },
+  taxIssuer: {
+    role: 'qc',
+    email: 'demo.taxissuer@demo.invalid',
+    employeeCode: 'DEMO-TAX01',
+    division: 'QC',
+  },
+};
+
 // The roles this suite can actually exercise against a real backend. This is now all nine roles
 // DivisionAccessPolicy.roleFor can return, so a green run covers the whole role matrix rather than two thirds
 // of it.
 export const REAL_ROLES = Object.keys(PERSONAS);
 
-export function personaFor(role) {
-  const persona = PERSONAS[role];
+export function personaFor(key) {
+  const role = key;
+  const persona = PERSONAS[key] ?? GRANT_PERSONAS[key];
   if (!persona) {
     throw new Error(
       `No real-backend persona seeded for role '${role}'. Seeded roles: ${REAL_ROLES.join(', ')}.`

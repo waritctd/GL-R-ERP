@@ -59,11 +59,12 @@ export async function apiSessionFor(role) {
   }
 
   const { user } = await response.json();
-  if (user.role !== role) {
+  const expectedRole = persona.role ?? role;
+  if (user.role !== expectedRole) {
     await context.dispose();
     throw new Error(
       `Seed drift: ${persona.email} (${persona.employeeCode}) resolved to role '${user.role}', ` +
-        `expected '${role}'. DivisionAccessPolicy.roleFor derives this from the employee's ` +
+        `expected '${expectedRole}'. DivisionAccessPolicy.roleFor derives this from the employee's ` +
         'division — check V21__demo_seed_accounts.sql before trusting any authz assertion.'
     );
   }
