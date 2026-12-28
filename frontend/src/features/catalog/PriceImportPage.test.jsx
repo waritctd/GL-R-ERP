@@ -14,6 +14,7 @@ vi.mock('../../api/index.js', () => ({
       factories: vi.fn(),
       versions: vi.fn(),
       countries: vi.fn(),
+      uploadAndCommit: vi.fn(),
     },
     catalog: {
       prices: vi.fn(),
@@ -85,5 +86,36 @@ describe('PriceImportPage product delete (UX-07)', () => {
     // loadProducts(factoryId) refresh: prices() is called once on factory select and once more after a successful
     // delete.
     await waitFor(() => expect(api.catalog.prices).toHaveBeenCalledTimes(2));
+  });
+});
+
+describe('PriceImportPage thickness workbook', () => {
+  const upload = () => screen.getByRole('button', { name: 'อัปโหลดและบันทึกราคาใช้งาน' });
+  const pick = (label, name) => fireEvent.change(screen.getByLabelText(label, { selector: 'input' }), {
+    target: { files: [new File(['x'], name)] },
+  });
+
+  it('asks for the second file only where the import profile needs it, and sends both', async () => {
+    api.priceImport.factories.mockResolvedValue([
+      { factoryId: 1, name: 'Rex Ceramics', needsThicknessFile: false },
+      { factoryId: 2, name: 'Sidecar Tiles', needsThicknessFile: true },
+    ]);
+    api.priceImport.uploadAndCommit.mockResolvedValue({ versionId: 9, committedRows: 1, parsedRows: 1 });
+    renderPage();
+    const select = await screen.findByLabelText('โรงงาน');
+
+    fireEvent.change(select, { target: { value: '1' } });
+    expect(screen.queryByLabelText(/ไฟล์ความหนา/, { selector: 'input' })).toBeNull();
+
+    fireEvent.change(select, { target: { value: '2' } });
+    pick(/ไฟล์ราคา/, 'price.xlsx');
+    expect(upload().disabled).toBe(true);
+    pick(/ไฟล์ความหนา/, 'thickness.xlsx');
+    fireEvent.click(upload());
+    fireEvent.click(screen.getAllByRole('button', { name: 'อัปโหลดและบันทึกราคาใช้งาน' }).at(-1));
+
+    await waitFor(() => expect(api.priceImport.uploadAndCommit).toHaveBeenCalled());
+    const [, price, , thickness] = api.priceImport.uploadAndCommit.mock.calls[0];
+    expect([price.name, thickness.name]).toEqual(['price.xlsx', 'thickness.xlsx']);
   });
 });

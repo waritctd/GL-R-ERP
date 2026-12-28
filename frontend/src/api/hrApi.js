@@ -1730,10 +1730,11 @@ export const api = {
       }
       return res.json();
     },
-    uploadAndCommit: async (factoryId, file, label) => {
+    uploadAndCommit: async (factoryId, file, label, thicknessFile) => {
       const formData = new FormData();
       formData.append('factoryId', String(factoryId));
       formData.append('file', file);
+      if (thicknessFile) formData.append('thicknessFile', thicknessFile);
       if (label) formData.append('label', label);
       const csrfToken = document.cookie.split('; ')
         .find((c) => c.startsWith('XSRF-TOKEN='))

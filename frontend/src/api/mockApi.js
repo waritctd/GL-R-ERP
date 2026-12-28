@@ -1039,7 +1039,7 @@ const mockPriceImportFactories = [
   { factoryId: 1, name: 'Panaria SpA',    country: 'IT', defaultCurrency: 'EUR', numberFormat: 'eu', email: null, unit: 'sqm' },
   { factoryId: 2, name: 'REFIN',          country: 'IT', defaultCurrency: 'EUR', numberFormat: 'eu', email: null, unit: 'piece' },
   { factoryId: 3, name: 'Equipe',         country: 'ES', defaultCurrency: 'EUR', numberFormat: 'eu', email: null, unit: 'sqm' },
-  { factoryId: 4, name: 'Vives',          country: 'ES', defaultCurrency: 'EUR', numberFormat: 'eu', email: null, unit: 'piece' },
+  { factoryId: 4, name: 'Vives',          country: 'ES', defaultCurrency: 'EUR', numberFormat: 'eu', email: null, unit: 'piece', needsThicknessFile: true },
   // Country is 'CN', not 'DE'/Germany, even though Bode is a German factory name.
   { factoryId: 5, name: 'Bode',           country: 'CN', defaultCurrency: 'USD', numberFormat: 'us', email: null, unit: 'piece' },
   { factoryId: 6, name: 'CDE',            country: 'IT', defaultCurrency: 'EUR', numberFormat: 'eu', email: null, unit: 'piece' },
@@ -22791,11 +22791,16 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
     // the factory's pre-existing products, which is the closest honest stand-in for commit()'s
     // incremental merge (old products not matched by the new file are carried forward, not
     // dropped).
-    async uploadAndCommit(factoryId, file, label) {
+    async uploadAndCommit(factoryId, file, label, thicknessFile) {
       hasRole('ceo', 'import');
       const fid = Number(factoryId);
-      if (!mockPriceImportFactories.some((f) => f.factoryId === fid)) {
+      const factory = mockPriceImportFactories.find((f) => f.factoryId === fid);
+      if (!factory) {
         fail(`ไม่พบ import profile สำหรับ factory id=${fid}`, 404);
+      }
+      // PriceImportService#uploadAndCommit: a profile with thickness_sidecar needs the second workbook.
+      if (factory.needsThicknessFile && !thicknessFile) {
+        fail('โรงงานนี้ส่งความหนามาแยกไฟล์ ต้องแนบไฟล์ความหนาด้วยจึงบันทึกราคาได้', 400);
       }
 
       const retainedRows = mockProductPrices.filter((p) => p.factoryId === fid).length;

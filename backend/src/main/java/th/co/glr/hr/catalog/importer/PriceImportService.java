@@ -559,8 +559,9 @@ public class PriceImportService {
         // FactoryConfigRepository's class javadoc) — surfaced here too so the factory-list UI that this endpoint feeds
         // can show and edit them without a second round trip.
         return jdbc.query(
-            "SELECT factory_id, name, country, country_other, default_currency, email, unit"
-                + " FROM price_catalog.factories ORDER BY name",
+            "SELECT factory_id, name, country, country_other, default_currency, email, unit, "
+                + NEEDS_THICKNESS_FILE.formatted("f.factory_id") + " AS needs_thickness_file"
+                + " FROM price_catalog.factories f ORDER BY name",
             Map.of(),
             (rs, i) -> {
                 Map<String, Object> m = new HashMap<>();
@@ -571,10 +572,17 @@ public class PriceImportService {
                 m.put("defaultCurrency", rs.getString("default_currency"));
                 m.put("email",           rs.getString("email"));
                 m.put("unit",            rs.getString("unit"));
+                m.put("needsThicknessFile", rs.getBoolean("needs_thickness_file"));
                 return m;
             }
         );
     }
+
+    /** True when the factory's import profile reads thickness from a second workbook (thickness_sidecar), so the
+     * upload screen has to ask for it. */
+    private static final String NEEDS_THICKNESS_FILE =
+        "EXISTS (SELECT 1 FROM price_catalog.import_profiles p WHERE p.factory_id = %s"
+            + " AND jsonb_typeof(p.config -> 'thickness_sidecar') = 'object')";
 
     // ── C4: profile management ────────────────────────────────────────────────
 
@@ -671,6 +679,7 @@ public class PriceImportService {
         m.put("defaultCurrency", cur);
         m.put("email",           em);
         m.put("unit",            un);
+        m.put("needsThicknessFile", false);
         return m;
     }
 
@@ -723,6 +732,8 @@ public class PriceImportService {
         m.put("defaultCurrency", cur);
         m.put("email",           em);
         m.put("unit",            un);
+        m.put("needsThicknessFile", Boolean.TRUE.equals(jdbc.queryForObject(
+            "SELECT " + NEEDS_THICKNESS_FILE.formatted(":fid"), Map.of("fid", factoryId), Boolean.class)));
         return m;
     }
 
@@ -806,6 +817,11 @@ public class PriceImportService {
         InputStream fileStream, InputStream thicknessSidecarStream, String label, long uploadedBy
     ) {
         ImportProfile prof = loadProfile(factoryId);
+        // Without its second file the engine reads no rows, and the commit below could only say that.
+        if (prof.thicknessSidecar != null && thicknessSidecarStream == null) {
+            throw new ApiException(HttpStatus.BAD_REQUEST,
+                "โรงงานนี้ส่งความหนามาแยกไฟล์ ต้องแนบไฟล์ความหนาด้วยจึงบันทึกราคาได้");
+        }
         ImportResult result;
         try {
             result = engine.parse(fileStream, thicknessSidecarStream, prof, factoryId);
