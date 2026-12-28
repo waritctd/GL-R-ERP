@@ -11666,7 +11666,7 @@ function mockReversalPlan(id, receiptId) {
   }
   const blockers = [];
   const block = (code, title, detail) => blockers.push({ code, title, detail, link: null, linkLabel: null });
-  if (receipt.source === 'TAX_INVOICE') block('TAX_INVOICE', 'ใบกำกับภาษีของรอบส่งของ', 'ยกเลิกใบกำกับที่รอบส่งของแทน');
+  if (receipt.source === 'TAX_INVOICE') block('TAX_INVOICE', 'ใบกำกับภาษีของรอบส่งของ', 'เงินรายการนี้มาจากใบกำกับภาษี ถ้ายังไม่ส่งของ ยกเลิกใบกำกับที่รอบส่งของแทน ถ้าส่งของแล้ว ให้ฝ่ายบัญชีปรับยอด');
   if (ticket.closeConfirmedAt) block('CLOSE_CONFIRMED', 'การยืนยันปิดงาน', 'ยืนยันแล้ว · ฝ่ายบัญชีหรือ CEO ถอนการยืนยันก่อน');
   if (hasRecordedCommission(ticket)) block('COMMISSION', 'ค่าคอมมิชชัน', 'ต้องตีกลับหรือเรียกคืนก่อน');
   const preview = {
