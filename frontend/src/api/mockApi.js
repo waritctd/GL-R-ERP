@@ -13957,25 +13957,6 @@ export const api = {
       return api.depositNotices.listByTicket(ticketId);
     },
 
-    async revision(id, payload) {
-      const user = requireSession();
-      const ticket = findTicketRaw(Number(id));
-      // Phase 1 lifecycle gate (mirrors DepositNoticeService.requestRevision).
-      requireActive(ticket);
-      if (!['approved', 'document_issued'].includes(ticket.status)) fail('ไม่สามารถขอแก้ไขในสถานะนี้', 409);
-
-      const toStatus = {
-        QTY_OR_NOTE:  'approved',
-        PRICE_CHANGE: 'price_proposed',
-        NEW_ITEM:     'in_review',
-      }[payload.scope] ?? ticket.status;
-
-      ticket.status = toStatus;
-      ticket.updatedAt = new Date().toISOString().slice(0, 10);
-      pushEvent(ticket, user, 'REVISION_REQUESTED', ticket.status, toStatus, `[${payload.scope}] ${payload.reason}`);
-      return delay({ ticket: buildTicketDetail(ticket) });
-    },
-
     // ── Dual-track post-quotation (ข้อ 13) ──────────────────────────────────
 
     // Mirrors DepositNoticeService.getRemainingInvoiceOptions: read gate + status check first, then
