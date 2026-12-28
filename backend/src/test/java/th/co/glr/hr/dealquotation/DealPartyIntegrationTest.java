@@ -456,6 +456,27 @@ class DealPartyIntegrationTest extends AbstractDealDirectQuotationIntegrationTes
         assertThat(heading(ticketId)).containsEntry("customer_id", winner.id());
     }
 
+    /** The stored customer name is optional on the API: confirm and undo still name the old customer from the master. */
+    @Test
+    void confirmAndUndo_onAJobWithNoStoredCustomerName_useTheCustomersName() {
+        long ticketId = deal(salesActor);
+        titleAsCustomer(ticketId);
+        String oldName = (String) heading(ticketId).get("title");
+        jdbc.update("UPDATE sales.ticket SET customer_name = NULL WHERE ticket_id = :id", Map.of("id", ticketId));
+        CustomerDto owner = contractor("บจก.เจ้าของ ตัวอย่าง");
+        DealPartyDto party = partyService.add(ticketId, new AddPartyRequest(owner.id(), "OWNER", null), salesActor);
+        var quotation = approved(ticketId, draft().withPartyId(party.id()), salesActor);
+        var before = heading(ticketId);
+
+        quotationService.confirmOrderFromDirectQuotation(quotation.id(), salesActor);
+        assertThat(heading(ticketId)).containsEntry("customer_name", owner.name()).containsEntry("title", owner.name());
+        assertThat(eventMessages(ticketId)).anyMatch(m -> m.startsWith("เปลี่ยนลูกค้าของงานจาก " + oldName));
+
+        quotationService.undoOrderConfirmation(quotation.id(), null, null, salesActor);
+        assertThat(heading(ticketId)).isEqualTo(before);
+        assertThat(eventMessages(ticketId)).anyMatch(m -> m.contains("คืนลูกค้าของงานเป็น " + oldName));
+    }
+
     /** A designer's confirmed order makes them the bill-to: a later bid result splits off, it never takes the job over. */
     @Test
     void bidOutcomeAfterADesignersConfirmedOrder_splitsTheBuyerOff() {

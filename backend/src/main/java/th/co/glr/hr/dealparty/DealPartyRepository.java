@@ -170,10 +170,12 @@ public class DealPartyRepository {
      * (a quotation-first deal is titled after its customer; a title somebody wrote stays). */
     public int setBillTo(long ticketId, long customerId, String customerName, Long contactId) {
         return jdbc.update("""
-            UPDATE sales.ticket
+            UPDATE sales.ticket t
                SET customer_id = :customerId, customer_name = :customerName, contact_id = :contactId,
-                   title = CASE WHEN title = customer_name THEN :customerName ELSE title END, updated_at = now()
-             WHERE ticket_id = :ticketId
+                   title = CASE WHEN t.title = COALESCE(t.customer_name,
+                               (SELECT c.name FROM customers.customer c WHERE c.customer_id = t.customer_id))
+                           THEN :customerName ELSE t.title END, updated_at = now()
+             WHERE t.ticket_id = :ticketId
             """, new MapSqlParameterSource()
                 .addValue("ticketId", ticketId).addValue("customerId", customerId)
                 .addValue("customerName", customerName).addValue("contactId", contactId));
