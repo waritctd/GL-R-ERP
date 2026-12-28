@@ -371,6 +371,10 @@ export function PriceImportPage({ showToast }) {
   const [loadingProducts, setLoadingProducts] = useState(false);
 
   const [file, setFile]                         = useState(null);
+  // The second workbook some profiles need (factory.needsThicknessFile). `uploadRound` remounts both file fields
+  // after a save or a factory change, since each keeps its chosen file name itself.
+  const [thicknessFile, setThicknessFile]       = useState(null);
+  const [uploadRound, setUploadRound]           = useState(0);
   const [label, setLabel]                       = useState('');
   const [uploading, setUploading]               = useState(false);
   const [uploadResult, setUploadResult]         = useState(null);
@@ -386,8 +390,6 @@ export function PriceImportPage({ showToast }) {
   const [confirmUpload, setConfirmUpload]       = useState(false);
   const [deleteTarget, setDeleteTarget]         = useState(null);
   const [deletingProduct, setDeletingProduct]   = useState(false);
-
-  const fileRef = useRef(null);
 
   useEffect(() => {
     api.priceImport.factories().then(setFactories).catch(() => {});
@@ -423,9 +425,10 @@ export function PriceImportPage({ showToast }) {
     setUploadResult(null);
     setCurrentVersionId(null);
     setFile(null);
+    setThicknessFile(null);
+    setUploadRound((n) => n + 1);
     setLabel('');
     setError('');
-    if (fileRef.current) fileRef.current.value = '';
     if (fid) {
       loadVersions(fid);
       loadProducts(fid);
@@ -444,22 +447,27 @@ export function PriceImportPage({ showToast }) {
     setError('');
   }
 
+  const factory = factories.find((f) => String(f.factoryId) === factoryId);
+  const needsThicknessFile = Boolean(factory?.needsThicknessFile);
+  const readyToUpload = Boolean(file) && (!needsThicknessFile || Boolean(thicknessFile));
+
   // uploadAndCommit (src/api/hrApi.js) hits POST /api/price-import/upload-commit, which parses the file then
   // calls PriceImportService.uploadAndCommit — parse → stage → validate → commit, in one transaction, with no
   // separate preview step.
   async function handleUpload() {
-    if (!factoryId || !file) return;
+    if (!factoryId || !readyToUpload) return;
     setUploading(true);
     setError('');
     try {
       const result = await api.priceImport.uploadAndCommit(
-        Number(factoryId), file, label || undefined
+        Number(factoryId), file, label || undefined, needsThicknessFile ? thicknessFile : undefined
       );
       setUploadResult(result);
       setCurrentVersionId(result.versionId);
       setFile(null);
+      setThicknessFile(null);
+      setUploadRound((n) => n + 1);
       setLabel('');
-      if (fileRef.current) fileRef.current.value = '';
       await loadVersions(factoryId);
       await loadProducts(factoryId);
       showToast?.('success', `บันทึกราคาใช้งานสำเร็จ ${result.committedRows} รายการ`);
@@ -486,6 +494,9 @@ export function PriceImportPage({ showToast }) {
       return;
     }
     setShowFactoryModal(false);
+    setFile(null);
+    setThicknessFile(null);
+    setUploadRound((n) => n + 1);
     setFactoryId(String(factory.factoryId));
     setVersions([]);
     setProducts([]);
@@ -620,7 +631,7 @@ export function PriceImportPage({ showToast }) {
       {/* Upload panel */}
       {factoryId && (
         <Panel>
-          <StepLabel n={2}>อัปโหลดรายการราคา</StepLabel>
+          <StepLabel n={2}>อัปโหลดรายการราคา{factory ? ` · ${factory.name}` : ''}</StepLabel>
           <div className="mb-3">
             <label htmlFor="version-label" className="block text-sm font-medium mb-1">
               ชื่อเวอร์ชันราคา
@@ -634,13 +645,30 @@ export function PriceImportPage({ showToast }) {
               onChange={(e) => setLabel(e.target.value)}
             />
           </div>
-          <FileUploadField
-            ref={fileRef}
-            accept=".xlsx,.xls"
-            onChange={handleFileChange}
-            helperText="Excel (.xlsx, .xls)"
-            className="max-w-md mb-4"
-          />
+          <div className="max-w-md mb-4">
+            <FormField label="ไฟล์ราคา" htmlFor="price-file" required>
+              <FileUploadField
+                key={uploadRound}
+                id="price-file"
+                accept=".xlsx,.xls"
+                onChange={handleFileChange}
+                helperText="Excel (.xlsx, .xls)"
+              />
+            </FormField>
+          </div>
+          {needsThicknessFile ? (
+            <div className="max-w-md mb-4">
+              <FormField label="ไฟล์ความหนา" htmlFor="thickness-file" required>
+                <FileUploadField
+                  key={uploadRound}
+                  id="thickness-file"
+                  accept=".xlsx,.xls"
+                  onChange={(e) => { setThicknessFile(e.target.files?.[0] ?? null); setError(''); }}
+                  helperText="โรงงานนี้ส่งความหนามาแยกไฟล์ ต้องแนบคู่กันจึงบันทึกราคาได้"
+                />
+              </FormField>
+            </div>
+          ) : null}
 
           {/* No preview/validation step exists for this upload path — it parses, stages, validates, and commits in one
            * call (see handleUpload above). Per the plan: "If preview does not exist, add a clear warning/note before
@@ -661,7 +689,7 @@ export function PriceImportPage({ showToast }) {
             <Button
               variant="primary"
               onClick={() => setConfirmUpload(true)}
-              disabled={!file || uploading}
+              disabled={!readyToUpload || uploading}
               className="mobile:min-h-12 mobile:w-full"
             >
               <Icon name="upload" />
