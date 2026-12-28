@@ -90,7 +90,10 @@ function estimateMedical(form, usage) {
   const usedThisYear = Number(usage?.medicalUsedThisYear || 0);
   const remaining = Math.max(0, MEDICAL_ANNUAL_CAP - usedThisYear);
   let amount = requested;
-  if (requested > remaining) {
+  if (remaining === 0) {
+    warnings.push('ใช้วงเงินค่ารักษาพยาบาลของปีนี้ครบแล้ว ส่งคำขอไม่ได้');
+    amount = 0;
+  } else if (requested > remaining) {
     warnings.push(`เกินวงเงินคงเหลือปีนี้ (เหลือ ฿${remaining.toLocaleString('th-TH')}) — ระบบจะตัดยอดเบิกที่ ฿${remaining.toLocaleString('th-TH')}`);
     amount = remaining;
   }

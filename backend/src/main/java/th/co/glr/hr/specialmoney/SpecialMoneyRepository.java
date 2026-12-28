@@ -78,6 +78,14 @@ public class SpecialMoneyRepository {
             .findFirst();
     }
 
+    /** Holds the employee's row until the transaction ends. NO KEY so inserts that reference the employee are not
+     * blocked. */
+    public void lockEmployee(long employeeId) {
+        jdbc.queryForList(
+            "SELECT employee_id FROM hr.employee WHERE employee_id = :employeeId FOR NO KEY UPDATE",
+            Map.of("employeeId", employeeId), Long.class);
+    }
+
     /** year is deliberately never event_date's year -- see SpecialMoneyService#usageYear's Javadoc for why that
      * field cannot key an annual cap. It is assigned by the server at approval time
      * (SpecialMoneyService#ceoApproveFrom) from LocalDate.now(...), never from client input. */
