@@ -185,7 +185,9 @@ public class DealPartyService {
             }
             winners.add(p);
         }
-        boolean alreadyAwarded = buyers.values().stream().anyMatch(p -> DealPartyDtos.STATUS_AWARDED.equals(p.status()));
+        // Any role: a designer's or owner's confirmed quotation makes them the bill-to too, so there is no second primary.
+        boolean alreadyAwarded = parties.findByTicket(ticketId).stream()
+            .anyMatch(p -> DealPartyDtos.STATUS_AWARDED.equals(p.status()));
         DealPartyDto primary = null;
         if (!alreadyAwarded) {
             Long primaryId = request.primaryPartyId() != null ? request.primaryPartyId() : winners.get(0).id();

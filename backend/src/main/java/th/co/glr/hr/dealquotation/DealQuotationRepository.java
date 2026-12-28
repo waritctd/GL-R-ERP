@@ -12,6 +12,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import org.springframework.dao.EmptyResultDataAccessException;
@@ -20,8 +21,11 @@ import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
 import th.co.glr.hr.catalog.CatalogRepository;
 import th.co.glr.hr.catalog.CatalogRepository.CatalogSqmBasis;
+import th.co.glr.hr.dealparty.DealPartyRepository;
 import th.co.glr.hr.dealquotation.DealQuotationDtos.DealQuotationCountsDto;
 import th.co.glr.hr.dealquotation.DealQuotationDtos.DealQuotationDto;
 import th.co.glr.hr.dealquotation.DealQuotationDtos.DealQuotationItemDto;
@@ -44,6 +48,7 @@ import th.co.glr.hr.dealquotation.DealQuotationDtos.DealQuotationItemDto;
  */
 @Repository
 public class DealQuotationRepository {
+    private static final JsonMapper JSON = JsonMapper.builder().build();
     private final NamedParameterJdbcTemplate jdbc;
     private final CatalogRepository catalog;
 
@@ -493,28 +498,116 @@ public class DealQuotationRepository {
             """, Map.of("id", partyId));
     }
 
-    /** The awarded BUYER party becomes the deal's headline and bill-to, as a bid outcome does (DealPartyService#recordBidOutcome):
-     * the confirmation path that does not go through the bid outcome used to leave the old headline in place. A party
-     * that is already the headline, or is not a BUYER, is left alone. Returns true when the headline moved. */
-    public boolean makeAwardedPartyHeadline(long partyId) {
-        Long ticketId = jdbc.query("""
-            SELECT ticket_id FROM sales.deal_party WHERE party_id = :id AND role = 'BUYER' AND NOT is_headline
-            """, Map.of("id", partyId), (rs, n) -> rs.getLong("ticket_id")).stream().findFirst().orElse(null);
-        if (ticketId == null) {
-            return false;
-        }
-        jdbc.update("UPDATE sales.deal_party SET is_headline = FALSE, updated_at = now() WHERE ticket_id = :t AND is_headline",
-            Map.of("t", ticketId));
-        jdbc.update("UPDATE sales.deal_party SET is_headline = TRUE, updated_at = now() WHERE party_id = :id",
-            Map.of("id", partyId));
-        jdbc.update("""
-            UPDATE sales.ticket t
-               SET customer_id = c.customer_id, customer_name = c.name, contact_id = COALESCE(p.contact_id, t.contact_id),
-                   title = CASE WHEN t.title = t.customer_name THEN c.name ELSE t.title END, updated_at = now()
+    /**
+     * The awarded party (BUYER, DESIGNER or OWNER alike) becomes the deal's headline and its customer
+     * ({@code sales.ticket.customer_id} is the awarded bill-to): the confirmed quotation is addressed to that party, so the
+     * job's heading must name it. Nothing happens when the party already is the headline and its customer already is the
+     * job's (the bid outcome writes both itself, DealPartyService#recordBidOutcome). Otherwise ONE history event is
+     * written that also carries what was overwritten, for {@link #restoreAwardedPartyHeadline}: the ticket_event kinds are
+     * a database CHECK list, so it is an EDITED event marked by its {@code item_snapshot}.
+     */
+    public void makeAwardedPartyHeadline(long partyId, long quotationId, long actorId, String actorName) {
+        record Award(long ticketId, long customerId, String name, Long contactId) {}
+        Award award = jdbc.query("""
+            SELECT p.ticket_id, c.customer_id, c.name, p.contact_id
               FROM sales.deal_party p JOIN customers.customer c ON c.customer_id = p.customer_id
-             WHERE p.party_id = :id AND t.ticket_id = p.ticket_id
-            """, Map.of("id", partyId));
-        return true;
+             WHERE p.party_id = :id
+            """, Map.of("id", partyId), (rs, n) -> new Award(rs.getLong("ticket_id"), rs.getLong("customer_id"),
+                rs.getString("name"), nullableLong(rs, "contact_id"))).stream().findFirst().orElse(null);
+        if (award == null) {
+            return;
+        }
+        DealPartyRepository parties = new DealPartyRepository(jdbc);
+        DealPartyRepository.BillTo before = parties.currentBillTo(award.ticketId());
+        boolean customerMoves = !Long.valueOf(award.customerId()).equals(before.customerId());
+        if (!customerMoves && Long.valueOf(partyId).equals(before.headlinePartyId())) {
+            return;
+        }
+        // Another customer's contact must not stay on the job when the winning party has none.
+        Long contactId = award.contactId() != null ? award.contactId() : customerMoves ? null : before.contactId();
+        parties.setHeadline(award.ticketId(), partyId);
+        parties.setBillTo(award.ticketId(), award.customerId(), award.name(), contactId);
+        String old = customerName(before);
+        String message = customerMoves
+            ? "เปลี่ยนลูกค้าของงาน" + (old == null ? "" : "จาก " + old + " ") + "เป็น " + award.name()
+                + " ตามใบเสนอราคาที่ยืนยันคำสั่งซื้อ"
+            : "ตั้งยอดหลักของงานตามใบเสนอราคาที่ยืนยันคำสั่งซื้อ";
+        jdbc.update("""
+            INSERT INTO sales.ticket_event (ticket_id, actor_id, actor_name, kind, message,
+                related_document_type, related_document_id, item_snapshot)
+            SELECT t.ticket_id, :actorId, :actorName, 'EDITED', :message, 'QUOTATION', :quotationId,
+                   jsonb_build_object(
+                       'before', jsonb_build_object('customerId', CAST(:customerId AS BIGINT), 'name', CAST(:name AS TEXT),
+                           'contactId', CAST(:contactId AS BIGINT), 'title', CAST(:title AS TEXT),
+                           'headline', CAST(:headline AS BIGINT)),
+                       'after', jsonb_build_object('customerId', t.customer_id, 'name', t.customer_name,
+                           'contactId', t.contact_id, 'title', t.title, 'headline', CAST(:party AS BIGINT)))
+              FROM sales.ticket t WHERE t.ticket_id = :ticketId
+            """, new MapSqlParameterSource()
+                .addValue("ticketId", award.ticketId()).addValue("actorId", actorId).addValue("actorName", actorName)
+                .addValue("message", message).addValue("quotationId", quotationId).addValue("party", partyId)
+                .addValue("customerId", before.customerId()).addValue("name", before.name())
+                .addValue("contactId", before.contactId()).addValue("title", before.title())
+                .addValue("headline", before.headlinePartyId()));
+    }
+
+    /**
+     * The reverse of {@link #makeAwardedPartyHeadline}, for an undone order confirmation: what the confirmation of
+     * {@code quotationId} recorded after {@code promotionEventId} goes back. A value changed again since then is left
+     * alone, and a confirmation made before the record existed has none, so its customer stays. Returns the customer name
+     * put back, or empty when the job's customer did not change.
+     */
+    public Optional<String> restoreAwardedPartyHeadline(long ticketId, long quotationId, long promotionEventId) {
+        record Change(DealPartyRepository.BillTo before, DealPartyRepository.BillTo after) {}
+        Change change = jdbc.query("""
+            SELECT item_snapshot -> 'before' AS b, item_snapshot -> 'after' AS a FROM sales.ticket_event
+             WHERE ticket_id = :t AND kind = 'EDITED' AND event_id > :promotion AND related_document_type = 'QUOTATION'
+               AND related_document_id = :q AND item_snapshot -> 'before' IS NOT NULL
+             ORDER BY event_id LIMIT 1
+            """, Map.of("t", ticketId, "q", quotationId, "promotion", promotionEventId),
+            (rs, n) -> new Change(billToJson(rs.getString("b")), billToJson(rs.getString("a")))).stream().findFirst()
+            .orElse(null);
+        if (change == null) {
+            return Optional.empty();
+        }
+        DealPartyRepository parties = new DealPartyRepository(jdbc);
+        DealPartyRepository.BillTo now = parties.currentBillTo(ticketId);
+        DealPartyRepository.BillTo before = change.before();
+        DealPartyRepository.BillTo after = change.after();
+        boolean customerBack = Objects.equals(now.customerId(), after.customerId());
+        Long headline = Objects.equals(now.headlinePartyId(), after.headlinePartyId())
+            ? before.headlinePartyId() : now.headlinePartyId();
+        parties.restoreBillTo(ticketId, new DealPartyRepository.BillTo(
+            customerBack ? before.customerId() : now.customerId(),
+            customerBack ? before.name() : now.name(),
+            Objects.equals(now.contactId(), after.contactId()) ? before.contactId() : now.contactId(),
+            Objects.equals(now.title(), after.title()) ? before.title() : now.title(),
+            headline));
+        return customerBack && !Objects.equals(before.customerId(), after.customerId())
+            ? Optional.ofNullable(customerName(before)) : Optional.empty();
+    }
+
+    /** The name to show for a job's customer: the stored one, else the customer master's (the column is nullable). */
+    private String customerName(DealPartyRepository.BillTo billTo) {
+        if (billTo.name() != null || billTo.customerId() == null) {
+            return billTo.name();
+        }
+        return jdbc.queryForList("SELECT name FROM customers.customer WHERE customer_id = :id",
+            Map.of("id", billTo.customerId()), String.class).stream().findFirst().orElse(null);
+    }
+
+    private static DealPartyRepository.BillTo billToJson(String json) {
+        JsonNode node = JSON.readTree(json);
+        return new DealPartyRepository.BillTo(longOrNull(node, "customerId"), textOrNull(node, "name"),
+            longOrNull(node, "contactId"), textOrNull(node, "title"), longOrNull(node, "headline"));
+    }
+
+    private static Long longOrNull(JsonNode node, String field) {
+        return node.hasNonNull(field) ? node.get(field).asLong() : null;
+    }
+
+    private static String textOrNull(JsonNode node, String field) {
+        return node.hasNonNull(field) ? node.get(field).asString() : null;
     }
 
     /** The reverse of {@link #markPartyAwarded}, for an undone order confirmation: AWARDED -> the status (and reason) it
