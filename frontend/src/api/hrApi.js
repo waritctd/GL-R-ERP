@@ -454,7 +454,6 @@ export const api = {
     comment: (id, payload) => apiRequest(API_ROUTES.tickets.action(id, 'comments'), { method: 'POST', body: payload }),
     createDocDraft: (id, payload) => apiRequest(API_ROUTES.tickets.createDocDraft(id), { method: 'POST', body: payload }),
     listDocs: (id) => apiRequest(API_ROUTES.tickets.listDocs(id)),
-    revision: (id, payload) => apiRequest(API_ROUTES.tickets.revision(id), { method: 'POST', body: payload }),
     // Prefill + preview for the remaining-invoice download dialog. Mirrors
     // DepositNoticeService#getRemainingInvoiceOptions. `quotationId` (optional): live-preview a specific qualifying
     // quotation when several exist — see RemainingInvoiceOptionsDto's own quotationOptions/defaultQuotationId Javadoc.

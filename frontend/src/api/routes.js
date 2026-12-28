@@ -218,7 +218,6 @@ export const API_ROUTES = {
     editItems: (id) => `/api/tickets/${id}/items`,
     createDocDraft: (id) => `/api/tickets/${id}/deposit-notice/draft`,
     listDocs: (id) => `/api/tickets/${id}/deposit-notices`,
-    revision: (id) => `/api/tickets/${id}/revision`,
     // quotationStatus (mark-sent/accepted/rejected) is retired with ticket-native quotation
     // generation (see hrApi.js's tickets block). quotationFile (read/download) stays: both legacy and
     // PCR-issued quotations render from it.
