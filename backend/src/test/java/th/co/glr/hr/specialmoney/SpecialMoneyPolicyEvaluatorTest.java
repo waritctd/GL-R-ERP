@@ -90,8 +90,17 @@ class SpecialMoneyPolicyEvaluatorTest {
                 amounts(Map.of()),
                 EXCLUDED_PROVINCES);
 
-        assertThat(decision.violations()).anyMatch(v -> v.contains("วงเงินคงเหลือ"));
+        assertThat(decision.violations()).isEmpty();
         assertThat(decision.eligibleAmount()).isEqualByComparingTo(bd(1000));
+
+        PolicyDecision nothingLeft = EVALUATOR.evaluate(
+            SpecialMoneyType.MEDICAL,
+            request,
+            activeEmployeePastProbation(),
+            new UsageSnapshot(new EnumMap<>(Map.of(SpecialMoneyType.MEDICAL, bd(3000))), Map.of(), Map.of()),
+            amounts(Map.of()),
+            EXCLUDED_PROVINCES);
+        assertThat(nothingLeft.violations()).anyMatch(v -> v.contains("ไม่มีวงเงินคงเหลือ"));
     }
 
     @Test

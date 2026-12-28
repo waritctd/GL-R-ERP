@@ -1,5 +1,6 @@
 import thaiLocations from '../data/thai-locations.json';
 import { formatThaiAddress } from '../features/locations/thaiAddress.js';
+import { MEDICAL_ANNUAL_CAP } from '../features/specialmoney/specialMoneyRules.js';
 import { isPastProcurement, PRE_PORTAL_POLICY_REASON } from '../features/finance/moneyMilestone.js';
 import { accountOwesStep } from '../features/tickets/accountActions.js';
 import { docBelongsToRound, MAX_UPLOAD_BYTES } from '../features/tickets/delivery/deliveryRound.js';
@@ -8692,7 +8693,9 @@ function specialMoneyPayrollMonth() {
   const target = now.getDate() <= cutoffDay
     ? new Date(now.getFullYear(), now.getMonth(), 1)
     : new Date(now.getFullYear(), now.getMonth() + 1, 1);
-  return target.toISOString().slice(0, 10);
+  // Not toISOString(): in Bangkok that turns the 1st into the previous month's last day, and 1 January into the
+  // previous year.
+  return `${target.getFullYear()}-${String(target.getMonth() + 1).padStart(2, '0')}-01`;
 }
 
 function employeeWithRequestMeta(employee) {
@@ -15733,15 +15736,15 @@ export const api = {
   // employee-only, SUBMITTED-only shape of SpecialMoneyService.cancel()/requireCanAttach(), with no
   // `requestedById` disjunct. This mock does NOT reimplement the full policy cap/eligibility engine
   // (SpecialMoneyPolicyEvaluator) -- it approximates authorization and status transitions
-  // faithfully, but `create` accepts whatever requestedAmount the caller sends without
-  // recomputing/clamping it against the policy caps. That enforcement is Java-only; never treat a
+  // faithfully, but apart from MEDICAL's yearly balance `create` accepts whatever requestedAmount the caller sends
+  // without recomputing/clamping it against the policy caps. That enforcement is Java-only; never treat a
   // mock "successful" submit as proof the real cap logic was exercised.
   //
   // approve()'s cap-override-reason guard (below) is only PARTLY mirrored. Java refuses with 400
   // when `approvedAmount > recheck.eligibleAmount()` and no reason is given
   // (SpecialMoneyService.ceoApproveFrom); the mock has no PolicyAmounts/UsageSnapshot to run
   // SpecialMoneyPolicyEvaluator, so it compares against `requestedAmount` instead. That is wrong in
-  // BOTH directions, because submit stores requestedAmount unclamped and eligibleAmount is the
+  // BOTH directions, because submit stores requestedAmount unclamped (except MEDICAL) and eligibleAmount is the
   // policy figure (FIXED_AID's flat cap, PER_DIEM_RATE's rate * days, UNIFORM_ANNUAL SELF_BUY's
   // per-piece rates, UNIFORM_PREPROBATION_KIT's kit total, MEDICAL's remaining balance):
   //   - eligible > requested: Java accepts an amount between the two with no reason; the mock
@@ -15900,6 +15903,24 @@ export const api = {
       if (!payload.eventDate) fail('ต้องระบุวันที่เกิดเหตุ', 400);
       if (!payload.requestedAmount || Number(payload.requestedAmount) <= 0) fail('requestedAmount ต้องมากกว่า 0', 400);
       if (!payload.reason || !payload.reason.trim()) fail('ต้องระบุเหตุผล', 400);
+      // Mirrors SpecialMoneyService.cutToEligible: a medical claim over the year's balance is filed at the balance,
+      // with the receipt figure in detail.claimedAmount. Nothing left refuses.
+      let requestedAmount = Number(payload.requestedAmount);
+      const detail = { ...(payload.detail || {}) };
+      delete detail.claimedAmount;
+      if (payload.requestType === 'MEDICAL') {
+        const year = Number(specialMoneyPayrollMonth().slice(0, 4));
+        const used = db.specialMoneyRequests
+          .filter((item) => item.employeeId === employeeId && item.requestType === 'MEDICAL'
+            && item.status === 'APPROVED' && item.payrollMonth && new Date(item.payrollMonth).getFullYear() === year)
+          .reduce((sum, item) => sum + Number(item.approvedAmount || 0), 0);
+        const remaining = Math.max(0, MEDICAL_ANNUAL_CAP - used);
+        if (remaining === 0) fail('ใช้วงเงินค่ารักษาพยาบาลของปีนี้ครบแล้ว ไม่มีวงเงินคงเหลือ', 400);
+        if (requestedAmount > remaining) {
+          detail.claimedAmount = String(requestedAmount);
+          requestedAmount = remaining;
+        }
+      }
 
       const id = Math.max(0, ...db.specialMoneyRequests.map((item) => item.id)) + 1;
       const now = new Date().toISOString();
@@ -15911,12 +15932,12 @@ export const api = {
         eventEndDate: payload.eventEndDate || null,
         receiptDate: payload.receiptDate || null,
         quantity: payload.quantity ?? 1,
-        requestedAmount: Number(payload.requestedAmount),
+        requestedAmount,
         approvedAmount: null,
         payrollBucket: type.payrollBucket,
         policyVersion: 1,
         reason: payload.reason.trim(),
-        detail: payload.detail || {},
+        detail,
         status: 'SUBMITTED',
         payrollMonth: null,
         capOverrideReason: null,

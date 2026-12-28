@@ -355,9 +355,16 @@ export function SpecialMoneyPanel({ user, currentEmployee, showToast, renderHead
     enabled: Boolean(usageEmployeeId),
   });
   const usage = usageQuery.data;
-  const medicalUsedThisYear = Number(usage?.approvedAmountThisYearByType?.MEDICAL || 0);
 
   const cutoff = useMemo(() => payrollCutoffInfo(), []);
+  // Mirrors SpecialMoneyService.submit: a medical claim comes off the balance of the year it will be paid in.
+  const medicalYear = cutoff.targetMonth.getFullYear();
+  const medicalUsageQuery = useQuery({
+    queryKey: queryKeys.specialMoneyUsage(usageEmployeeId, medicalYear),
+    queryFn: () => api.specialMoney.usage({ employeeId: usageEmployeeId, year: medicalYear }).then((response) => response.usage),
+    enabled: Boolean(usageEmployeeId),
+  });
+  const medicalUsedThisYear = Number(medicalUsageQuery.data?.approvedAmountThisYearByType?.MEDICAL || 0);
 
   const estimate = useMemo(() => estimateAmount(requestType, {
     eventDate: watched.eventDate,
@@ -377,6 +384,8 @@ export function SpecialMoneyPanel({ user, currentEmployee, showToast, renderHead
   // the requester types an amount.
   const AUTO_COMPUTED_TYPES = ['TRAVEL_PER_DIEM', ...AID_TYPES, 'UNIFORM_ANNUAL'];
   const finalAmount = AUTO_COMPUTED_TYPES.includes(requestType) ? estimate.amount : Number(watched.requestedAmountInput || 0);
+  // A medical claim is sent as typed (the server cuts it and keeps the receipt figure), but shown as it will be filed.
+  const shownAmount = requestType === 'MEDICAL' ? estimate.amount : finalAmount;
 
   const selectedTypeMeta = typeOptions.find((item) => item.requestType === requestType);
 
@@ -393,6 +402,7 @@ export function SpecialMoneyPanel({ user, currentEmployee, showToast, renderHead
       // (approve/reject/cancel/create) must refresh both.
       queryClient.invalidateQueries({ queryKey: ['specialMoney', 'list'] }),
       queryClient.invalidateQueries({ queryKey: queryKeys.specialMoneyUsage(usageEmployeeId, new Date().getFullYear()) }),
+      queryClient.invalidateQueries({ queryKey: queryKeys.specialMoneyUsage(usageEmployeeId, medicalYear) }),
       // Prefix-invalidate every open/soon-to-open approve dialog's ceiling preview too: approving request A changes
       // the usage-derived ceiling of every OTHER request from the same employee/type, and the dialog's own
       // staleTime: 0 / refetchOnMount: 'always' only refetch on a fresh MOUNT.
@@ -853,7 +863,7 @@ export function SpecialMoneyPanel({ user, currentEmployee, showToast, renderHead
           {/* The tax chip lives in RuleCard's "ภาษี" row now (rendered just above, once per type) -- it used to also
            * render here, which meant it showed twice on screen for the same type. */}
           <div className="border border-border rounded-md p-3.5">
-            <div className="text-2xl font-extrabold tabular-nums" data-testid="smr-computed-amount">{formatMoney(finalAmount)}</div>
+            <div className="text-2xl font-extrabold tabular-nums" data-testid="smr-computed-amount">{formatMoney(shownAmount)}</div>
             {estimate.working ? <div className="text-xs text-icon-muted mt-1">{estimate.working}</div> : null}
             <div className="text-xs text-icon-muted mt-0.5">
               จ่ายในงวด {formatThaiMonthYear(cutoff.targetMonth)}
@@ -1234,7 +1244,7 @@ export function SpecialMoneyPanel({ user, currentEmployee, showToast, renderHead
               <PhoneCard className={PHONE_PAD}>
                 {detailFields}
                 <PhoneCallout tone={estimate.warnings.length ? 'warn' : 'ok'}>
-                  <b className="text-xl tabular-nums" data-testid="smr-computed-amount">{formatMoney(finalAmount)}</b>
+                  <b className="text-xl tabular-nums" data-testid="smr-computed-amount">{formatMoney(shownAmount)}</b>
                   {estimate.working ? <><br />{estimate.working}</> : null}
                   <br />จ่ายในงวด {formatThaiMonthYear(cutoff.targetMonth)}
                   {estimate.warnings.map((warning) => <span key={warning} className="mt-1 block font-bold" role="alert">{warning}</span>)}

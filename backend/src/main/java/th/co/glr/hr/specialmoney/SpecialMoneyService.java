@@ -154,7 +154,10 @@ public class SpecialMoneyService {
         LocalDate today = LocalDate.now(BUSINESS_ZONE);
         EmployeeEligibilitySnapshot eligibility = repository.findEligibility(employeeId, today)
             .orElseThrow(() -> new ApiException(HttpStatus.BAD_REQUEST, "ไม่พบข้อมูลพนักงาน"));
-        UsageSnapshot usage = repository.findUsage(employeeId, usageYear(today));
+        // A medical claim is cut for good here, so it is cut against the year approval will charge it to: after the
+        // cutoff in December that is next year's balance.
+        LocalDate chargedIn = type == SpecialMoneyType.MEDICAL ? payrollMonthFor(today) : today;
+        UsageSnapshot usage = repository.findUsage(employeeId, usageYear(chargedIn));
         PolicyAmounts amounts = repository.findPolicyAmounts(type.name(), today);
         Set<String> excludedProvinces = repository.findExcludedProvinces();
 
@@ -163,11 +166,29 @@ public class SpecialMoneyService {
             throw new ApiException(HttpStatus.BAD_REQUEST, String.join("; ", decision.violations()));
         }
 
-        long id = repository.create(employeeId, actorEmployeeId, request, type, decision);
+        SubmitSpecialMoneyRequest filed = type == SpecialMoneyType.MEDICAL ? cutToEligible(request, decision) : request;
+        long id = repository.create(employeeId, actorEmployeeId, filed, type, decision);
         SpecialMoneyRequestDto created = requireRequest(id);
         auditService.record(user, "SUBMIT_SPECIAL_MONEY_REQUEST", "special_money_request", id, null, created);
         notifySubmitted(created);
         return created;
+    }
+
+    /** A medical claim over the year's approved balance is filed at the balance. requested_amount is what approval
+     * pays by default; a second pending claim can still exceed what is left by then, which the ceiling recheck on
+     * approval catches. The receipt figure stays in detail.claimedAmount; that key is the server's, so a client
+     * value is dropped. */
+    private static SubmitSpecialMoneyRequest cutToEligible(SubmitSpecialMoneyRequest request, PolicyDecision decision) {
+        Map<String, String> detail = new LinkedHashMap<>(request.detail() == null ? Map.of() : request.detail());
+        detail.remove("claimedAmount");
+        BigDecimal amount = request.requestedAmount();
+        if (amount != null && decision.eligibleAmount().compareTo(amount) < 0) {
+            detail.put("claimedAmount", amount.toPlainString());
+            amount = decision.eligibleAmount();
+        }
+        return new SubmitSpecialMoneyRequest(
+            request.employeeId(), request.eventDate(), request.eventEndDate(), request.receiptDate(),
+            request.quantity(), amount, request.reason(), detail);
     }
 
     @Transactional
@@ -229,6 +250,12 @@ public class SpecialMoneyService {
         // approval always evaluate against the same "now".
         LocalDate today = LocalDate.now(BUSINESS_ZONE);
 
+        // Two pending medical claims share one yearly balance. Hold the employee's row so their approvals run one
+        // at a time, or both would read the balance before either had used it.
+        if (parseType(existing.requestType()) == SpecialMoneyType.MEDICAL) {
+            repository.lockEmployee(existing.employeeId());
+        }
+
         ApprovalCeiling ceiling = computeApprovalCeiling(existing, today);
         LocalDate payrollMonth = ceiling.payrollMonth();
 
@@ -264,16 +291,7 @@ public class SpecialMoneyService {
     private ApprovalCeiling computeApprovalCeiling(SpecialMoneyRequestDto existing, LocalDate today) {
         SpecialMoneyType type = parseType(existing.requestType());
 
-        // The 25th-of-month payroll cutoff. Rolling forward past an already-PROCESSED month is deliberate: payroll
-        // writes a processed period once, so a request landing in a closed month would be approved and then never
-        // paid.
-        int cutoffDay = appProperties.getSpecialMoney().getPayrollCutoffDay();
-        LocalDate payrollMonth = today.getDayOfMonth() <= cutoffDay
-            ? today.withDayOfMonth(1)
-            : today.plusMonths(1).withDayOfMonth(1);
-        while (repository.payrollMonthProcessed(payrollMonth)) {
-            payrollMonth = payrollMonth.plusMonths(1);
-        }
+        LocalDate payrollMonth = payrollMonthFor(today);
 
         EmployeeEligibilitySnapshot eligibility = repository.findEligibility(existing.employeeId(), today)
             .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "ไม่พบข้อมูลพนักงาน"));
@@ -311,6 +329,20 @@ public class SpecialMoneyService {
         PolicyDecision recheck = evaluator.evaluate(type, recheckRequest, eligibility, usage, amounts, excludedProvinces);
 
         return new ApprovalCeiling(payrollMonth, recheck.eligibleAmount());
+    }
+
+    /** The payroll month an approval made on {@code today} is paid in. The 25th-of-month cutoff; rolling forward
+     * past an already-PROCESSED month is deliberate: payroll writes a processed period once, so a request landing in
+     * a closed month would be approved and then never paid. */
+    private LocalDate payrollMonthFor(LocalDate today) {
+        int cutoffDay = appProperties.getSpecialMoney().getPayrollCutoffDay();
+        LocalDate payrollMonth = today.getDayOfMonth() <= cutoffDay
+            ? today.withDayOfMonth(1)
+            : today.plusMonths(1).withDayOfMonth(1);
+        while (repository.payrollMonthProcessed(payrollMonth)) {
+            payrollMonth = payrollMonth.plusMonths(1);
+        }
+        return payrollMonth;
     }
 
     /** #computeApprovalCeiling's result: the payroll month a fresh approval would land in right now, and the policy
