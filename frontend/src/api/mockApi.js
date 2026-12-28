@@ -5740,7 +5740,18 @@ function moneyValue(value) {
 function payableAmount(ticket) {
   const credited = mockCreditNotes.filter((n) => n.ticketId === Number(ticket.id) && n.status === 'ISSUED')
     .reduce((sum, n) => sum + Number(n.totalAmount), 0);
-  return Math.max(0, documentAmount(ticket) - credited);
+  return Math.max(0, prePortalFloor(ticket, documentAmount(ticket)) - credited);
+}
+
+// TicketRepository#payableAmountSelect (#160): a job from before the portal with a confirmed quotation owes at least
+// what its tax invoices add up to.
+function prePortalFloor(ticket, amount) {
+  const quotations = ticket.quotations ?? (ticket.quotation ? [ticket.quotation] : []);
+  const answered = ticket.orderConfirmedQuotationId != null || quotations.some((q) => q.docStatus === 'ACCEPTED');
+  if (!ticket.prePortal || !answered) return amount;
+  const invoiced = mockDeliveryRequests.filter((r) => r.ticketId === ticket.id && r.status === 'INVOICED')
+    .reduce((sum, r) => sum + Number(r.invoice.total || 0), 0);
+  return moneyValue(Math.max(amount, invoiced));
 }
 
 function documentAmount(ticket) {
@@ -11442,7 +11453,7 @@ const mockCreditNotes = [];
 const mockPayableInclVat = (ticket) => {
   const credits = mockCreditNotes.filter((n) => n.ticketId === ticket.id && n.status === 'ISSUED')
     .reduce((sum, n) => sum + Number(n.totalAmount), 0);
-  return moneyValue(Math.max(0, documentAmount(ticket) * 1.07 - credits));
+  return moneyValue(Math.max(0, prePortalFloor(ticket, documentAmount(ticket) * 1.07) - credits));
 };
 // CreditNoteService#refundable: received over the net payable.
 const mockRefundable = (ticketId) => {
