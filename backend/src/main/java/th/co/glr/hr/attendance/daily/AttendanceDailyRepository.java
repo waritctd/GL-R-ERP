@@ -544,6 +544,21 @@ public class AttendanceDailyRepository {
         ));
     }
 
+    /** Days with scans of this badge that were stored without an employee and now resolve to this one. */
+    public List<EmployeeDay> findPairsWaitingOn(long employeeId, String badge) {
+        return jdbc.query(
+            "SELECT DISTINCT p.work_date"
+                + "  FROM hr.attendance_punch p"
+                + RESOLVED_EMPLOYEE_JOIN
+                + " WHERE p.badge_code = :badge"
+                + "   AND p.employee_id IS NULL"
+                + "   AND e.employee_id = :employeeId"
+                + " ORDER BY p.work_date",
+            new MapSqlParameterSource().addValue("badge", badge).addValue("employeeId", employeeId),
+            (rs, rowNum) -> new EmployeeDay(employeeId, rs.getObject("work_date", LocalDate.class))
+        );
+    }
+
     /** Oldest business date with any punch, or null when the ledger is empty. */
     public LocalDate findEarliestPunchDate() {
         return jdbc.queryForObject(

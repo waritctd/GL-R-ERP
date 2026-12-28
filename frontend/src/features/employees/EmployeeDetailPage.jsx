@@ -74,7 +74,11 @@ export function EmployeeDetailPage({ user, onUpdateEmployee, showToast }) {
   async function submitEdit(payload) {
     // Pass the URL id so the query-key invalidated in useHrData (`employeeDetail(id)`) matches this page's query
     // key exactly.
-    await onUpdateEmployee(id, payload);
+    try {
+      await onUpdateEmployee(id, payload);
+    } catch {
+      return; // useHrData shows why; the form stays open with what was typed.
+    }
     setEditing(false);
   }
 

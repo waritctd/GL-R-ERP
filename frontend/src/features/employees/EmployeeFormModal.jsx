@@ -35,7 +35,11 @@ const employeeFormSchema = z.object({
   address: z.string(),
   emergencyName: z.string(),
   emergencyPhone: z.string(),
+  badge: z.string(),
 });
+
+/** An employee with no card carries a generated `BC-<millis>` placeholder, which is not a card number. */
+const cardNumber = (badge) => (/^BC-\d+$/.test(badge || '') ? '' : badge || '');
 
 /** H04: on a phone the fields sit in titled cards; wider screens keep the one flat grid. */
 function Group({ title, phone, children }) {
@@ -90,6 +94,7 @@ export function EmployeeFormModal({ employee, employees = [], onClose, onSubmit 
       address: employee?.currentAddress?.line1 || '',
       emergencyName: employee?.emergencyContact?.name || '',
       emergencyPhone: employee?.emergencyContact?.phone || '',
+      badge: cardNumber(employee?.badge),
     },
     mode: 'onChange',
     reValidateMode: 'onChange',
@@ -102,10 +107,13 @@ export function EmployeeFormModal({ employee, employees = [], onClose, onSubmit 
     'departmentTh',
   ), [employees, formDivisionId]);
 
-  function submit(values) {
+  function submit({ badge: typedBadge, ...values }) {
     const division = divisionOptions.find((item) => item.value === values.divisionId);
+    const badge = typedBadge.trim();
     onSubmit({
       ...values,
+      // Sent only when changed, so an untouched form can never rewrite or clear a card.
+      ...(badge === cardNumber(employee?.badge) ? {} : { badge }),
       divisionTh: division?.label,
       salary: Number(values.salary || 0),
       directorRemuneration: Number(values.directorRemuneration || 0),
@@ -198,6 +206,15 @@ export function EmployeeFormModal({ employee, employees = [], onClose, onSubmit 
           <FormField label="วันที่เริ่มงาน" htmlFor="employee-hireDate">
             <ThaiDateController id="employee-hireDate" control={control} name="hireDate" />
           </FormField>
+          <div className={formGridSpan2}>
+            <FormField
+              label="รหัสบัตรสแกนเวลา"
+              htmlFor="employee-badge"
+              hint="เลขบัตรที่เครื่องสแกนส่งมา ดูได้ที่หน้าเวลาทำงาน ห้ามซ้ำกับคนอื่น บันทึกแล้ว เวลาที่ค้างของบัตรนี้จะเข้าตารางของพนักงานคนนี้"
+            >
+              <input id="employee-badge" maxLength={20} autoComplete="off" {...register('badge')} />
+            </FormField>
+          </div>
           </Group>
           <Group title="ค่าตอบแทนและภาษี" phone={isMobile}>
           <FormField label="เงินเดือน" htmlFor="employee-salary">
