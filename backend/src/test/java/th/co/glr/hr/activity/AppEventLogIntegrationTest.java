@@ -40,18 +40,19 @@ class AppEventLogIntegrationTest {
 
     @Test
     void anErrorReachesTheTableWithoutAnyoneAskingForTheWriter() throws InterruptedException {
-        // Checked on this context, not only through the table: the log buffer is shared by the whole JVM, so a writer
-        // left running by another test's context could otherwise store the row and hide a writer that never started.
+        // Checked on this context, not only through the table: every cached Spring context in this JVM has a writer on
+        // the shared log buffer, so another one could store the row and hide a writer that never started.
         assertThat(context.getBeanFactory().containsSingleton("appEventWriter")).isTrue();
 
+        // Those other writers also decide how many rows there are: one ERROR can be stored once per live context, or
+        // lost by a context whose database is gone. So log again until a row arrives, and do not expect exactly one.
         String message = "app-event-test " + UUID.randomUUID();
-        LoggerFactory.getLogger(getClass()).error(message);
-
         long deadline = System.nanoTime() + 10_000_000_000L;
-        while (count(message) == 0 && System.nanoTime() < deadline) {
+        do {
+            LoggerFactory.getLogger(getClass()).error(message);
             Thread.sleep(100);
-        }
-        assertThat(count(message)).isEqualTo(1);
+        } while (count(message) == 0 && System.nanoTime() < deadline);
+        assertThat(count(message)).isPositive();
     }
 
     @Test
