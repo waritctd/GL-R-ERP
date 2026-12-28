@@ -168,6 +168,67 @@ class PaymentSlipIntegrationTest extends FinanceDealTestBase {
         assertThat(actionNames(deal, supportRecorder)).doesNotContain("RECORD_PAYMENT");
     }
 
+    /** #160: ordered before the portal, each quotation revision was invoiced on its own and only one stays confirmed. */
+    @Test
+    void aPrePortalJobOwesWhatItsInvoicesAddUpTo_whenThatIsMoreThanTheConfirmedQuotation() {
+        long deal = createS15Deal("DEPOSIT_PAID"); // confirmed quotation 107,000.00
+        sql("UPDATE sales.ticket SET pre_portal = TRUE WHERE ticket_id = :id", deal);
+        invoicedRound(deal, 1, "IVT-P1", "107000");
+        invoicedRound(deal, 2, "IVT-P2", "53500");
+
+        long first = send(deal, "107000", salesRep).id();
+        service.recordPayment(deal, payment("BALANCE", "107000", first), accountUser, false, first);
+        assertThat(paymentStatusOf(deal)).isNotEqualTo("FULLY_PAID");
+        long second = send(deal, "53500", salesRep).id();
+        service.recordPayment(deal, payment("BALANCE", "53500", second), accountUser, false, second);
+        assertThat(paymentStatusOf(deal)).isEqualTo("FULLY_PAID");
+        assertThat(tickets.payableAmount(deal)).isEqualByComparingTo("160500");
+        assertThat(tickets.payableAmountExVat(deal)).isEqualByComparingTo("100000");
+
+        // nor does a whole-order remaining invoice made from the confirmed quotation lower it
+        issuedRemainingInvoice(deal, "1000");
+        assertThat(tickets.payableAmount(deal)).isEqualByComparingTo("160500");
+
+        // a voided invoice no longer counts
+        new th.co.glr.hr.deliveryrequest.DeliveryRequestRepository(jdbc).clearInvoice(jdbc.queryForObject(
+            "SELECT delivery_request_id FROM sales.delivery_request WHERE invoice_number = 'IVT-P2'",
+            java.util.Map.of(), Long.class));
+        sql("DELETE FROM sales.remaining_invoice WHERE ticket_id = :id", deal);
+        assertThat(tickets.payableAmount(deal)).isEqualByComparingTo("107000");
+    }
+
+    @Test
+    void invoicesAboveTheOrderAddNoDebtWithoutBothThePrePortalMarkAndAConfirmedQuotation() {
+        long portalDeal = createS15Deal("DEPOSIT_PAID");
+        invoicedRound(portalDeal, 1, "IVT-N1", "160500");
+        assertThat(tickets.payableAmount(portalDeal)).isEqualByComparingTo("107000");
+        issuedRemainingInvoice(portalDeal, "1000");
+        assertThat(tickets.payableAmount(portalDeal)).isEqualByComparingTo("1000");
+
+        long imported = createTicket("PROCUREMENT");
+        sql("UPDATE sales.ticket SET pre_portal = TRUE WHERE ticket_id = :id", imported);
+        invoicedRound(imported, 1, "IVT-I1", "160500");
+        assertThat(tickets.payableAmount(imported)).isEqualByComparingTo("0");
+        tickets.createQuotation(imported, "QT-I-" + imported, salesRepId, new BigDecimal("100000.00")); // issued, never confirmed
+        assertThat(tickets.payableAmount(imported)).isEqualByComparingTo("107000");
+    }
+
+    private void issuedRemainingInvoice(long deal, String grandTotal) {
+        jdbc.update("""
+            INSERT INTO sales.remaining_invoice (ticket_id, base_number, doc_number, status, issued_at, grand_total)
+            VALUES (:t, :n, :n, 'ISSUED', now(), :total)
+            """, new org.springframework.jdbc.core.namedparam.MapSqlParameterSource().addValue("t", deal)
+            .addValue("n", "RIT-" + deal).addValue("total", new BigDecimal(grandTotal)));
+    }
+
+    private void invoicedRound(long deal, int roundNo, String invoiceNumber, String total) {
+        jdbc.update("""
+            INSERT INTO sales.delivery_request (ticket_id, round_no, status, invoice_number, invoice_total)
+            VALUES (:t, :r, 'INVOICED', :n, :total)
+            """, new org.springframework.jdbc.core.namedparam.MapSqlParameterSource().addValue("t", deal)
+            .addValue("r", roundNo).addValue("n", invoiceNumber).addValue("total", new BigDecimal(total)));
+    }
+
     private java.util.List<String> actionNames(long deal, UserPrincipal actor) {
         return service.get(deal, actor).availableActions().stream().map(FinanceDealDto.Action::action).toList();
     }

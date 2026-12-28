@@ -2493,9 +2493,18 @@ public class TicketRepository {
         return value == null ? BigDecimal.ZERO : value;
     }
 
-    /** What the documents say, before any credit note (spec 0010): the cap for tax invoices of later rounds. */
+    /** The amount owed before any credit note (spec 0010), invoice floor of a pre-portal job included (#160). Invoice caps
+     * read {@link #orderValueBeforeCredits}, not this. */
     public BigDecimal payableBeforeCredits(long ticketId) {
         BigDecimal value = jdbc.queryForObject(payableAmountSelect(":ticketId", true, false),
+            Map.of("ticketId", ticketId), BigDecimal.class);
+        return value == null ? BigDecimal.ZERO : value;
+    }
+
+    /** What the order is worth on its documents, before any credit note and WITHOUT the invoice floor (#160): the cap for
+     * tax invoices. With the floor in it, the cap would follow the very invoices it is there to limit. */
+    public BigDecimal orderValueBeforeCredits(long ticketId) {
+        BigDecimal value = jdbc.queryForObject(payableAmountSelect(":ticketId", true, false, false),
             Map.of("ticketId", ticketId), BigDecimal.class);
         return value == null ? BigDecimal.ZERO : value;
     }
@@ -2603,6 +2612,10 @@ public class TicketRepository {
     }
 
     private static String payableAmountSelect(String ticketIdRef, boolean inclVat, boolean netOfCredits) {
+        return payableAmountSelect(ticketIdRef, inclVat, netOfCredits, inclVat);
+    }
+
+    private static String payableAmountSelect(String ticketIdRef, boolean inclVat, boolean netOfCredits, boolean invoiceFloor) {
         String quotationAmount = inclVat
             ? "q.total_amount + ROUND(q.total_amount * CASE WHEN q.document_language = 'EN' THEN 0 ELSE " + THAI_VAT_RATE + " END, 2)"
             : "q.total_amount";
@@ -2611,8 +2624,17 @@ public class TicketRepository {
             ? "(SELECT " + itemsSum + " + ROUND(" + itemsSum + " * " + THAI_VAT_RATE + ", 2)"
             : "(SELECT " + itemsSum;
         // Spec 0010: the VAT-inclusive payable is net of issued credit notes (commission's ex-VAT figure is not).
+        // #160: a job ordered before the portal had each quotation revision ordered and invoiced on its own, so the one
+        // confirmed quotation (or a remaining invoice made from it) can be less than what was invoiced. There the larger
+        // is owed. A voided invoice leaves its round not INVOICED with no total. NULL (GREATEST ignores it) for any other
+        // job, and with no confirmed quotation: imported invoices must not become debt.
+        String floor = !invoiceFloor ? "NULL"
+            : "(SELECT SUM(pr.invoice_total) FROM sales.delivery_request pr"
+                + " JOIN sales.ticket pt ON pt.ticket_id = pr.ticket_id AND pt.pre_portal"
+                + " WHERE pr.ticket_id = " + ticketIdRef + " AND pr.status = 'INVOICED'"
+                + " AND EXISTS (SELECT 1 FROM sales.quotation q WHERE q.ticket_id = pr.ticket_id AND ANSWERED))";
         return """
-            SELECT GREATEST(COALESCE(
+            SELECT GREATEST(GREATEST(COALESCE(
                 ISSUED_DOCUMENTS
                 (SELECT QUOTATION_AMOUNT
                    FROM sales.quotation q
@@ -2647,10 +2669,11 @@ public class TicketRepository {
                    FROM sales.ticket_item ti
                   WHERE ti.ticket_id = %1$s),
                 0
-            ) CREDIT_NOTES, 0)
+            ), INVOICE_FLOOR) CREDIT_NOTES, 0)
             """.formatted(ticketIdRef)
             .replace("CREDIT_NOTES", netOfCredits ? "- " + creditNotesTotal(ticketIdRef) : "")
             .replace("ISSUED_DOCUMENTS", inclVat ? issuedDocumentsPayable(ticketIdRef) : "")
+            .replace("INVOICE_FLOOR", floor)
             .replace("ANSWERED", ANSWERED_QUOTATION_SQL)
             .replace("QUOTATION_AMOUNT", quotationAmount)
             .replace("ITEMS_AMOUNT", itemsAmount);
