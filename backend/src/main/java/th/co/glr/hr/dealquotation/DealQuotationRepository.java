@@ -527,8 +527,10 @@ public class DealQuotationRepository {
         Long contactId = award.contactId() != null ? award.contactId() : customerMoves ? null : before.contactId();
         parties.setHeadline(award.ticketId(), partyId);
         parties.setBillTo(award.ticketId(), award.customerId(), award.name(), contactId);
+        String old = customerName(before);
         String message = customerMoves
-            ? "เปลี่ยนลูกค้าของงานจาก " + before.name() + " เป็น " + award.name() + " ตามใบเสนอราคาที่ยืนยันคำสั่งซื้อ"
+            ? "เปลี่ยนลูกค้าของงาน" + (old == null ? "" : "จาก " + old + " ") + "เป็น " + award.name()
+                + " ตามใบเสนอราคาที่ยืนยันคำสั่งซื้อ"
             : "ตั้งยอดหลักของงานตามใบเสนอราคาที่ยืนยันคำสั่งซื้อ";
         jdbc.update("""
             INSERT INTO sales.ticket_event (ticket_id, actor_id, actor_name, kind, message,
@@ -582,7 +584,16 @@ public class DealQuotationRepository {
             Objects.equals(now.title(), after.title()) ? before.title() : now.title(),
             headline));
         return customerBack && !Objects.equals(before.customerId(), after.customerId())
-            ? Optional.of(before.name()) : Optional.empty();
+            ? Optional.ofNullable(customerName(before)) : Optional.empty();
+    }
+
+    /** The name to show for a job's customer: the stored one, else the customer master's (the column is nullable). */
+    private String customerName(DealPartyRepository.BillTo billTo) {
+        if (billTo.name() != null || billTo.customerId() == null) {
+            return billTo.name();
+        }
+        return jdbc.queryForList("SELECT name FROM customers.customer WHERE customer_id = :id",
+            Map.of("id", billTo.customerId()), String.class).stream().findFirst().orElse(null);
     }
 
     private static DealPartyRepository.BillTo billToJson(String json) {
