@@ -53,8 +53,8 @@ export function HrPhoneHome({ stats, pendingTaxAllowance, payrollDetail, profile
         </PhoneCard>
       </PhoneSection>
 
-      <PhoneSection title="ภาพรวมลา / OT" meta="ดูอย่างเดียว">
-        <p className="m-0 px-1 text-md text-text-muted">อนุมัติโดยหัวหน้าฝ่าย/CEO — ฝ่ายบุคคลติดตามสถานะเท่านั้น</p>
+      <PhoneSection title="ภาพรวมลา / OT">
+        <p className="m-0 px-1 text-md text-text-muted">คำขอลา ฝ่ายบุคคลอนุมัติได้ · OT อนุมัติโดยหัวหน้าฝ่าย/CEO ฝ่ายบุคคลดูอย่างเดียว</p>
         <PhoneCard>
           <PhoneRow to="/leave" title="คำขอลารออนุมัติ" trailing={<>{value(stats.pendingLeave)}{viewLink}</>} />
           <PhoneRow to="/overtime" title="OT รออนุมัติ" trailing={<>{value(stats.pendingOvertime)}{viewLink}</>} />

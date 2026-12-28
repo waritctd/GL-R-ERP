@@ -13,9 +13,8 @@ import { bangkokMonthStartIso, formatThaiDate, payrollStatusLabel } from '../../
 import { ActionQueue } from './ActionQueue.jsx';
 import { buildHrDashboardStats, DivisionHeadcountPanel } from './hrHeadcount.jsx';
 
-/** HR Overview — the HR-role landing (`/` when `user.role === 'hr'`). HR is NOT an approver of either — HR only
- * *monitors* status here. RECONCILED APPROVAL MODEL (owner-confirmed, 2026-07-22): OT and leave both route
- * division-manager -> CEO, or straight to CEO when the division has no manager. */
+/** HR Overview — the HR-role landing (`/` when `user.role === 'hr'`). HR can approve leave (owner ruling,
+ * 2026-12-28, matching the server). OT stays view only for HR: the division manager or the CEO approves it. */
 
 const DASHBOARD_GRID = 'grid gap-[18px] items-start grid-cols-[1.15fr_0.85fr] nav-drawer:grid-cols-2 mobile:grid-cols-1';
 
@@ -187,9 +186,9 @@ export function HrOverview({ employees, dashboardSummary, profileRequests }) {
           </div>
         </Panel>
 
-        <Panel title="ภาพรวมลา / OT (ดูอย่างเดียว)">
+        <Panel title="ภาพรวมลา / OT">
           <p className="mt-0 mb-3 text-xs font-bold text-text-muted">
-            อนุมัติโดยหัวหน้าฝ่าย/CEO — ฝ่ายบุคคลติดตามสถานะเท่านั้น
+            คำขอลา ฝ่ายบุคคลอนุมัติได้ · OT อนุมัติโดยหัวหน้าฝ่าย/CEO ฝ่ายบุคคลดูอย่างเดียว
           </p>
           <div className="flex flex-col gap-2">
             <MonitorRow label="คำขอลารออนุมัติ" value={stats.pendingLeave} onClick={() => navigate('/leave')} />
