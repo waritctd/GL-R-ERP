@@ -164,7 +164,9 @@ export function QuotationDocumentView({ quotation }) {
     const locations = [...new Set(quotation.items.map((item) => item.locationLabel).filter(Boolean))];
     // One location for the whole document heads the sheet; several are said row by row.
     const oneLocation = locations.length === 1 && quotation.items.every((item) => lineTypeOf(item) !== LINE_TYPE_TILE || item.locationLabel);
-    const allSheets = quotation.items.every((item) => lineTypeOf(item) !== LINE_TYPE_TILE || (item.unit ?? 'แผ่น') === 'แผ่น');
+    // ราคา/แผ่น only when every priced row is in แผ่น: a ชุด or ตร.ม. row makes the column ราคา/หน่วย. A ส่วนลด row has no unit.
+    const allSheets = quotation.items.every((item) => lineTypeOf(item) === LINE_TYPE_ADJUSTMENT
+      || (item.unit ?? (lineTypeOf(item) === LINE_TYPE_TILE ? 'แผ่น' : null)) === 'แผ่น');
     const priceHeading = language === 'EN' ? labels.unitPrice : `ราคา/${allSheets ? 'แผ่น' : 'หน่วย'} (ก่อน VAT)`;
     const recipient = quotationRecipientOption(quotation.recipientType)?.label;
     const small = 'block text-xs font-normal text-text-muted';
