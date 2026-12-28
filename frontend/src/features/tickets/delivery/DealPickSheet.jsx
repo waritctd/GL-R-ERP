@@ -50,7 +50,7 @@ export function DealPickSheet({ onClose, onCreateNew }) {
           <Button type="button" variant="secondary" className="min-h-11 w-full" data-testid="pick-deal-create" onClick={onCreateNew}>
             สร้างงานใหม่
           </Button>
-          <p className="m-0 text-xs text-text-muted">สำหรับงานที่สั่งซื้อไปแล้วก่อนใช้ระบบ สร้างแล้วขอออกใบกำกับต่อได้เลย</p>
+          <p className="m-0 text-xs text-text-muted">สำหรับงานที่สั่งซื้อไปแล้วก่อนใช้ระบบ สร้างงาน ทำใบเสนอราคา แล้วขอออกใบกำกับต่อได้</p>
         </div>
       )}
     >

@@ -34,6 +34,7 @@ import { PRE_DEPOSIT_ERROR, PreDepositField, parsePreDeposit, preDepositDateErro
  *   - detailed customer / project data → the customer "add new" sub-form below, and the customer pages.
  *   - ชื่องาน, ความสำคัญ, เจ้าของงาน, วันติดตาม, หมายเหตุ → nowhere on the deal page can set them after creation, so they
  *     stay here behind the collapsed "รายละเอียดเพิ่มเติม" (a secondary control; the drawn form is what opens).
+ *     Except เจ้าของงาน under สั่งซื้อแล้ว, which shows in the open (drawing OJ1, request #159).
  *   - client-side drafts (dealDrafts.js) → removed: a five-field form is not worth a draft picker. Drafts already
  *     saved in a browser are left where they are (nothing reads them any more); nothing is purged.
  *
@@ -46,12 +47,18 @@ import { PRE_DEPOSIT_ERROR, PreDepositField, parsePreDeposit, preDepositDateErro
 const START_OPTIONS = [
   { value: 'LEAD_APPROACH', title: 'S1 · อยู่ระหว่างเสนอสินค้า', sub: 'เพิ่งเริ่มคุยหรือส่งตัวอย่าง', phone: { title: 'เสนอสินค้า' } },
   { value: 'SPEC_APPROVED', title: 'S2 · ผู้ออกแบบตกลงสเปค', sub: 'เลือกสินค้าได้แล้ว รอทำราคา', phone: { title: 'ตกลงสเปคแล้ว' } },
-  // A deal ordered before the portal (pre_portal): starts at the import stage and may ask for an invoice at once.
+  // A deal ordered before the portal (pre_portal): starts at the import stage. An IR or a tax invoice still needs an
+  // approved quotation (DeliveryRequestService.startBlockedReason, PrePortal.confirmIfNeeded).
   {
     value: 'PROCUREMENT',
     title: 'สั่งซื้อแล้ว',
-    sub: 'งานที่เดินมาก่อนใช้ระบบ ไปที่ขั้นนำเข้า / ส่งของเลย',
-    note: 'ไม่ต้องย้อนทำใบเสนอราคาหรือรับมัดจำในระบบ ออกใบขอซื้อ (IR) หรือขอออกใบกำกับได้ทันที',
+    sub: 'งานที่เดินมาก่อนใช้ระบบ',
+    note: (
+      <>
+        <strong className="block">ต้องมีใบเสนอราคาที่อนุมัติแล้วก่อน</strong>
+        จึงออกใบขอซื้อ (IR) หรือขอออกใบกำกับได้ โมเสค ก๊อกน้ำ ค่าตัด ค่ารถ ใส่เป็นรายการ &quot;สินค้า/บริการอื่น&quot; ได้ มัดจำที่รับแล้วไม่ต้องรับซ้ำในระบบ ถ้าจะออก IR ทุกรายการที่ต้องสั่งต้องมีรหัสสินค้าและโรงงาน
+      </>
+    ),
   },
 ];
 
@@ -183,12 +190,12 @@ export function TicketCreateModal({ user, onClose, onSubmit, initialStartStage =
   const [loading, setLoading] = useState(false);
   const [duplicates, setDuplicates] = useState(null);
 
-  // เจ้าของงาน: the same eligible-people list as before; fetched only once the details are opened.
+  // เจ้าของงาน: the same eligible-people list as before; fetched once it is on screen (the details, or สั่งซื้อแล้ว).
   const ownerOptionsQuery = useQuery({
     queryKey: queryKeys.dealQuotationDisplayNameOptions(),
     queryFn: () => api.dealQuotations.displayNameOptions().then((r) => r.items ?? []),
     retry: false,
-    enabled: detailsOpen,
+    enabled: detailsOpen || startStage === 'PROCUREMENT',
   });
   const effectiveOwnerId = ownerEmployeeId || (user?.id != null ? String(user.id) : '');
 
@@ -316,6 +323,30 @@ export function TicketCreateModal({ user, onClose, onSubmit, initialStartStage =
       setLoading(false);
     }
   }
+
+  // One element, placed once: in the open for สั่งซื้อแล้ว (Sales Support keys these for a seller), else in the details.
+  const ownerField = (
+    <div className="grid gap-1.5">
+      <FieldLabel htmlFor="deal-owner">
+        เจ้าของงาน{' '}
+        <span className="font-semibold text-text-muted">
+          {startStage === 'PROCUREMENT' ? 'เลือกเซลล์ที่ขายงานนี้ ค่าเริ่มต้นคือคุณ' : '(ค่าเริ่มต้นคือคุณ — เลือกคนอื่นถ้าคีย์งานแทน)'}
+        </span>
+      </FieldLabel>
+      <select id="deal-owner" className="min-h-11" value={effectiveOwnerId} onChange={(e) => setOwnerEmployeeId(e.target.value)}>
+        {user?.id != null && !(ownerOptionsQuery.data ?? []).some((o) => String(o.id) === String(user.id)) ? (
+          <option value={String(user.id)}>{user.name}</option>
+        ) : null}
+        {(ownerOptionsQuery.data ?? []).map((o) => <option key={o.id} value={String(o.id)}>{o.name}</option>)}
+      </select>
+      {ownerOptionsQuery.isError ? (
+        <p role="alert" className="m-0 flex flex-wrap items-center gap-2 text-xs text-danger-dark">
+          โหลดรายชื่อเซลล์ไม่ได้
+          <Button type="button" variant="text" className="min-h-11 px-0 text-xs" onClick={() => ownerOptionsQuery.refetch()}>ลองใหม่</Button>
+        </p>
+      ) : null}
+    </div>
+  );
 
   return (
     <Modal
@@ -471,11 +502,16 @@ export function TicketCreateModal({ user, onClose, onSubmit, initialStartStage =
             disabled: option.value !== 'LEAD_APPROACH' && !['sales', 'sales_manager', 'ceo'].includes(user?.role),
           }))}
           value={startStage}
-          onChange={setStartStage}
+          onChange={(value) => {
+            // An owner picked for someone else is still sent after leaving สั่งซื้อแล้ว, so it stays on screen.
+            if (value !== 'PROCUREMENT' && effectiveOwnerId !== String(user?.id ?? '')) setDetailsOpen(true);
+            setStartStage(value);
+          }}
         />
         {startStage === 'PROCUREMENT' ? (
           <PhoneCallout tone="info" icon="info">{START_OPTIONS.find((option) => option.value === startStage).note}</PhoneCallout>
         ) : null}
+        {startStage === 'PROCUREMENT' ? ownerField : null}
         {startStage === 'PROCUREMENT' ? (
           <PreDepositField
             id="deal-pre-deposit"
@@ -529,15 +565,7 @@ export function TicketCreateModal({ user, onClose, onSubmit, initialStartStage =
                   ))}
                 </div>
               </div>
-              <div className="grid gap-1.5">
-                <FieldLabel htmlFor="deal-owner">เจ้าของงาน <span className="font-semibold text-text-muted">(ค่าเริ่มต้นคือคุณ — เลือกคนอื่นถ้าคีย์งานแทน)</span></FieldLabel>
-                <select id="deal-owner" className="min-h-11" value={effectiveOwnerId} onChange={(e) => setOwnerEmployeeId(e.target.value)}>
-                  {user?.id != null && !(ownerOptionsQuery.data ?? []).some((o) => String(o.id) === String(user.id)) ? (
-                    <option value={String(user.id)}>{user.name}</option>
-                  ) : null}
-                  {(ownerOptionsQuery.data ?? []).map((o) => <option key={o.id} value={String(o.id)}>{o.name}</option>)}
-                </select>
-              </div>
+              {startStage === 'PROCUREMENT' ? null : ownerField}
               <div className="grid gap-1.5">
                 <FieldLabel htmlFor="deal-next-follow-up">วันติดตามครั้งถัดไป <span className="font-semibold text-text-muted">(ตั้งไว้ล่วงหน้า 14 วัน)</span></FieldLabel>
                 <ThaiDateInput id="deal-next-follow-up" value={nextFollowUpAt} onChange={(e) => setNextFollowUpAt(e.target.value)} />

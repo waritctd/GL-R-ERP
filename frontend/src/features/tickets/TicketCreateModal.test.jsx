@@ -83,7 +83,14 @@ describe('TicketCreateModal — the drawn short form (m-create)', () => {
 
     typeProject('โครงการเก่า');
     await pickCustomer();
+    // S1: เจ้าของงาน waits inside the details.
+    expect(screen.queryByLabelText(/เจ้าของงาน/)).toBeNull();
     fireEvent.click(screen.getByRole('radio', { name: /สั่งซื้อแล้ว/ }));
+    // สั่งซื้อแล้ว: the quotation rule is stated (not the old "at once" promise) and the owner shows without the details.
+    expect(screen.getByText('ต้องมีใบเสนอราคาที่อนุมัติแล้วก่อน')).toBeTruthy();
+    expect(screen.queryByText(/ได้ทันที|ไม่ต้องย้อนทำใบเสนอราคา/)).toBeNull();
+    await screen.findByRole('option', { name: 'คุณวิมล ขายเก่ง' });
+    fireEvent.change(screen.getByLabelText(/เจ้าของงาน/), { target: { value: '9' } });
     // The deposit already received is required (0 allowed): nothing is sent without it.
     fireEvent.click(submitButton());
     expect(await screen.findByText(/ใส่มัดจำที่รับแล้ว/)).toBeTruthy();
@@ -97,7 +104,20 @@ describe('TicketCreateModal — the drawn short form (m-create)', () => {
     fireEvent.click(submitButton());
 
     await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
-    expect(onSubmit.mock.calls[0][0]).toMatchObject({ startStage: 'PROCUREMENT', preDeposit: 0 });
+    expect(onSubmit.mock.calls[0][0]).toMatchObject({ startStage: 'PROCUREMENT', preDeposit: 0, ownerEmployeeId: 9 });
+  });
+
+  it('keeps another owner on screen after leaving สั่งซื้อแล้ว, and says when the list cannot load', async () => {
+    api.dealQuotations.displayNameOptions.mockRejectedValueOnce(new Error('down'));
+    renderModal();
+
+    fireEvent.click(screen.getByRole('radio', { name: /สั่งซื้อแล้ว/ }));
+    fireEvent.click(await screen.findByRole('button', { name: 'ลองใหม่' }));
+    await screen.findByRole('option', { name: 'คุณวิมล ขายเก่ง' });
+    fireEvent.change(screen.getByLabelText(/เจ้าของงาน/), { target: { value: '9' } });
+    fireEvent.click(screen.getByRole('radio', { name: /S1|เสนอสินค้า/ }));
+
+    expect(screen.getByLabelText(/เจ้าของงาน/).value).toBe('9');
   });
 
   it('refuses a deal with no channel (owner rule 2026-09-30, kept in fix round 1)', async () => {

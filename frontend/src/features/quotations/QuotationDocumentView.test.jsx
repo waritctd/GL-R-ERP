@@ -195,3 +195,20 @@ describe('QuotationDocumentView — the English (USD) document', () => {
   });
 });
 
+
+describe('QuotationDocumentView — the desktop price column heading', () => {
+  const headings = (items) => {
+    window.matchMedia = (media) => ({ matches: true, media, addEventListener() {}, removeEventListener() {} });
+    const { container, unmount } = render(<QuotationDocumentView quotation={docQuotation({ items })} />);
+    const text = Array.from(container.querySelectorAll('th')).map((th) => th.textContent);
+    unmount();
+    delete window.matchMedia;
+    return text;
+  };
+  const row = (id, lineType, unit) => ({ id, seq: id, lineType, unit, descriptionLine: `Row ${id}`, quantity: 1, piecesFinal: 1, unitPrice: 100, netUnitPrice: 100, lineAmount: 100 });
+
+  it('says ราคา/หน่วย when a สินค้า/บริการอื่น row is not sold by the sheet, else ราคา/แผ่น', () => {
+    expect(headings([row(1, 'PLAIN', 'ชุด')])).toContain('ราคา/หน่วย (ก่อน VAT)');
+    expect(headings([row(1, 'TILE', 'แผ่น'), row(2, 'PLAIN', 'แผ่น'), row(3, 'ADJUSTMENT', null)])).toContain('ราคา/แผ่น (ก่อน VAT)');
+  });
+});

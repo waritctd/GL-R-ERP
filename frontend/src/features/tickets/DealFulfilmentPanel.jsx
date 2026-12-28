@@ -775,7 +775,7 @@ export const DealFulfilmentPanel = forwardRef(function DealFulfilmentPanel({
             but it can never be deleted. */}
         {prePortal ? (
           <DialogCallout tone="info" testId="ir-pre-portal-note">
-            งานนี้เดินมาก่อนใช้ระบบ ออกใบขอซื้อได้โดยไม่ต้องยืนยันคำสั่งซื้อหรือรับมัดจำในระบบก่อน
+            งานนี้เดินมาก่อนใช้ระบบ ออกใบขอซื้อได้โดยไม่ต้องยืนยันคำสั่งซื้อหรือรับมัดจำในระบบก่อน แต่ต้องมีใบเสนอราคาที่อนุมัติแล้ว
           </DialogCallout>
         ) : null}
         <DialogCallout tone="warn" testId="ir-confirm-warning">
