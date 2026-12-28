@@ -2606,15 +2606,6 @@ public class TicketRepository {
         String quotationAmount = inclVat
             ? "q.total_amount + ROUND(q.total_amount * CASE WHEN q.document_language = 'EN' THEN 0 ELSE " + THAI_VAT_RATE + " END, 2)"
             : "q.total_amount";
-        // #160: a job ordered before the portal had each quotation revision ordered and invoiced on its own, so the one
-        // confirmed quotation can be less than what was invoiced. There the larger of the two is owed. A voided invoice
-        // leaves its round not INVOICED with no total. Only the answered branch below: with no confirmed quotation,
-        // imported invoices must not become debt.
-        String answeredAmount = !inclVat ? quotationAmount
-            : "CASE WHEN (SELECT pt.pre_portal FROM sales.ticket pt WHERE pt.ticket_id = q.ticket_id)"
-                + " THEN GREATEST(" + quotationAmount + ", (SELECT SUM(pr.invoice_total) FROM sales.delivery_request pr"
-                + " WHERE pr.ticket_id = q.ticket_id AND pr.status = 'INVOICED'))"
-                + " ELSE " + quotationAmount + " END";
         String itemsSum = "COALESCE(SUM(COALESCE(ti.approved_price, 0) * ti.qty), 0)";
         String itemsAmount = inclVat
             ? "(SELECT " + itemsSum + " + ROUND(" + itemsSum + " * " + THAI_VAT_RATE + ", 2)"
@@ -2623,7 +2614,7 @@ public class TicketRepository {
         return """
             SELECT GREATEST(COALESCE(
                 ISSUED_DOCUMENTS
-                (SELECT ANSWERED_AMOUNT
+                (SELECT QUOTATION_AMOUNT
                    FROM sales.quotation q
                   WHERE q.ticket_id = %1$s AND ANSWERED
                   ORDER BY CASE WHEN q.doc_status = 'ACCEPTED' THEN 0 ELSE 1 END,
@@ -2660,7 +2651,6 @@ public class TicketRepository {
             """.formatted(ticketIdRef)
             .replace("CREDIT_NOTES", netOfCredits ? "- " + creditNotesTotal(ticketIdRef) : "")
             .replace("ISSUED_DOCUMENTS", inclVat ? issuedDocumentsPayable(ticketIdRef) : "")
-            .replace("ANSWERED_AMOUNT", answeredAmount)
             .replace("ANSWERED", ANSWERED_QUOTATION_SQL)
             .replace("QUOTATION_AMOUNT", quotationAmount)
             .replace("ITEMS_AMOUNT", itemsAmount);
