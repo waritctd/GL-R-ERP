@@ -113,6 +113,12 @@ public class AttendanceDailyService {
         return recalculateAll(repository.findPairsForPunchIds(punchIds));
     }
 
+    /** Fills in the days whose scans were waiting for this employee to get their card number. */
+    @Transactional
+    public int recalculateWaitingScans(long employeeId, String badge) {
+        return recalculateAll(repository.findPairsWaitingOn(employeeId, badge));
+    }
+
     /** Applies an HR/CEO attendance correction (see AttendanceCorrectionService#approve) as an authoritative
      * is_manual_override = TRUE row, after the caller has already inserted the corrected punch(es) for pair. The
      * approved times cover every correction ever approved for that day, not just the latest request, so correcting

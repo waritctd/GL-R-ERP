@@ -8782,6 +8782,13 @@ function applyApprovedProfileRequest(request) {
   }
 }
 
+// EmployeeService#requireBadgeFree + EmployeeRepository#findBadgeHolder: a card number (or another employee's code,
+// which a scan also resolves against) can only belong to one person.
+function requireBadgeFree(badge, selfId) {
+  const holder = badge && db.employees.find((item) => item.id !== selfId && (item.badge === badge || item.code === badge));
+  if (holder) fail(`รหัสบัตรสแกนเวลานี้ใช้อยู่แล้วโดย ${holder.nameTh} (${holder.code})`, 409);
+}
+
 function createEmployeeRecord(payload) {
   const id = Math.max(...db.employees.map((employee) => employee.id)) + 1;
   const division = payload.divisionId || 'SAL';
@@ -8797,7 +8804,7 @@ function createEmployeeRecord(payload) {
   return {
     id,
     code: payload.code || `GLR-${1000 + id}`,
-    badge: payload.badge || `BC-${Date.now().toString().slice(-8)}`,
+    badge: payload.badge?.trim() || `BC-${Date.now().toString().slice(-8)}`,
     nameTh: payload.nameTh,
     nameEn: payload.nameEn || payload.nameTh,
     nickName: payload.nickName || '',
@@ -13161,6 +13168,7 @@ export const api = {
     },
     async create(payload) {
       hasRole('hr');
+      requireBadgeFree(payload.badge?.trim(), null);
       const employee = createEmployeeRecord(payload);
       db.employees.unshift(employee);
       return delay({ employee });
@@ -13175,7 +13183,10 @@ export const api = {
     async update(id, payload) {
       hasRole('hr');
       const employee = findEmployee(id);
-      Object.assign(employee, payload);
+      // EmployeeRepository#update: an omitted badge is kept, an emptied one releases the card.
+      const badge = payload.badge?.trim();
+      if (badge && badge !== employee.badge) requireBadgeFree(badge, employee.id);
+      Object.assign(employee, payload, badge === undefined ? {} : { badge: badge || null });
       if (payload.statusId) {
         const status = { ACT: ['ทำงานปกติ', 'success', true], PRB: ['ทดลองงาน', 'warning', true], RSG: ['ลาออก', 'danger', false] }[payload.statusId];
         if (status) {
@@ -17596,7 +17607,9 @@ export const api = {
     },
     async unmapped() {
       hasRole('hr', 'ceo');
-      return delay({ badges: MOCK_UNMAPPED_BADGES });
+      // A badge resolves as soon as an employee holds it (AttendanceSql.RESOLVED_EMPLOYEE_JOIN).
+      return delay({ badges: MOCK_UNMAPPED_BADGES.filter(({ badge_code: code }) => !db.employees.some(
+        (employee) => employee.badge === code || employee.code === code)) });
     },
     async employees() {
       const user = requireSession();

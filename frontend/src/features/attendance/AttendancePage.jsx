@@ -640,7 +640,7 @@ export function AttendancePage({ user, showToast }) {
             <span className="text-sm text-text">
               <strong>มี {unmappedTotal} รายการสแกนที่ยังไม่ระบุพนักงาน</strong>
               {' '}
-              จาก {unmapped.length} บัตร — เวลาทำงานเหล่านี้จะยังไม่ปรากฏในตาราง
+              จาก {unmapped.length} บัตร เวลาทำงานเหล่านี้จะยังไม่ปรากฏในตาราง
             </span>
             <Button variant="secondary" onClick={() => setUnmappedOpen((open) => !open)}>
               {unmappedOpen ? 'ซ่อน' : 'ตรวจสอบและแก้ไข'}
@@ -662,8 +662,7 @@ export function AttendancePage({ user, showToast }) {
                 </li>
               ))}
               <li className="text-2xs text-text-muted">
-                แก้ไขได้โดยตั้งค่ารหัสบัตร (badge_card_no) ของพนักงานให้ตรงกับรหัสข้างต้น
-                ที่หน้าข้อมูลพนักงาน
+                แก้ไขได้โดยใส่เลขนี้ในช่อง &quot;รหัสบัตรสแกนเวลา&quot; ที่หน้าข้อมูลพนักงาน
               </li>
             </ul>
           ) : null}

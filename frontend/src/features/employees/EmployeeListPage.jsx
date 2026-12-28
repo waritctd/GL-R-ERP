@@ -257,7 +257,11 @@ export function EmployeeListPage({ user, employees, onCreateEmployee, loading })
   const hasAnyFilter = [...searchParams.keys()].length > 0;
 
   async function submitCreate(payload) {
-    await onCreateEmployee(payload);
+    try {
+      await onCreateEmployee(payload);
+    } catch {
+      return; // useHrData shows why; the form stays open with what was typed.
+    }
     setCreating(false);
   }
 

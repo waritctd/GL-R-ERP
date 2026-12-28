@@ -162,7 +162,8 @@ export function AttendanceTeamPhone(props) {
       {unmapped.length > 0 ? (
         <PhoneCallout tone="warn" icon="triangleAlert">
           <b>มี {unmappedTotal} รายการสแกนที่ยังไม่ระบุพนักงาน</b>
-          <br />จาก {unmapped.length} บัตร — จะยังไม่ปรากฏในตาราง แก้ได้โดยตั้งรหัสบัตรที่หน้าข้อมูลพนักงาน
+          <br />จาก {unmapped.length} บัตร เวลาทำงานเหล่านี้จะยังไม่ปรากฏในตาราง
+          <br />แก้ไขได้โดยใส่เลขนี้ในช่อง &quot;รหัสบัตรสแกนเวลา&quot; ที่หน้าข้อมูลพนักงาน
           <Button type="button" variant="text" className="mt-1.5 block text-md" aria-expanded={unmappedOpen} onClick={onToggleUnmapped}>
             {unmappedOpen ? 'ซ่อน' : 'ตรวจสอบและแก้ไข'}
           </Button>
