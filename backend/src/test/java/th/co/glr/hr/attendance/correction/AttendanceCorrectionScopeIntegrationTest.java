@@ -5,6 +5,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
 
 import java.time.LocalDate;
+import java.time.LocalTime;
+import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.HashMap;
 import java.util.Map;
@@ -34,6 +36,7 @@ class AttendanceCorrectionScopeIntegrationTest extends AbstractPostgresIntegrati
 
     private AttendanceCorrectionService service;
     private AttendanceCorrectionRepository repository;
+    private AttendanceDailyService dailyService;
 
     private long salesDivision;
     private long salesManager;
@@ -45,7 +48,7 @@ class AttendanceCorrectionScopeIntegrationTest extends AbstractPostgresIntegrati
         repository = new AttendanceCorrectionRepository(jdbc);
         AppProperties properties = new AppProperties();
         AttendanceDailyRepository dailyRepository = new AttendanceDailyRepository(jdbc);
-        AttendanceDailyService dailyService = new AttendanceDailyService(
+        dailyService = new AttendanceDailyService(
             dailyRepository,
             new AttendanceDailyCalculator(),
             new CompanyWideWorkScheduleResolver(properties),
@@ -104,7 +107,65 @@ class AttendanceCorrectionScopeIntegrationTest extends AbstractPostgresIntegrati
         assertThat(punchCount).isEqualTo(1);
     }
 
+    /** The approved time is the actual time, later or earlier than the scan, on the side it names only, and it
+     * outlives a later recalculation of the day. */
+    @Test
+    void anApprovedTimeBeatsTheScanOnItsOwnSideAndSurvivesRecalculation() {
+        insertScan(salesStaff, "08:00");
+        insertScan(salesStaff, "18:00");
+
+        service.approve(submitAsAndReturnId(salesStaff), null, ceo(ceoEmployee)); // check in 08:20, after the scan
+        assertThat(dayOf(salesStaff)).isEqualTo("08:20 18:00");
+
+        approve(AttendanceCorrectionType.CHECK_OUT, null, "16:00"); // before the scan; keeps the corrected check in
+        dailyService.recalculateAllHistory();
+        dailyService.recalculateRange(WORK_DATE, WORK_DATE, null);
+
+        assertThat(dayOf(salesStaff)).isEqualTo("08:20 16:00");
+        assertThat(jdbc.queryForObject("SELECT total_minutes FROM hr.attendance_daily WHERE employee_id = :id",
+            Map.of("id", salesStaff), Integer.class)).isEqualTo(460);
+
+        // A later request may repeat an approved time.
+        approve(AttendanceCorrectionType.BOTH, "08:20", "17:00");
+        assertThat(dayOf(salesStaff)).isEqualTo("08:20 17:00");
+
+        // A check in after the standing check out is refused, and nothing of it is kept.
+        long requestId = submit(AttendanceCorrectionType.CHECK_IN, "17:30", null);
+        assertThatThrownBy(() -> service.approve(requestId, null, ceo(ceoEmployee)))
+            .isInstanceOf(ApiException.class)
+            .extracting(exception -> ((ApiException) exception).getStatus())
+            .isEqualTo(HttpStatus.CONFLICT);
+    }
+
     // --- helpers ------------------------------------------------------------
+
+    private void approve(AttendanceCorrectionType type, String checkIn, String checkOut) {
+        service.approve(submit(type, checkIn, checkOut), null, ceo(ceoEmployee));
+    }
+
+    private long submit(AttendanceCorrectionType type, String checkIn, String checkOut) {
+        return service.submit(new SubmitAttendanceCorrectionRequest(
+            WORK_DATE, type, at(checkIn), at(checkOut), "ลืมสแกนนิ้ว"), employee(salesStaff)).id();
+    }
+
+    private OffsetDateTime at(String time) {
+        return time == null ? null : WORK_DATE.atTime(LocalTime.parse(time)).atOffset(BANGKOK_OFFSET);
+    }
+
+    private void insertScan(long employeeId, String time) {
+        jdbc.update("""
+            INSERT INTO hr.attendance_punch (site_code, employee_id, badge_code, punch_time, work_date)
+            VALUES ('SHOWROOM', :employeeId, 'S001', :punchTime, :workDate)
+            """, Map.of("employeeId", employeeId, "punchTime", at(time), "workDate", WORK_DATE));
+    }
+
+    private String dayOf(long employeeId) {
+        return jdbc.queryForObject("""
+            SELECT to_char(check_in AT TIME ZONE 'Asia/Bangkok', 'HH24:MI') || ' '
+                || to_char(check_out AT TIME ZONE 'Asia/Bangkok', 'HH24:MI')
+              FROM hr.attendance_daily WHERE employee_id = :employeeId AND work_date = :workDate
+            """, Map.of("employeeId", employeeId, "workDate", WORK_DATE), String.class);
+    }
 
     private long submitAsAndReturnId(long employeeId) {
         return submitAsAndReturnId(employeeId, WORK_DATE);
