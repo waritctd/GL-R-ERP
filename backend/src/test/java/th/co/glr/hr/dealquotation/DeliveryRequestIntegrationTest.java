@@ -511,6 +511,24 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         });
     }
 
+    /** #160 raises what a pre-portal job owes to its invoice sum; the invoice cap must not follow it. */
+    @Test
+    void aPrePortalJobInvoicedAboveItsQuotation_keepsTheCapAtTheQuotation() throws Exception {
+        long ticketId = confirmedDeal();
+        jdbc.update("UPDATE sales.quotation SET total_amount = 1000 WHERE ticket_id = :t", Map.of("t", ticketId));
+        jdbc.update("UPDATE sales.ticket SET pre_portal = TRUE WHERE ticket_id = :t", Map.of("t", ticketId));
+        UserPrincipal issuer = issuer("issuer-floor@glr.co.th");
+        long rid = rounds.createDraft(ticketId, null, salesActor).id();
+        rounds.send(picked(rid), null, salesActor);
+        rounds.forward(rid, warehouse);
+        invoice(rid, "IV2611-0601", "1070.00", issuer);
+        jdbc.update("UPDATE sales.quotation SET total_amount = 500 WHERE ticket_id = :t", Map.of("t", ticketId));
+        assertThat(new TicketRepository(jdbc).payableAmount(ticketId)).isEqualByComparingTo("1070");
+
+        assertThat(refusal(() -> rounds.editInvoiceTotal(rid, total("1000.00"), issuer), HttpStatus.BAD_REQUEST).getMessage())
+            .contains("เกินมูลค่างาน");
+    }
+
     private static DeliveryRequestDtos.InvoiceTotalRequest total(String baht) {
         return new DeliveryRequestDtos.InvoiceTotalRequest(new BigDecimal(baht), "พิมพ์ยอดผิด");
     }

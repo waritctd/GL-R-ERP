@@ -5740,18 +5740,19 @@ function moneyValue(value) {
 function payableAmount(ticket) {
   const credited = mockCreditNotes.filter((n) => n.ticketId === Number(ticket.id) && n.status === 'ISSUED')
     .reduce((sum, n) => sum + Number(n.totalAmount), 0);
-  return Math.max(0, prePortalFloor(ticket, documentAmount(ticket)) - credited);
+  // The mock's payable is before VAT, the invoice totals include it.
+  return Math.max(0, prePortalFloor(ticket, documentAmount(ticket), 1.07) - credited);
 }
 
 // TicketRepository#payableAmountSelect (#160): a job from before the portal with a confirmed quotation owes at least
 // what its tax invoices add up to.
-function prePortalFloor(ticket, amount) {
+function prePortalFloor(ticket, amount, invoiceVat = 1) {
   const quotations = ticket.quotations ?? (ticket.quotation ? [ticket.quotation] : []);
   const answered = ticket.orderConfirmedQuotationId != null || quotations.some((q) => q.docStatus === 'ACCEPTED');
   if (!ticket.prePortal || !answered) return amount;
   const invoiced = mockDeliveryRequests.filter((r) => r.ticketId === ticket.id && r.status === 'INVOICED')
     .reduce((sum, r) => sum + Number(r.invoice.total || 0), 0);
-  return moneyValue(Math.max(amount, invoiced));
+  return moneyValue(Math.max(amount, invoiced / invoiceVat));
 }
 
 function documentAmount(ticket) {

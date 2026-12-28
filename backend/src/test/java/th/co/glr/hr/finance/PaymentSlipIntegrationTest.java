@@ -185,10 +185,15 @@ class PaymentSlipIntegrationTest extends FinanceDealTestBase {
         assertThat(tickets.payableAmount(deal)).isEqualByComparingTo("160500");
         assertThat(tickets.payableAmountExVat(deal)).isEqualByComparingTo("100000");
 
+        // nor does a whole-order remaining invoice made from the confirmed quotation lower it
+        issuedRemainingInvoice(deal, "1000");
+        assertThat(tickets.payableAmount(deal)).isEqualByComparingTo("160500");
+
         // a voided invoice no longer counts
         new th.co.glr.hr.deliveryrequest.DeliveryRequestRepository(jdbc).clearInvoice(jdbc.queryForObject(
             "SELECT delivery_request_id FROM sales.delivery_request WHERE invoice_number = 'IVT-P2'",
             java.util.Map.of(), Long.class));
+        sql("DELETE FROM sales.remaining_invoice WHERE ticket_id = :id", deal);
         assertThat(tickets.payableAmount(deal)).isEqualByComparingTo("107000");
     }
 
@@ -197,6 +202,8 @@ class PaymentSlipIntegrationTest extends FinanceDealTestBase {
         long portalDeal = createS15Deal("DEPOSIT_PAID");
         invoicedRound(portalDeal, 1, "IVT-N1", "160500");
         assertThat(tickets.payableAmount(portalDeal)).isEqualByComparingTo("107000");
+        issuedRemainingInvoice(portalDeal, "1000");
+        assertThat(tickets.payableAmount(portalDeal)).isEqualByComparingTo("1000");
 
         long imported = createTicket("PROCUREMENT");
         sql("UPDATE sales.ticket SET pre_portal = TRUE WHERE ticket_id = :id", imported);
@@ -204,6 +211,14 @@ class PaymentSlipIntegrationTest extends FinanceDealTestBase {
         assertThat(tickets.payableAmount(imported)).isEqualByComparingTo("0");
         tickets.createQuotation(imported, "QT-I-" + imported, salesRepId, new BigDecimal("100000.00")); // issued, never confirmed
         assertThat(tickets.payableAmount(imported)).isEqualByComparingTo("107000");
+    }
+
+    private void issuedRemainingInvoice(long deal, String grandTotal) {
+        jdbc.update("""
+            INSERT INTO sales.remaining_invoice (ticket_id, base_number, doc_number, status, issued_at, grand_total)
+            VALUES (:t, :n, :n, 'ISSUED', now(), :total)
+            """, new org.springframework.jdbc.core.namedparam.MapSqlParameterSource().addValue("t", deal)
+            .addValue("n", "RIT-" + deal).addValue("total", new BigDecimal(grandTotal)));
     }
 
     private void invoicedRound(long deal, int roundNo, String invoiceNumber, String total) {
