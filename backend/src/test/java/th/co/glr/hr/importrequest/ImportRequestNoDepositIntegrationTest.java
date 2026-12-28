@@ -89,6 +89,18 @@ class ImportRequestNoDepositIntegrationTest extends AbstractPostgresIntegrationT
         assertThat(service.list(ticketId, owner)).isNotEmpty();
     }
 
+    /** An old deal's order is confirmed as NOT_REQUIRED by its first request, so it is never shown waiting. */
+    @Test
+    void prePortalDealWithoutAConfirmedOrder_isNotShownAsWaitingForADeposit() {
+        long ticketId = dealWithOneLine("PRE-CARD", "REQUIRED", null);
+        assertThat(ticketService.getIrBeforeDeposit(ticketId, owner).blocked()).isTrue();
+
+        jdbc.update("UPDATE sales.ticket SET pre_portal = TRUE WHERE ticket_id = :t", Map.of("t", ticketId));
+
+        assertThat(ticketService.getIrBeforeDeposit(ticketId, owner).blocked()).isFalse();
+        assertRefused(HttpStatus.CONFLICT, () -> ticketService.requestIrBeforeDeposit(ticketId, "ขอไว้ก่อน", owner));
+    }
+
     /** The CEO alone opens the way, for that deal only, and the deposit stays owed. */
     @Test
     void ceoApproval_opensTheImportRequest_andChangesNoMoneyData() {
