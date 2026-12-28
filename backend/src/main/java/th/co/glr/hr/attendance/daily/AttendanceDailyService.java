@@ -114,6 +114,11 @@ public class AttendanceDailyService {
     }
 
     /** Fills in the days whose scans were waiting for this employee to get their card number. */
+    /** Writes the holder onto the card's unstamped scans, as ingest does for a card already on file. */
+    public void keepWaitingScans(long employeeId, String badge) {
+        repository.stampWaitingScans(employeeId, badge);
+    }
+
     @Transactional
     public int recalculateWaitingScans(long employeeId, String badge) {
         return recalculateAll(repository.findPairsWaitingOn(employeeId, badge));

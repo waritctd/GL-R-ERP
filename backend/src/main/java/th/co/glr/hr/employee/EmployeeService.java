@@ -126,6 +126,11 @@ public class EmployeeService {
         if (newBadge) {
             requireBadgeFree(badge, id);
         }
+        // Before the old card leaves this person: scans still unstamped would follow its next holder.
+        String oldBadge = before == null ? "" : trimmed(before.badge());
+        if (request.badge() != null && !oldBadge.isEmpty() && !oldBadge.equals(badge)) {
+            attendanceDaily.keepWaitingScans(id, oldBadge);
+        }
         employees.update(id, request);
         if (newBadge) {
             enterWaitingScans(id, badge);
