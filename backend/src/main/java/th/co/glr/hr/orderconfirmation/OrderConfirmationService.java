@@ -205,7 +205,7 @@ public class OrderConfirmationService {
                                                 UserPrincipal actor) {
         if (confirmed.partyId() != null) {
             dealQuotations.markPartyAwarded(confirmed.partyId());
-            dealQuotations.makeAwardedPartyHeadline(confirmed.partyId());
+            dealQuotations.makeAwardedPartyHeadline(confirmed.partyId(), confirmed.id(), actor.id(), actor.name());
         }
         for (th.co.glr.hr.dealquotation.DealQuotationRepository.CancelledQuotation cancelled
                 : dealQuotations.cancelOtherOpenDirectQuotations(confirmed.ticketId(), confirmed.id())) {

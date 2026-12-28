@@ -2141,7 +2141,7 @@ public class DealQuotationService {
         // V204: the confirmed quotation's party has won, whichever path confirmed it.
         if (fresh.partyId() != null) {
             quotations.markPartyAwarded(fresh.partyId());
-            quotations.makeAwardedPartyHeadline(fresh.partyId());
+            quotations.makeAwardedPartyHeadline(fresh.partyId(), quotationId, actor.id(), actor.name());
         }
         // The agreed order is this quotation: the deal's other open direct quotations can never be submitted or approved now
         // (see requireNoOtherDirectQuotationAfterConfirm), so cancel them rather than strand them.
@@ -2210,7 +2210,9 @@ public class DealQuotationService {
      * {@code quotation_issued -> draft}, {@code payment_status} NULL, {@code sales_stage} back to the {@code from} of
      * the earliest automatic stage move after the promotion (unchanged if none), {@code stage_updated_at} to the time of
      * the last earlier stage move (best effort: left alone if there was none), fulfilment NULL if it was FROM_STOCK;
-     * the party AWARDED goes back to the status and not-awarded reason it had before (V225; QUOTED if none was remembered); the confirmation's events are DELETED (promotion, CUSTOMER_CONFIRMED,
+     * the party AWARDED goes back to the status and not-awarded reason it had before (V225; QUOTED if none was remembered);
+     * the job's customer, contact, title and headline party go back to what the confirmation overwrote (read from its EDITED
+     * event, {@code DealQuotationRepository#restoreAwardedPartyHeadline}; a confirmation made before that record keeps them); the confirmation's events are DELETED (promotion, CUSTOMER_CONFIRMED,
      * its automatic stage moves, its system POLICY_CHANGED: SQL readers treat the promotion event's existence as
      * "order confirmed"; the auto-cancel CANCELLED events stay); ONE {@code ORDER_CONFIRMATION_UNDONE} event records
      * who had confirmed and when, the reason, and a deleted draft deposit notice. NO notification of any kind.
@@ -2283,10 +2285,12 @@ public class DealQuotationService {
         return promotionResult(ticketId, quotationId);
     }
 
-    private record Reverted(int draftNotices, List<Integer> removedRounds, boolean prePortal, BigDecimal prePortalDeposit) {}
+    private record Reverted(int draftNotices, List<Integer> removedRounds, boolean prePortal, BigDecimal prePortalDeposit,
+                            String restoredCustomer) {}
 
     private static String deletedNote(Reverted r) {
-        return (r.draftNotices() > 0 ? " · ลบใบแจ้งรับมัดจำฉบับร่างแล้ว" : "")
+        return (r.restoredCustomer() == null ? "" : " · คืนลูกค้าของงานเป็น " + r.restoredCustomer())
+            + (r.draftNotices() > 0 ? " · ลบใบแจ้งรับมัดจำฉบับร่างแล้ว" : "")
             + (r.removedRounds().isEmpty() ? "" : " · ลบคำขอส่งของครั้งที่ "
                 + r.removedRounds().stream().map(String::valueOf).collect(java.util.stream.Collectors.joining(", ")) + " (ไฟล์ยังอยู่ในงาน)")
             + (r.prePortal() ? " · ยกเลิกการตั้งเป็นงานที่เดินมาก่อนใช้ระบบ"
@@ -2336,8 +2340,10 @@ public class DealQuotationService {
         if (quotation.partyId() != null) {
             quotations.restorePartyBeforeAward(quotation.partyId());
         }
+        String restoredCustomer = quotations
+            .restoreAwardedPartyHeadline(ticketId, quotation.id(), promotion.eventId()).orElse(null);
         tickets.deleteConfirmationEvents(ticketId, promotion.eventId(), quotation.number());
-        return new Reverted(draftNotices, removedRounds, prePortal, prePortalDeposit);
+        return new Reverted(draftNotices, removedRounds, prePortal, prePortalDeposit, restoredCustomer);
     }
 
     /** The confirm/undo lock pair (advisory, then ticket row), for the bid-result undo. */

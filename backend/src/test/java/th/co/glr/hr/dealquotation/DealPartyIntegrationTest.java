@@ -9,6 +9,8 @@ import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.http.HttpStatus;
 import th.co.glr.hr.auth.UserPrincipal;
 import th.co.glr.hr.customer.ContactRepository;
@@ -423,20 +425,74 @@ class DealPartyIntegrationTest extends AbstractDealDirectQuotationIntegrationTes
         assertThat(partyService.list(ticketId, salesManagerActor)).hasSize(2);
     }
 
-    /** Confirming the order from a SECOND buyer's quotation (not through the bid outcome) moves the headline and bill-to to it. */
-    @Test
-    void confirmOrderFromAnotherBuyersQuotation_movesHeadlineAndBillToToThatBuyer() {
+    /** #162: confirming from ANY other party's quotation moves the headline and the job's customer to it; the undo puts them back. */
+    @ParameterizedTest
+    @ValueSource(strings = {"BUYER", "DESIGNER", "OWNER"})
+    void confirmOrderFromAnotherPartysQuotation_movesCustomerToThatParty_andUndoPutsItBack(String role) {
         long ticketId = deal(salesActor);
-        CustomerDto contractorB = contractor("บจก.ผู้รับเหมา ชนะ");
-        DealPartyDto partyB = partyService.add(ticketId, new AddPartyRequest(contractorB.id(), "BUYER", null), salesActor);
+        titleAsCustomer(ticketId);
+        CustomerDto winner = contractor("บจก.ผู้ชนะ ตัวอย่าง");
+        DealPartyDto party = partyService.add(ticketId, new AddPartyRequest(winner.id(), role, null), salesActor);
         approved(ticketId, draft().withRecipientType("BUYER"), salesActor);
-        var quotationB = approved(ticketId, draft().withPartyId(partyB.id()), salesActor);
+        var quotation = approved(ticketId, draft().withPartyId(party.id()), salesActor);
+        var before = heading(ticketId);
 
-        quotationService.confirmOrderFromDirectQuotation(quotationB.id(), salesActor);
+        quotationService.confirmOrderFromDirectQuotation(quotation.id(), salesActor);
 
-        assertThat(partyService.list(ticketId, salesActor)).filteredOn(DealPartyDto::headline).singleElement()
-            .satisfies(p -> assertThat(p.id()).isEqualTo(partyB.id()));
-        assertThat(summary(ticketId).customerId()).isEqualTo(contractorB.id());
+        assertThat(heading(ticketId)).containsEntry("customer_id", winner.id()).containsEntry("customer_name", winner.name())
+            .containsEntry("title", winner.name()).containsEntry("headline", party.id()).containsEntry("contact_id", null);
+        assertThat(eventMessages(ticketId)).anyMatch(m -> m.startsWith("เปลี่ยนลูกค้าของงานจาก") && m.contains(winner.name()));
+
+        quotationService.undoOrderConfirmation(quotation.id(), null, null, salesActor);
+
+        assertThat(heading(ticketId)).isEqualTo(before);
+        assertThat(eventMessages(ticketId)).anyMatch(m -> m.contains("คืนลูกค้าของงานเป็น " + before.get("customer_name")));
+
+        // A confirmation made before the record existed has nothing to put back: the customer stays.
+        quotationService.confirmOrderFromDirectQuotation(quotation.id(), salesActor);
+        jdbc.update("DELETE FROM sales.ticket_event WHERE ticket_id = :id AND item_snapshot IS NOT NULL AND kind = 'EDITED'",
+            Map.of("id", ticketId));
+        quotationService.undoOrderConfirmation(quotation.id(), null, null, salesActor);
+        assertThat(heading(ticketId)).containsEntry("customer_id", winner.id());
+    }
+
+    /** A designer's confirmed order makes them the bill-to: a later bid result splits off, it never takes the job over. */
+    @Test
+    void bidOutcomeAfterADesignersConfirmedOrder_splitsTheBuyerOff() {
+        long ticketId = deal(salesActor);
+        long buyer = partyService.list(ticketId, salesActor).get(0).id();
+        CustomerDto designer = contractor("บจก.ผู้ออกแบบ ตัวอย่าง");
+        DealPartyDto party = partyService.add(ticketId, new AddPartyRequest(designer.id(), "DESIGNER", null), salesActor);
+        approved(ticketId, draft().withRecipientType("BUYER"), salesActor);
+        var quotation = approved(ticketId, draft().withPartyId(party.id()), salesActor);
+        quotationService.confirmOrderFromDirectQuotation(quotation.id(), salesActor);
+        // The buyer's quotation is still approved after that confirmation, so the bid result can name them.
+        var result = partyService.recordBidOutcome(ticketId,
+            new BidOutcomeRequest(List.of(buyer), buyer, null, null), salesActor);
+
+        assertThat(result.childTicketIds()).hasSize(1);
+        assertThat(summary(ticketId).customerId()).isEqualTo(designer.id());
+    }
+
+    /** The bid result follows the same title rule, and its undo restores the title. */
+    @Test
+    void bidOutcome_movesATitleThatIsTheCustomersName_keepsAnyOther_andUndoRestoresIt() {
+        long deal = deal(salesActor);
+        titleAsCustomer(deal);
+        CustomerDto contractorB = contractor("บจก.ผู้รับเหมา บี");
+        long b = partyService.add(deal, new AddPartyRequest(contractorB.id(), "BUYER", null), salesActor).id();
+        approved(deal, draft().withPartyId(b), salesActor);
+        var before = heading(deal);
+        BidOutcomeRequest bWins = new BidOutcomeRequest(List.of(b), b, null, null);
+
+        partyService.recordBidOutcome(deal, bWins, salesActor);
+        assertThat(heading(deal)).containsEntry("title", contractorB.name());
+        partyService.undoBidOutcome(deal, null, null, salesActor);
+        assertThat(heading(deal)).isEqualTo(before);
+
+        jdbc.update("UPDATE sales.ticket SET title = 'ชื่องานที่ตั้งเอง' WHERE ticket_id = :id", Map.of("id", deal));
+        partyService.recordBidOutcome(deal, bWins, salesActor);
+        assertThat(heading(deal)).containsEntry("title", "ชื่องานที่ตั้งเอง").containsEntry("customer_id", contractorB.id());
     }
 
     // ── helpers ──────────────────────────────────────────────────────────────────────────────
@@ -447,6 +503,23 @@ class DealPartyIntegrationTest extends AbstractDealDirectQuotationIntegrationTes
 
     private TicketSummaryDto summary(long ticketId) {
         return tickets.findSummaryById(ticketId).orElseThrow();
+    }
+
+    private void titleAsCustomer(long ticketId) {
+        jdbc.update("UPDATE sales.ticket SET title = customer_name WHERE ticket_id = :id", Map.of("id", ticketId));
+    }
+
+    private Map<String, Object> heading(long ticketId) {
+        return jdbc.queryForMap("""
+            SELECT customer_id, customer_name, contact_id, title,
+                   (SELECT p.party_id FROM sales.deal_party p WHERE p.ticket_id = t.ticket_id AND p.is_headline) AS headline
+              FROM sales.ticket t WHERE ticket_id = :id
+            """, Map.of("id", ticketId));
+    }
+
+    private List<String> eventMessages(long ticketId) {
+        return jdbc.queryForList("SELECT message FROM sales.ticket_event WHERE ticket_id = :id AND message IS NOT NULL",
+            Map.of("id", ticketId), String.class);
     }
 
     private List<String> eventKinds(long ticketId) {
