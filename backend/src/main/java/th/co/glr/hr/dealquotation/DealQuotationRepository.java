@@ -2424,6 +2424,7 @@ public class DealQuotationRepository {
                    tk.code AS ticket_code, tk.sales_stage AS deal_stage,
                    CASE WHEN tk.lifecycle = 'CANCELLED' OR tk.status = 'cancelled' THEN 'CANCELLED'
                         WHEN tk.lifecycle = 'CLOSED_LOST' THEN 'LOST' END AS job_closed,
+                   tk.keyed_by,
                    -- V204 deal party: the addressed party's LIVE status/headline and the deal's bidder count,
                    -- so the register can group sibling bids under their project without a second round trip.
                    q.party_id, dp.status AS party_status, dp.is_headline AS party_headline,
@@ -2583,7 +2584,8 @@ public class DealQuotationRepository {
         )
             .withApprovalBasis(rs.getString("approval_basis"), rs.getString("approval_source_numbers"))
             .withDepositKind(rs.getString("deposit_kind"))
-            .withJobClosed(rs.getString("job_closed"));
+            .withJobClosed(rs.getString("job_closed"))
+            .withKeyedById(nullableLong(rs, "keyed_by"));
     }
 
     /**

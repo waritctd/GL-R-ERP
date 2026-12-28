@@ -263,7 +263,10 @@ public final class DealQuotationDtos {
         String depositKind,
         /** The deal's closed state, read live: {@code CANCELLED}, {@code LOST}, or null. Its quotations cannot be
          * created, revised, submitted or approved (DirectQuotationLocks#requireJobNotClosed). */
-        String jobClosed
+        String jobClosed,
+        /** The deal's keyer (whoever typed it in), read live; null when nobody is recorded. The keyer passes every
+         * owner gate (DealOwnership#isOwnerOrKeyer), so the screen needs it to offer what the server allows. */
+        Long keyedById
     ) {
         /** The pre-V278 canonical shape (no {@link #depositKind}): defaults to ORDER. */
         public DealQuotationDto(
@@ -301,7 +304,7 @@ public final class DealQuotationDtos {
                 pricingRequestId, priceModeChangedFromCeo, ceoPriceMode, pricingRequestCode, itemsRemovedFromCeoCount,
                 removedCeoItems, orderedByName, hideProjectName, orderedByPhone, orderedByEmail, recipientType,
                 recipientLabel, ticketCode, dealStage, readOnly, partyId, partyStatus, partyHeadline, dealBuyerCount,
-                approvalBasis, approvalSourceNumbers, "ORDER", null);
+                approvalBasis, approvalSourceNumbers, "ORDER", null, null);
         }
 
         /** This quotation carrying {@code kind} as its {@link #depositKind}. */
@@ -319,7 +322,7 @@ public final class DealQuotationDtos {
                 pricingRequestId, priceModeChangedFromCeo, ceoPriceMode, pricingRequestCode, itemsRemovedFromCeoCount,
                 removedCeoItems, orderedByName, hideProjectName, orderedByPhone, orderedByEmail, recipientType,
                 recipientLabel, ticketCode, dealStage, readOnly, partyId, partyStatus, partyHeadline, dealBuyerCount,
-                approvalBasis, approvalSourceNumbers, kind, jobClosed);
+                approvalBasis, approvalSourceNumbers, kind, jobClosed, keyedById);
         }
 
         /** The pre-V232 canonical shape (no {@link #approvalBasis}): approved by a person. */
@@ -375,7 +378,7 @@ public final class DealQuotationDtos {
                 pricingRequestId, priceModeChangedFromCeo, ceoPriceMode, pricingRequestCode, itemsRemovedFromCeoCount,
                 removedCeoItems, orderedByName, hideProjectName, orderedByPhone, orderedByEmail, recipientType,
                 recipientLabel, ticketCode, dealStage, readOnly, partyId, partyStatus, partyHeadline, dealBuyerCount,
-                basis, sourceNumbers, depositKind, jobClosed);
+                basis, sourceNumbers, depositKind, jobClosed, keyedById);
         }
 
         /** The shape without {@link #ticketCode}/{@link #dealStage}/{@link #readOnly} —
@@ -504,7 +507,27 @@ public final class DealQuotationDtos {
 
         /** The account view -- number, totals and each line's NET price stay; list price, discount and CEO pricing metadata are emptied. */
         public DealQuotationDto withoutPriceInternals() {
-            return new DealQuotationDto(id, number, ticketId, docStatus, revisionNo, parentQuotationId, createdById, createdByName, createdByNameEn, salesRepId, salesRepName, salesRepNameEn, salesRepPhone, submittedAt, approvedById, approvedByName, approvedByNameEn, approvedAt, approvalNote, quotationDate, customerName, customerAddress, customerTaxId, customerPhone, contactId, contactName, contactPhone, contactEmail, projectName, deptCode, unitCode, offerDate, depositPercent, remainderMode, creditDays, validityDays, validityDate, validityMode, validityUntil, customerNotes, null, documentLanguage, subtotalAmount, vatAmount, grandTotal, currency, approverHasSignature, printedByDisplayId, printedByDisplayName, printedByDisplayNameEn, salesRepDisplayId, salesRepDisplayName, salesRepDisplayNameEn, salesRepDisplayPhone, omitContactHonorific, fullPaymentTerm, derivedFromQuotationId, derivedFromQuotationNumber, derivedFromQuotationStatus, items == null ? null : items.stream().map(DealQuotationItemDto::withoutPriceInternals).toList(), createdAt, updatedAt, origin, pricingRequestId, false, null, pricingRequestCode, 0, List.of(), orderedByName, hideProjectName, orderedByPhone, orderedByEmail, recipientType, recipientLabel, ticketCode, dealStage, readOnly, partyId, partyStatus, partyHeadline, dealBuyerCount, approvalBasis, approvalSourceNumbers, depositKind, jobClosed);
+            return new DealQuotationDto(id, number, ticketId, docStatus, revisionNo, parentQuotationId, createdById, createdByName, createdByNameEn, salesRepId, salesRepName, salesRepNameEn, salesRepPhone, submittedAt, approvedById, approvedByName, approvedByNameEn, approvedAt, approvalNote, quotationDate, customerName, customerAddress, customerTaxId, customerPhone, contactId, contactName, contactPhone, contactEmail, projectName, deptCode, unitCode, offerDate, depositPercent, remainderMode, creditDays, validityDays, validityDate, validityMode, validityUntil, customerNotes, null, documentLanguage, subtotalAmount, vatAmount, grandTotal, currency, approverHasSignature, printedByDisplayId, printedByDisplayName, printedByDisplayNameEn, salesRepDisplayId, salesRepDisplayName, salesRepDisplayNameEn, salesRepDisplayPhone, omitContactHonorific, fullPaymentTerm, derivedFromQuotationId, derivedFromQuotationNumber, derivedFromQuotationStatus, items == null ? null : items.stream().map(DealQuotationItemDto::withoutPriceInternals).toList(), createdAt, updatedAt, origin, pricingRequestId, false, null, pricingRequestCode, 0, List.of(), orderedByName, hideProjectName, orderedByPhone, orderedByEmail, recipientType, recipientLabel, ticketCode, dealStage, readOnly, partyId, partyStatus, partyHeadline, dealBuyerCount, approvalBasis, approvalSourceNumbers, depositKind, jobClosed, keyedById);
+        }
+
+        /** This DTO carrying {@code value} as its {@link #keyedById}. */
+        public DealQuotationDto withKeyedById(Long value) {
+            return new DealQuotationDto(id, number, ticketId, docStatus, revisionNo, parentQuotationId,
+                createdById, createdByName, createdByNameEn, salesRepId, salesRepName, salesRepNameEn,
+                salesRepPhone, submittedAt, approvedById, approvedByName, approvedByNameEn, approvedAt,
+                approvalNote, quotationDate, customerName, customerAddress, customerTaxId, customerPhone,
+                contactId, contactName, contactPhone, contactEmail, projectName, deptCode, unitCode, offerDate,
+                depositPercent, remainderMode, creditDays, validityDays, validityDate, validityMode,
+                validityUntil, customerNotes, priceMode, documentLanguage, subtotalAmount, vatAmount,
+                grandTotal, currency, approverHasSignature, printedByDisplayId, printedByDisplayName,
+                printedByDisplayNameEn, salesRepDisplayId, salesRepDisplayName, salesRepDisplayNameEn,
+                salesRepDisplayPhone, omitContactHonorific, fullPaymentTerm, derivedFromQuotationId,
+                derivedFromQuotationNumber, derivedFromQuotationStatus, items, createdAt, updatedAt, origin,
+                pricingRequestId, priceModeChangedFromCeo, ceoPriceMode, pricingRequestCode,
+                itemsRemovedFromCeoCount, removedCeoItems, orderedByName, hideProjectName,
+                orderedByPhone, orderedByEmail, recipientType, recipientLabel, ticketCode, dealStage, readOnly,
+                partyId, partyStatus, partyHeadline, dealBuyerCount, approvalBasis, approvalSourceNumbers,
+                depositKind, jobClosed, value);
         }
 
         /** This DTO carrying {@code value} as its {@link #jobClosed}. */
@@ -522,7 +545,7 @@ public final class DealQuotationDtos {
                 derivedFromQuotationNumber, derivedFromQuotationStatus, items, createdAt, updatedAt, origin,
                 pricingRequestId, priceModeChangedFromCeo, ceoPriceMode, pricingRequestCode,
                 itemsRemovedFromCeoCount, removedCeoItems, orderedByName, hideProjectName,
-                orderedByPhone, orderedByEmail, recipientType, recipientLabel, ticketCode, dealStage, readOnly, partyId, partyStatus, partyHeadline, dealBuyerCount, approvalBasis, approvalSourceNumbers, depositKind, value);
+                orderedByPhone, orderedByEmail, recipientType, recipientLabel, ticketCode, dealStage, readOnly, partyId, partyStatus, partyHeadline, dealBuyerCount, approvalBasis, approvalSourceNumbers, depositKind, value, keyedById);
         }
 
         /** This DTO carrying #removedCeoItems — same device as DealQuotationItemDto#withCeoComparison (appended field
@@ -541,7 +564,7 @@ public final class DealQuotationDtos {
                 derivedFromQuotationNumber, derivedFromQuotationStatus, items, createdAt, updatedAt, origin,
                 pricingRequestId, priceModeChangedFromCeo, ceoPriceMode, pricingRequestCode,
                 itemsRemovedFromCeoCount, removedItems, orderedByName, hideProjectName,
-                orderedByPhone, orderedByEmail, recipientType, recipientLabel, ticketCode, dealStage, readOnly, partyId, partyStatus, partyHeadline, dealBuyerCount, approvalBasis, approvalSourceNumbers, depositKind, jobClosed);
+                orderedByPhone, orderedByEmail, recipientType, recipientLabel, ticketCode, dealStage, readOnly, partyId, partyStatus, partyHeadline, dealBuyerCount, approvalBasis, approvalSourceNumbers, depositKind, jobClosed, keyedById);
         }
 
         /** This DTO carrying value as its #orderedByName — same appended-field device as #withRemovedCeoItems, added
@@ -561,7 +584,7 @@ public final class DealQuotationDtos {
                 derivedFromQuotationNumber, derivedFromQuotationStatus, items, createdAt, updatedAt, origin,
                 pricingRequestId, priceModeChangedFromCeo, ceoPriceMode, pricingRequestCode,
                 itemsRemovedFromCeoCount, removedCeoItems, value, hideProjectName,
-                orderedByPhone, orderedByEmail, recipientType, recipientLabel, ticketCode, dealStage, readOnly, partyId, partyStatus, partyHeadline, dealBuyerCount, approvalBasis, approvalSourceNumbers, depositKind, jobClosed);
+                orderedByPhone, orderedByEmail, recipientType, recipientLabel, ticketCode, dealStage, readOnly, partyId, partyStatus, partyHeadline, dealBuyerCount, approvalBasis, approvalSourceNumbers, depositKind, jobClosed, keyedById);
         }
 
         /** This DTO carrying {@code value} as its {@link #hideProjectName} — the same
@@ -583,7 +606,7 @@ public final class DealQuotationDtos {
                 derivedFromQuotationNumber, derivedFromQuotationStatus, items, createdAt, updatedAt, origin,
                 pricingRequestId, priceModeChangedFromCeo, ceoPriceMode, pricingRequestCode,
                 itemsRemovedFromCeoCount, removedCeoItems, orderedByName, value,
-                orderedByPhone, orderedByEmail, recipientType, recipientLabel, ticketCode, dealStage, readOnly, partyId, partyStatus, partyHeadline, dealBuyerCount, approvalBasis, approvalSourceNumbers, depositKind, jobClosed);
+                orderedByPhone, orderedByEmail, recipientType, recipientLabel, ticketCode, dealStage, readOnly, partyId, partyStatus, partyHeadline, dealBuyerCount, approvalBasis, approvalSourceNumbers, depositKind, jobClosed, keyedById);
         }
 
         /** The shape without {@link #itemsRemovedFromCeoCount} — kept so every existing

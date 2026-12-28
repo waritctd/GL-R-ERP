@@ -91,6 +91,9 @@ class DealOwnerKeyerHttpIntegrationTest extends AbstractDealQuotationSlice2Integ
         assertThat(edit.getResponse().getStatus()).as(body(edit)).isEqualTo(200);
         assertThat(submit.getResponse().getStatus()).as(body(submit)).isEqualTo(200);
         assertThat(quotationListIds(salesActor)).contains(quotationId);
+        // The screen offers edit/revise from these two, so the DTO must name the keyer beside the owner.
+        String quotation = body(send(salesActor, get("/api/deal-quotations/" + quotationId), null));
+        assertThat(quotation).contains("\"keyedById\":" + salesActor.id());
     }
 
     /** Scenario 6: neither owner nor keyer -> not listed, 403 on GET, quotation create, and stage move. */

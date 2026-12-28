@@ -10333,6 +10333,8 @@ function buildDealQuotationDto(row) {
     ticketCode: dealTicket?.code ?? null,
     dealStage: dealTicket?.salesStage ?? null,
     jobClosed: mockJobClosed(dealTicket),
+    // Mirrors DealQuotationDto#keyedById, read live from the job.
+    keyedById: dealTicket?.keyedById ?? null,
     readOnly: false,
     origin,
     pricingRequestId: origin === 'PRICING_REQUEST' ? (row.pricingRequestId ?? null) : null,
