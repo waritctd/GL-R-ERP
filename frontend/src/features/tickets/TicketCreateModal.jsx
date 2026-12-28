@@ -339,6 +339,12 @@ export function TicketCreateModal({ user, onClose, onSubmit, initialStartStage =
         ) : null}
         {(ownerOptionsQuery.data ?? []).map((o) => <option key={o.id} value={String(o.id)}>{o.name}</option>)}
       </select>
+      {ownerOptionsQuery.isError ? (
+        <p role="alert" className="m-0 flex flex-wrap items-center gap-2 text-xs text-danger-dark">
+          โหลดรายชื่อเซลล์ไม่ได้
+          <Button type="button" variant="text" className="min-h-11 px-0 text-xs" onClick={() => ownerOptionsQuery.refetch()}>ลองใหม่</Button>
+        </p>
+      ) : null}
     </div>
   );
 
@@ -496,7 +502,11 @@ export function TicketCreateModal({ user, onClose, onSubmit, initialStartStage =
             disabled: option.value !== 'LEAD_APPROACH' && !['sales', 'sales_manager', 'ceo'].includes(user?.role),
           }))}
           value={startStage}
-          onChange={setStartStage}
+          onChange={(value) => {
+            // An owner picked for someone else is still sent after leaving สั่งซื้อแล้ว, so it stays on screen.
+            if (value !== 'PROCUREMENT' && effectiveOwnerId !== String(user?.id ?? '')) setDetailsOpen(true);
+            setStartStage(value);
+          }}
         />
         {startStage === 'PROCUREMENT' ? (
           <PhoneCallout tone="info" icon="info">{START_OPTIONS.find((option) => option.value === startStage).note}</PhoneCallout>

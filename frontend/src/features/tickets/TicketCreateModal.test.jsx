@@ -107,6 +107,19 @@ describe('TicketCreateModal — the drawn short form (m-create)', () => {
     expect(onSubmit.mock.calls[0][0]).toMatchObject({ startStage: 'PROCUREMENT', preDeposit: 0, ownerEmployeeId: 9 });
   });
 
+  it('keeps another owner on screen after leaving สั่งซื้อแล้ว, and says when the list cannot load', async () => {
+    api.dealQuotations.displayNameOptions.mockRejectedValueOnce(new Error('down'));
+    renderModal();
+
+    fireEvent.click(screen.getByRole('radio', { name: /สั่งซื้อแล้ว/ }));
+    fireEvent.click(await screen.findByRole('button', { name: 'ลองใหม่' }));
+    await screen.findByRole('option', { name: 'คุณวิมล ขายเก่ง' });
+    fireEvent.change(screen.getByLabelText(/เจ้าของงาน/), { target: { value: '9' } });
+    fireEvent.click(screen.getByRole('radio', { name: /S1|เสนอสินค้า/ }));
+
+    expect(screen.getByLabelText(/เจ้าของงาน/).value).toBe('9');
+  });
+
   it('refuses a deal with no channel (owner rule 2026-09-30, kept in fix round 1)', async () => {
     const onSubmit = vi.fn();
     renderModal({ onSubmit });
