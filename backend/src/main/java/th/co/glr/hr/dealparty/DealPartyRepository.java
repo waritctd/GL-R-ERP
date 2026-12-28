@@ -166,12 +166,13 @@ public class DealPartyRepository {
 
     // ── ticket writes a bid outcome needs ───────────────────────────────────────────────────
 
-    /** The winner becomes the deal's bill-to: customer, contact AND title (a quotation-first deal is titled after its customer). */
+    /** The winner becomes the deal's bill-to: customer and contact, and the title only when it was the old customer's name
+     * (a quotation-first deal is titled after its customer; a title somebody wrote stays). */
     public int setBillTo(long ticketId, long customerId, String customerName, Long contactId) {
         return jdbc.update("""
             UPDATE sales.ticket
                SET customer_id = :customerId, customer_name = :customerName, contact_id = :contactId,
-                   title = :customerName, updated_at = now()
+                   title = CASE WHEN title = customer_name THEN :customerName ELSE title END, updated_at = now()
              WHERE ticket_id = :ticketId
             """, new MapSqlParameterSource()
                 .addValue("ticketId", ticketId).addValue("customerId", customerId)
