@@ -15,11 +15,9 @@ import { Button, buttonVariants } from '../../components/common/Button.jsx';
 import { ConfirmDialog } from '../../components/common/ConfirmDialog.jsx';
 import { ConfirmOrderDialog } from '../quotations/ConfirmOrderDialog.jsx';
 import { EmptyState } from '../../components/common/EmptyState.jsx';
-import { fieldErrorId } from '../../components/common/FormField.jsx';
 import { Icon } from '../../components/common/Icon.jsx';
 import { OverflowMenu } from '../../components/common/OverflowMenu.jsx';
 import { Panel } from '../../components/common/Layout.jsx';
-import { Modal } from '../../components/common/Modal.jsx';
 import { useIsMobile } from '../../hooks/useIsMobile.js';
 import { PhoneFold } from './PhoneFold.jsx';
 import { Skeleton, SkeletonText } from '../../components/common/Skeleton.jsx';
@@ -333,38 +331,6 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
 
   // The items table and its edit mode (state, catalog autocomplete, 'editItems.*' errors) live in DealItemsPanel.
 
-  // Revision form
-  const [showReviseForm, setShowReviseForm] = useState(false);
-  const [reviseScope, setReviseScope] = useState('QTY_OR_NOTE');
-  const [reviseReason, setReviseReason] = useState('');
-
-  // Inline field-level validation for the revise form (a modal): 'revise.reason'. DealItemsPanel owns the
-  // 'editItems.*' keys; DealFulfilmentPanel owns its own delivery error toasts.
-  // fieldRefs holds the DOM node for each key so a failed submit can scroll/focus the first invalid
-  // control (same shape as TicketCreateModal.jsx, CeoSettingsPage.jsx and DepositNoticePage.jsx).
-  const [fieldErrors, setFieldErrors] = useState({});
-  const fieldRefs = useRef({});
-  function clearFieldError(key) {
-    setFieldErrors((prev) => {
-      if (!(key in prev)) return prev;
-      const next = { ...prev };
-      delete next[key];
-      return next;
-    });
-  }
-  // Sets exactly one key. Used (instead of setFieldErrorsForPrefix) for the per-item override.<itemId> key:
-  // itemIds are numeric, and setFieldErrorsForPrefix's startsWith match would treat 'override.1' as a prefix of
-  // 'override.10' — silently wiping out a different item's error.
-  function setFieldError(key, message) {
-    setFieldErrors((prev) => ({ ...prev, [key]: message }));
-  }
-  function focusFirstInvalid(key) {
-    const node = fieldRefs.current[key];
-    if (!node) return;
-    if (typeof node.scrollIntoView === 'function') node.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    node.focus();
-  }
-
   // Delivery/stock-reservation modal state lives in DealFulfilmentPanel.
 
   // Comment
@@ -645,12 +611,7 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
 
   // The UI-draft reset every successful action runs.
   function resetActionDrafts() {
-    // A successful action closes every modal below (payment among them), so clear every field
-    // error with them: a stale one must not greet the user on the next open.
     // (DealItemsPanel closes its own edit mode when its save succeeds.)
-    setFieldErrors({});
-    setShowReviseForm(false);
-    setReviseReason('');
     setCommentText('');
   }
 
@@ -1060,8 +1021,6 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
     // fulfilment chain (issueImportRequest/markIrSent/markShipping/markGoodsReceived/reserveStock/
     // recordDelivery/completeDelivery) in DealFulfilmentPanel, which owns its own mutations against
     // the same hrApi methods rather than this page's shared actionMutation.
-    // Not once the order is confirmed (ps set, ขั้น 10+): no new pricing round can start on the deal.
-    revise:            (st === 'approved' || st === 'quotation_issued' || st === 'document_issued') && ps == null && isSalesOwner(summary, user),
     // Three-party close: ฝ่ายบัญชี confirms, then the CEO verifies. Sales is not part of the
     // sequence, so there is no owner/canCreateTickets gate: the server decides and we mirror its
     // availableActions.
@@ -1108,9 +1067,7 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
   // Next-action summary for the current viewer only, derived strictly from the `can` flags above
   // (which encode real status+role permission checks), so the wording matches what the button does
   // (see api.tickets.* in src/api/mockApi.js). Never invents an owner or action the data can't
-  // support. 'revise' is deliberately NOT in this cascade: it is an OPTIONAL action, not a blocker,
-  // so it must not compete for the one sticky primary CTA slot; it stays reachable from the header
-  // overflow menu.
+  // support.
   const NEXT_ACTION_STEPS = [
     // Dual-track steps: the customer quotation lives in DealQuotationPanel, the deposit-notice /
     // deposit-payment steps in DealPaymentSection, and the fulfilment chain in DealFulfilmentPanel,
@@ -1717,9 +1674,6 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
   function handleOpenMarkLost() { dealStagePanelRef.current?.openMarkLost(); }
   function handleOpenDormant() { dealStagePanelRef.current?.openDormant(); }
   function handleOpenAdvance() { dealStagePanelRef.current?.openAdvance(); }
-  // ขอแก้ไข (Revise) opens as a modal, so it needs no runOnTab wrapper: a plain flag flip works
-  // whichever tab is active.
-  function handleOpenRevise() { setShowReviseForm(true); clearFieldError('revise.reason'); }
 
   // react-hooks/refs flags every named handler below as "passing a ref to a function" because they end up as
   // values inside this array, which is itself passed to OverflowMenu as a prop.
@@ -1790,7 +1744,6 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
         kind: 'confirmOrderDirect', quotationId: confirmDirectSecondary.quotationId, number: confirmDirectSecondary.quotationNumber,
       }),
     },
-    can.revise && { key: 'revise', label: 'ขอแก้ไข', icon: 'pencil', onSelect: handleOpenRevise },
     // U1: the rare moves live here on every screen (they were quiet links and two boxes on ภาพรวม), behind the
     // SAME gates, opening the same dialogs. The cards read the server's availableActions themselves.
     hasAction('REQUEST_STAGE_CORRECTION') && { key: 'stageCorrection', label: 'ปรับสถานะให้ตรงกับความจริง', icon: 'check', disabled: actionLoading, onSelect: () => stageCorrectionRef.current?.ask(), testId: 'deal-stage-correction-ask' },
@@ -2433,77 +2386,6 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
       </TabPanel>
       </div>
       </div>
-
-      {/* ขอแก้ไข (Revise) is a modal: an inline section opened ~400px below
-          its overflow-menu trigger and forced a tab switch plus scroll-into-view. handleOpenRevise
-          is a plain flag flip (see its doc comment). */}
-      {can.revise && showReviseForm && (
-        <Modal
-          title="ขอแก้ไข"
-          onClose={() => { setShowReviseForm(false); setReviseReason(''); clearFieldError('revise.reason'); }}
-          footer={(
-            <>
-              <Button type="button" variant="secondary" disabled={actionLoading}
-                onClick={() => { setShowReviseForm(false); setReviseReason(''); clearFieldError('revise.reason'); }}>
-                ยกเลิก
-              </Button>
-              {/* This button is already disabled={!reviseReason.trim()}, so the guard inside onClick
-                  is defensive and unreachable through the UI; it is wired for consistency with the
-                  other forms. */}
-              <Button type="button" variant="primary" disabled={actionLoading || !reviseReason.trim()}
-                onClick={() => {
-                  if (!reviseReason.trim()) {
-                    setFieldError('revise.reason', 'กรุณาระบุเหตุผล');
-                    focusFirstInvalid('revise.reason');
-                    return;
-                  }
-                  clearFieldError('revise.reason');
-                  doAction(() => api.tickets.revision(ticketId, { scope: reviseScope, reason: reviseReason.trim() }), 'ส่งคำขอแก้ไขแล้ว');
-                }}>
-                ยืนยันขอแก้ไข
-              </Button>
-            </>
-          )}
-        >
-          <div className="flex flex-col gap-2.5">
-            <div className="text-sm font-semibold">ประเภทการแก้ไข</div>
-            {[
-              { value: 'QTY_OR_NOTE',  label: 'แก้จำนวน / หมายเหตุ / % มัดจำ', sub: 'ไม่ต้องอนุมัติใหม่ — ออกเอกสารรอบแก้ไขใหม่ได้เลย' },
-              { value: 'PRICE_CHANGE', label: 'แก้ราคา / ส่วนลดต่อหน่วย',       sub: 'CEO ต้องอนุมัติใหม่' },
-              { value: 'NEW_ITEM',     label: 'เพิ่มสินค้าใหม่',                sub: 'ฝ่ายนำเข้าตั้งราคา → CEO อนุมัติ' },
-            ].map((opt) => (
-              // eslint-disable-next-line jsx-a11y/label-has-associated-control -- label nests the radio control; its text is the dynamic opt.label
-              <label key={opt.value} className="flex cursor-pointer items-start gap-2.5 text-sm">
-                <input type="radio" name="reviseScope" value={opt.value}
-                  checked={reviseScope === opt.value}
-                  onChange={() => setReviseScope(opt.value)}
-                  className="mt-0.5 h-4 w-4 shrink-0 cursor-pointer accent-info-dot" />
-                <span>
-                  <strong>{opt.label}</strong>
-                  <span className="block text-xs text-text-muted">{opt.sub}</span>
-                </span>
-              </label>
-            ))}
-            <label className="text-sm font-semibold">
-              เหตุผลการแก้ไข *
-              <textarea rows={2}
-                id="revise-reason"
-                ref={(el) => { fieldRefs.current['revise.reason'] = el; }}
-                value={reviseReason}
-                onChange={(e) => { setReviseReason(e.target.value); clearFieldError('revise.reason'); }}
-                placeholder="ระบุเหตุผล…" className="mt-1"
-                aria-invalid={fieldErrors['revise.reason'] ? true : undefined}
-                aria-describedby={fieldErrors['revise.reason'] ? fieldErrorId('revise-reason') : undefined}
-              />
-              {fieldErrors['revise.reason'] ? (
-                <p id={fieldErrorId('revise-reason')} role="alert" className="mx-0 mb-0 mt-1 text-2xs font-bold text-danger">
-                  {fieldErrors['revise.reason']}
-                </p>
-              ) : null}
-            </label>
-          </div>
-        </Modal>
-      )}
 
       {/* Delivery/stock-reservation modals moved into DealFulfilmentPanel (Phase 3 Slice S4). */}
 

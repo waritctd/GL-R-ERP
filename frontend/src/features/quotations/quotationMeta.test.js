@@ -111,8 +111,14 @@ describe('canEditDealQuotation / isDealQuotationEditable', () => {
     expect(canEditDealQuotation(salesManager, quotation({ salesRepId: 12 }))).toBe(true);
   });
 
-  it('refuses a sales rep on a quotation whose salesRepId is someone else\'s', () => {
-    expect(canEditDealQuotation(otherSales, quotation({ salesRepId: 6 }))).toBe(false);
+  it('lets the rep who keyed the job edit and revise it for its owner', () => {
+    const keyed = { salesRepId: 6, keyedById: 12 };
+    expect(canEditDealQuotation(otherSales, quotation(keyed))).toBe(true);
+    expect(canReviseDealQuotation(otherSales, quotation({ ...keyed, origin: 'PRICING_REQUEST', docStatus: 'ISSUED' }))).toBe(true);
+  });
+
+  it('refuses a sales rep who neither owns nor keyed the job', () => {
+    expect(canEditDealQuotation(otherSales, quotation({ salesRepId: 6, keyedById: 7 }))).toBe(false);
   });
 
   it('refuses ceo/import/account -- oversight/read-only roles, never edit', () => {

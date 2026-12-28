@@ -10,6 +10,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import th.co.glr.hr.attendance.daily.AttendanceDailyService;
 import th.co.glr.hr.audit.AuditService;
 import th.co.glr.hr.auth.EmployeeAuthRepository;
 import th.co.glr.hr.auth.TemporaryPasswordGenerator;
@@ -39,11 +40,14 @@ public class EmployeeService {
     // SSO wage base read as empty until someone manually ran the seed.
     private final PayrollRepository payrollRepository;
 
+    private final AttendanceDailyService attendanceDaily;
+
     public EmployeeService(EmployeeRepository employees, ProfileRequestRepository profileRequests,
                            AuditService auditService, EmployeeAuthRepository employeeAuth,
                            TemporaryPasswordGenerator temporaryPasswordGenerator,
                            PasswordEncoder passwordEncoder,
-                           PayrollRepository payrollRepository) {
+                           PayrollRepository payrollRepository,
+                           AttendanceDailyService attendanceDaily) {
         this.employees = employees;
         this.profileRequests = profileRequests;
         this.auditService = auditService;
@@ -51,6 +55,7 @@ public class EmployeeService {
         this.temporaryPasswordGenerator = temporaryPasswordGenerator;
         this.passwordEncoder = passwordEncoder;
         this.payrollRepository = payrollRepository;
+        this.attendanceDaily = attendanceDaily;
     }
 
     public List<EmployeeDto> list(EmployeeFilter filter, UserPrincipal user) {
@@ -99,7 +104,10 @@ public class EmployeeService {
 
     @Transactional
     public EmployeeDto create(UpsertEmployeeRequest request, UserPrincipal user) {
+        String badge = trimmed(request.badge());
+        requireBadgeFree(badge, null);
         long id = employees.create(request);
+        enterWaitingScans(id, badge);
         int taxYear = java.time.LocalDate.now(BUSINESS_ZONE).getYear();
         payrollRepository.seedSsoInclusionDefaults(id, taxYear, user == null ? null : user.employeeId());
         // the withholding-tax classification matrix has the exact same "new employee gets nothing" gap SSO inclusion
@@ -113,7 +121,20 @@ public class EmployeeService {
     @Transactional
     public EmployeeDto update(long id, UpsertEmployeeRequest request, UserPrincipal user) {
         EmployeeDto before = employees.findEmployeeById(id, true).orElse(null);
+        String badge = trimmed(request.badge());
+        boolean newBadge = before != null && !badge.isEmpty() && !badge.equals(trimmed(before.badge()));
+        if (newBadge) {
+            requireBadgeFree(badge, id);
+        }
+        // Before the old card leaves this person: scans still unstamped would follow its next holder.
+        String oldBadge = before == null ? "" : trimmed(before.badge());
+        if (request.badge() != null && !oldBadge.isEmpty() && !oldBadge.equals(badge)) {
+            attendanceDaily.keepWaitingScans(id, oldBadge);
+        }
         employees.update(id, request);
+        if (newBadge) {
+            enterWaitingScans(id, badge);
+        }
         EmployeeDto after = get(id, user);
         auditService.record(user, "UPDATE_EMPLOYEE", "employee", id, before, after);
         return after;
@@ -131,6 +152,27 @@ public class EmployeeService {
         employeeAuth.setTemporaryPassword(employeeId, passwordEncoder.encode(plaintext));
         auditService.record(actingUser, "RESET_EMPLOYEE_PASSWORD", "employee", employeeId, null, null);
         return new PasswordResetResult(plaintext);
+    }
+
+    private void requireBadgeFree(String badge, Long selfId) {
+        if (badge.isEmpty()) {
+            return;
+        }
+        employees.findBadgeHolder(badge, selfId).ifPresent(holder -> {
+            throw new ApiException(HttpStatus.CONFLICT, "รหัสบัตรสแกนเวลานี้ใช้อยู่แล้วโดย " + holder);
+        });
+    }
+
+    /** Scans that arrived before the card was on file resolve to the employee as soon as it is, but their daily
+     * rows do not exist yet. Only those days are re-derived, and HR's manual corrections are kept. */
+    private void enterWaitingScans(long employeeId, String badge) {
+        if (!badge.isEmpty()) {
+            attendanceDaily.recalculateWaitingScans(employeeId, badge);
+        }
+    }
+
+    private static String trimmed(String value) {
+        return value == null ? "" : value.trim();
     }
 
     private void auditSalarySummaryAccess(UserPrincipal user, List<EmployeeDto> rows) {

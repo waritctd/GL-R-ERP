@@ -454,7 +454,6 @@ export const api = {
     comment: (id, payload) => apiRequest(API_ROUTES.tickets.action(id, 'comments'), { method: 'POST', body: payload }),
     createDocDraft: (id, payload) => apiRequest(API_ROUTES.tickets.createDocDraft(id), { method: 'POST', body: payload }),
     listDocs: (id) => apiRequest(API_ROUTES.tickets.listDocs(id)),
-    revision: (id, payload) => apiRequest(API_ROUTES.tickets.revision(id), { method: 'POST', body: payload }),
     // Prefill + preview for the remaining-invoice download dialog. Mirrors
     // DepositNoticeService#getRemainingInvoiceOptions. `quotationId` (optional): live-preview a specific qualifying
     // quotation when several exist — see RemainingInvoiceOptionsDto's own quotationOptions/defaultQuotationId Javadoc.
@@ -1730,10 +1729,11 @@ export const api = {
       }
       return res.json();
     },
-    uploadAndCommit: async (factoryId, file, label) => {
+    uploadAndCommit: async (factoryId, file, label, thicknessFile) => {
       const formData = new FormData();
       formData.append('factoryId', String(factoryId));
       formData.append('file', file);
+      if (thicknessFile) formData.append('thicknessFile', thicknessFile);
       if (label) formData.append('label', label);
       const csrfToken = document.cookie.split('; ')
         .find((c) => c.startsWith('XSRF-TOKEN='))

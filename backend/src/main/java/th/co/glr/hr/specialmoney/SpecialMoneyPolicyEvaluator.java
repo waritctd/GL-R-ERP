@@ -227,11 +227,11 @@ public class SpecialMoneyPolicyEvaluator {
             violations.add("ใบเสร็จค่ารักษาพยาบาลมีอายุเกินหนึ่งเดือนแล้ว");
         }
 
-        if (request.requestedAmount() != null && request.requestedAmount().compareTo(remaining) > 0) {
-            violations.add("จำนวนที่ขอเบิกเกินวงเงินคงเหลือของปีนี้");
-            return remaining;
+        // Owner ruling: a claim over what is left is cut down to it, not refused. Only nothing left refuses.
+        if (remaining.signum() == 0) {
+            violations.add("ใช้วงเงินค่ารักษาพยาบาลของปีนี้ครบแล้ว ไม่มีวงเงินคงเหลือ");
         }
-        return request.requestedAmount();
+        return request.requestedAmount() == null ? null : request.requestedAmount().min(remaining);
     }
 
     /**

@@ -139,6 +139,15 @@ public class AttendanceDailyRepository {
 
     /** That employee's punches on that date, oldest first. */
     public List<PunchRecord> findPunchesFor(long employeeId, LocalDate workDate) {
+        return punchesFor(employeeId, workDate, "");
+    }
+
+    /** #findPunchesFor without the punches an approved correction wrote: what the scanners themselves saw. */
+    public List<PunchRecord> findScannedPunchesFor(long employeeId, LocalDate workDate) {
+        return punchesFor(employeeId, workDate, " AND p.punch_source <> 'MANUAL'");
+    }
+
+    private List<PunchRecord> punchesFor(long employeeId, LocalDate workDate, String sourceClause) {
         MapSqlParameterSource params = new MapSqlParameterSource()
             .addValue("employeeId", employeeId)
             .addValue("workDate", workDate);
@@ -149,6 +158,7 @@ public class AttendanceDailyRepository {
                 + RESOLVED_EMPLOYEE_JOIN
                 + " WHERE p.work_date = :workDate"
                 + "   AND COALESCE(p.employee_id, e.employee_id) = :employeeId"
+                + sourceClause
                 + " ORDER BY p.punch_time, p.punch_id",
             params,
             (rs, rowNum) -> new PunchRecord(
@@ -532,6 +542,31 @@ public class AttendanceDailyRepository {
             params,
             (rs, rowNum) -> new EmployeeDay(rs.getLong("employee_id"), rs.getObject("work_date", LocalDate.class))
         ));
+    }
+
+    /** Days with scans of this badge that were stored without an employee and now resolve to this one. */
+    public List<EmployeeDay> findPairsWaitingOn(long employeeId, String badge) {
+        return jdbc.query(
+            "SELECT DISTINCT p.work_date"
+                + "  FROM hr.attendance_punch p"
+                + RESOLVED_EMPLOYEE_JOIN
+                + " WHERE p.badge_code = :badge"
+                + "   AND p.employee_id IS NULL"
+                + "   AND e.employee_id = :employeeId"
+                + " ORDER BY p.work_date",
+            new MapSqlParameterSource().addValue("badge", badge).addValue("employeeId", employeeId),
+            (rs, rowNum) -> new EmployeeDay(employeeId, rs.getObject("work_date", LocalDate.class))
+        );
+    }
+
+    /** Binds the badge's unstamped scans to the employee they resolve to right now. */
+    public void stampWaitingScans(long employeeId, String badge) {
+        jdbc.update(
+            "UPDATE hr.attendance_punch SET employee_id = :employeeId"
+                + " WHERE punch_id IN (SELECT p.punch_id FROM hr.attendance_punch p"
+                + RESOLVED_EMPLOYEE_JOIN
+                + " WHERE p.badge_code = :badge AND p.employee_id IS NULL AND e.employee_id = :employeeId)",
+            new MapSqlParameterSource().addValue("badge", badge).addValue("employeeId", employeeId));
     }
 
     /** Oldest business date with any punch, or null when the ledger is empty. */

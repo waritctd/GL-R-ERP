@@ -181,6 +181,22 @@ public class EmployeeRepository {
         return Boolean.TRUE.equals(active);
     }
 
+    /** Who else scans with this code: their card number or their employee code, since attendance resolves a scan
+     * against either (AttendanceSql.RESOLVED_EMPLOYEE_JOIN). Locks the code for the rest of the transaction so two
+     * saves cannot both find it free. */
+    public Optional<String> findBadgeHolder(String badge, Long selfId) {
+        jdbc.query("SELECT pg_advisory_xact_lock(hashtext(:badge))", Map.of("badge", badge), rs -> { });
+        return jdbc.query("""
+            SELECT concat_ws(' ', first_name_th, last_name_th) || ' (' || employee_code || ')'
+              FROM hr.employee
+             WHERE (badge_card_no = :badge OR employee_code = :badge)
+               AND employee_id IS DISTINCT FROM CAST(:selfId AS BIGINT)
+             ORDER BY is_active DESC, employee_id
+             LIMIT 1
+            """, new MapSqlParameterSource().addValue("badge", badge).addValue("selfId", selfId),
+            (rs, rowNum) -> rs.getString(1)).stream().findFirst();
+    }
+
     public long create(UpsertEmployeeRequest request) {
         if (!hasText(request.nameTh())) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "ต้องระบุชื่อพนักงาน");
@@ -277,6 +293,11 @@ public class EmployeeRepository {
             params.addValue("firstNameEn", parts.first()).addValue("lastNameEn", parts.last());
         }
         addSet(sets, params, "nickname", "nickName", request.nickName());
+        // Omitted (null) keeps the card; an emptied field releases it, so the card can go to someone else.
+        if (request.badge() != null) {
+            sets.add("badge_card_no = :badge");
+            params.addValue("badge", hasText(request.badge()) ? request.badge().trim() : null);
+        }
         addSet(sets, params, "email", "email", normalizeEmail(request.email()));
         addSet(sets, params, "phone", "phone", request.phone());
         addSet(sets, params, "date_of_birth", "birthDate", request.birthDate());

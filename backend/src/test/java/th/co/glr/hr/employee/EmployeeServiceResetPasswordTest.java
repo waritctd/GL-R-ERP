@@ -38,7 +38,8 @@ class EmployeeServiceResetPasswordTest {
     private final TemporaryPasswordGenerator generator = new TemporaryPasswordGenerator();
     private final PasswordEncoder encoder = new BCryptPasswordEncoder();
     private final EmployeeService service = new EmployeeService(
-        employees, profileRequests, auditService, employeeAuth, generator, encoder, mock(PayrollRepository.class));
+        employees, profileRequests, auditService, employeeAuth, generator, encoder, mock(PayrollRepository.class),
+        mock(th.co.glr.hr.attendance.daily.AttendanceDailyService.class));
 
     private final UserPrincipal hrActor =
         new UserPrincipal(1L, "hr@glr.co.th", "HR", "hr", 1L, true, LocalDate.now(), false, null, false);

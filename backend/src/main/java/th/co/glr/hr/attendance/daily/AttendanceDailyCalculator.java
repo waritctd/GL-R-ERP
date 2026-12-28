@@ -30,37 +30,67 @@ public class AttendanceDailyCalculator {
                 "A day with no punches is never stored; absence is derived at read time");
         }
 
+        InOut scanned = selectInOut(punches, schedule);
+        return derive(employeeId, workDate, scanned, punches.size(), schedule, approvedOvertimeMinutes, holiday);
+    }
+
+    /** The day after an approved attendance correction. An approved time wins outright, earlier or later than the
+     * scan. A side with no approved time keeps what the scans alone say, so a check-in correction never moves the
+     * check-out and the reverse. {@code scans} are the device punches only; {@code punchCount} counts every punch of
+     * the day. The caller must refuse a result whose check-out is before its check-in. */
+    public AttendanceDailyRecord calculateCorrected(
+            long employeeId,
+            LocalDate workDate,
+            List<PunchRecord> scans,
+            PunchRecord approvedCheckIn,
+            PunchRecord approvedCheckOut,
+            int punchCount,
+            WorkSchedule schedule,
+            int approvedOvertimeMinutes,
+            boolean holiday) {
+        InOut scanned = scans.isEmpty() ? new InOut(null, null) : selectInOut(scans, schedule);
+        InOut corrected = new InOut(
+            approvedCheckIn != null ? approvedCheckIn : scanned.checkIn(),
+            approvedCheckOut != null ? approvedCheckOut : scanned.checkOut());
+        return derive(employeeId, workDate, corrected, punchCount, schedule, approvedOvertimeMinutes, holiday);
+    }
+
+    private record InOut(PunchRecord checkIn, PunchRecord checkOut) {}
+
+    /** First and last punch of the day; a lone punch is classified by the schedule midpoint. */
+    private static InOut selectInOut(List<PunchRecord> punches, WorkSchedule schedule) {
         List<PunchRecord> ordered = punches.stream()
             .sorted(Comparator.comparing(PunchRecord::punchTime).thenComparingLong(PunchRecord::punchId))
             .toList();
+        if (ordered.size() > 1) {
+            return new InOut(ordered.get(0), ordered.get(ordered.size() - 1));
+        }
+        PunchRecord lone = ordered.get(0);
+        // Before the midpoint: arrived and never scanned out. After it: scanned out having never scanned in —
+        // treating that as an arrival would report someone as turning up at 17:25 and manufacture ~530 late minutes.
+        return isBeforeOrAtMidpoint(lone, schedule) ? new InOut(lone, null) : new InOut(null, lone);
+    }
 
+    private static AttendanceDailyRecord derive(
+            long employeeId,
+            LocalDate workDate,
+            InOut inOut,
+            int punchCount,
+            WorkSchedule schedule,
+            int approvedOvertimeMinutes,
+            boolean holiday) {
         // A holiday is not a workday, regardless of what the schedule says about this weekday — see
         // AttendanceDayFlag#HOLIDAY for why that is kept distinct from an ordinary NON_WORKDAY.
         boolean workday = schedule.isWorkday(workDate) && !holiday;
         Set<AttendanceDayFlag> flags = EnumSet.noneOf(AttendanceDayFlag.class);
 
-        PunchRecord checkInPunch;
-        PunchRecord checkOutPunch;
-        if (ordered.size() == 1) {
-            PunchRecord lone = ordered.get(0);
-            if (isBeforeOrAtMidpoint(lone, schedule)) {
-                // Arrived and never scanned out. Compliant as-is for a schedule that does not require a check-out (V117,
-                // ฝ่ายขาย) — see this class's javadoc.
-                checkInPunch = lone;
-                checkOutPunch = null;
-                if (schedule.requiresCheckOut()) {
-                    flags.add(AttendanceDayFlag.MISSING_CHECK_OUT);
-                }
-            } else {
-                // Scanned out having never scanned in. Treating this as an arrival instead would report someone as turning up
-                // at 17:25 and manufacture ~530 late minutes.
-                checkInPunch = null;
-                checkOutPunch = lone;
-                flags.add(AttendanceDayFlag.MISSING_CHECK_IN);
-            }
-        } else {
-            checkInPunch = ordered.get(0);
-            checkOutPunch = ordered.get(ordered.size() - 1);
+        PunchRecord checkInPunch = inOut.checkIn();
+        PunchRecord checkOutPunch = inOut.checkOut();
+        // A lone check-in is compliant as-is for a schedule that does not require a check-out (V117, ฝ่ายขาย).
+        if (checkInPunch == null) {
+            flags.add(AttendanceDayFlag.MISSING_CHECK_IN);
+        } else if (checkOutPunch == null && schedule.requiresCheckOut()) {
+            flags.add(AttendanceDayFlag.MISSING_CHECK_OUT);
         }
 
         OffsetDateTime checkIn = checkInPunch == null ? null : checkInPunch.punchTime();
@@ -114,7 +144,7 @@ public class AttendanceDailyCalculator {
             lateMinutes,
             earlyLeaveMinutes,
             overtimeMinutes,
-            ordered.size(),
+            punchCount,
             // Rows only exist for days that have punches, so a stored row is never an absence. DashboardRepository counts
             // is_absent = FALSE as "present"; keep that true.
             false,

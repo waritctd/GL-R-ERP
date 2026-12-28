@@ -2,17 +2,20 @@ package th.co.glr.hr.attendance.daily;
 
 import java.time.LocalDate;
 import java.time.LocalTime;
+import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import th.co.glr.hr.attendance.schedule.HolidayCalendar;
 import th.co.glr.hr.attendance.schedule.ObservedHolidays;
 import th.co.glr.hr.attendance.schedule.WorkSchedule;
 import th.co.glr.hr.attendance.schedule.WorkScheduleResolver;
+import th.co.glr.hr.common.ApiException;
 
 /** Derives and serves hr.attendance_daily. Every write path funnels into #recalculate(EmployeeDay) so the rules
  * exist once. The override guard that protects HR's manual corrections lives in the repository's SQL, not here
@@ -110,24 +113,56 @@ public class AttendanceDailyService {
         return recalculateAll(repository.findPairsForPunchIds(punchIds));
     }
 
-    /** Applies an HR/CEO attendance correction (see AttendanceCorrectionService#approve) as an authoritative
-     * is_manual_override = TRUE row, after the caller has already inserted the corrected punch(es) for pair. */
+    /** Writes the holder onto the card's unstamped scans, as ingest does for a card already on file. */
+    public void keepWaitingScans(long employeeId, String badge) {
+        repository.stampWaitingScans(employeeId, badge);
+    }
+
+    /** Fills in the days whose scans were waiting for this employee to get their card number. */
     @Transactional
-    public void applyManualCorrection(EmployeeDay pair) {
+    public int recalculateWaitingScans(long employeeId, String badge) {
+        return recalculateAll(repository.findPairsWaitingOn(employeeId, badge));
+    }
+
+    /** Applies an HR/CEO attendance correction (see AttendanceCorrectionService#approve) as an authoritative
+     * is_manual_override = TRUE row, after the caller has already inserted the corrected punch(es) for pair. The
+     * approved times cover every correction ever approved for that day, not just the latest request, so correcting
+     * one side never loses an earlier correction of the other. The override guard then keeps later recalculations
+     * off the row. */
+    @Transactional
+    public void applyManualCorrection(
+            EmployeeDay pair, OffsetDateTime approvedCheckIn, OffsetDateTime approvedCheckOut) {
         List<PunchRecord> punches = repository.findPunchesFor(pair.employeeId(), pair.workDate());
         if (punches.isEmpty()) {
             return;
         }
         WorkSchedule schedule = scheduleFor(pair);
-        AttendanceDailyRecord record = calculator.calculate(
+        AttendanceDailyRecord record = calculator.calculateCorrected(
             pair.employeeId(),
             pair.workDate(),
-            punches,
+            repository.findScannedPunchesFor(pair.employeeId(), pair.workDate()),
+            punchAt(punches, approvedCheckIn),
+            punchAt(punches, approvedCheckOut),
+            punches.size(),
             schedule,
             repository.findApprovedOvertimeMinutes(pair.employeeId(), pair.workDate()),
             ObservedHolidays.observes(holidayCalendar, pair.workDate(), schedule)
         );
+        if (record.checkIn() != null && record.checkOut() != null && record.checkOut().isBefore(record.checkIn())) {
+            throw new ApiException(HttpStatus.CONFLICT,
+                "เวลาที่ขอแก้ไขทำให้เวลาออกงานอยู่ก่อนเวลาเข้างาน กรุณาปฏิเสธคำขอนี้ แล้วให้พนักงานยื่นใหม่โดยแก้ทั้งเวลาเข้าและเวลาออก");
+        }
         repository.upsertOverride(record);
+    }
+
+    private static PunchRecord punchAt(List<PunchRecord> punches, OffsetDateTime time) {
+        if (time == null) {
+            return null;
+        }
+        return punches.stream()
+            .filter(punch -> punch.punchTime().isEqual(time))
+            .findFirst()
+            .orElseThrow(() -> new IllegalStateException("No punch at the approved time " + time));
     }
 
     /** Re-derives every employee-day that has punches, over all of history. */

@@ -51,10 +51,19 @@ class SpecialMoneyCapYearIntegrationTest extends AbstractPostgresIntegrationTest
     @Test
     void secondMedicalClaimWithFutureEventDateIsRefusedAtSubmit() {
         LocalDate today = LocalDate.now(BUSINESS_ZONE);
-        // First claim: an honest, current-year claim for the FULL ฿3,000 cap. Approved.
-        long firstId = submitAndApproveMedical(today, today.minusDays(5), new BigDecimal("3000"));
+        // First claim: ฿2,500 of the ฿3,000 cap. Approved.
+        long firstId = submitAndApproveMedical(today, today.minusDays(5), new BigDecimal("2500"));
         assertThat(statusOf(firstId)).isEqualTo("APPROVED");
-        assertThat(approvedAmountOf(firstId)).isEqualByComparingTo("3000");
+        assertThat(approvedAmountOf(firstId)).isEqualByComparingTo("2500");
+
+        // A claim over the balance is cut to it, keeps the receipt figure, and pays exactly the balance.
+        SpecialMoneyRequestDto cut = service.submit(
+            "MEDICAL", medicalRequest(today, today.minusDays(4), new BigDecimal("900")), employeeOwner());
+        assertThat(cut.requestedAmount()).isEqualByComparingTo("500");
+        assertThat(cut.detail().get("claimedAmount")).isEqualTo("900");
+        attachEvidence(cut.id());
+        service.approve(cut.id(), null, ceo());
+        assertThat(approvedAmountOf(cut.id())).isEqualByComparingTo("500");
 
         // Second claim: the task's concrete repro. event_date pushed a year into the future; receiptDate stays
         // honestly recent (so the one-month receipt window still passes).
@@ -63,11 +72,11 @@ class SpecialMoneyCapYearIntegrationTest extends AbstractPostgresIntegrationTest
 
         assertThatThrownBy(() -> service.submit("MEDICAL", second, employeeOwner()))
             .isInstanceOf(ApiException.class)
-            .hasMessageContaining("เกินวงเงินคงเหลือ");
+            .hasMessageContaining("ไม่มีวงเงินคงเหลือ");
 
         // Assert the STORED state, not just the exception: no second row was created, and this year's usage is still
         // exactly what the first claim used.
-        assertThat(requestCountFor(employeeId, "MEDICAL")).isEqualTo(1);
+        assertThat(requestCountFor(employeeId, "MEDICAL")).isEqualTo(2);
         SpecialMoneyUsageDto usage = service.usage(employeeId, today.getYear(), ceo());
         assertThat(usage.approvedAmountThisYearByType().get("MEDICAL")).isEqualByComparingTo("3000");
     }

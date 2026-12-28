@@ -1,5 +1,6 @@
 import thaiLocations from '../data/thai-locations.json';
 import { formatThaiAddress } from '../features/locations/thaiAddress.js';
+import { MEDICAL_ANNUAL_CAP } from '../features/specialmoney/specialMoneyRules.js';
 import { isPastProcurement, PRE_PORTAL_POLICY_REASON } from '../features/finance/moneyMilestone.js';
 import { accountOwesStep } from '../features/tickets/accountActions.js';
 import { docBelongsToRound, MAX_UPLOAD_BYTES } from '../features/tickets/delivery/deliveryRound.js';
@@ -1038,7 +1039,7 @@ const mockPriceImportFactories = [
   { factoryId: 1, name: 'Panaria SpA',    country: 'IT', defaultCurrency: 'EUR', numberFormat: 'eu', email: null, unit: 'sqm' },
   { factoryId: 2, name: 'REFIN',          country: 'IT', defaultCurrency: 'EUR', numberFormat: 'eu', email: null, unit: 'piece' },
   { factoryId: 3, name: 'Equipe',         country: 'ES', defaultCurrency: 'EUR', numberFormat: 'eu', email: null, unit: 'sqm' },
-  { factoryId: 4, name: 'Vives',          country: 'ES', defaultCurrency: 'EUR', numberFormat: 'eu', email: null, unit: 'piece' },
+  { factoryId: 4, name: 'Vives',          country: 'ES', defaultCurrency: 'EUR', numberFormat: 'eu', email: null, unit: 'piece', needsThicknessFile: true },
   // Country is 'CN', not 'DE'/Germany, even though Bode is a German factory name.
   { factoryId: 5, name: 'Bode',           country: 'CN', defaultCurrency: 'USD', numberFormat: 'us', email: null, unit: 'piece' },
   { factoryId: 6, name: 'CDE',            country: 'IT', defaultCurrency: 'EUR', numberFormat: 'eu', email: null, unit: 'piece' },
@@ -8692,7 +8693,9 @@ function specialMoneyPayrollMonth() {
   const target = now.getDate() <= cutoffDay
     ? new Date(now.getFullYear(), now.getMonth(), 1)
     : new Date(now.getFullYear(), now.getMonth() + 1, 1);
-  return target.toISOString().slice(0, 10);
+  // Not toISOString(): in Bangkok that turns the 1st into the previous month's last day, and 1 January into the
+  // previous year.
+  return `${target.getFullYear()}-${String(target.getMonth() + 1).padStart(2, '0')}-01`;
 }
 
 function employeeWithRequestMeta(employee) {
@@ -8730,6 +8733,13 @@ function applyApprovedProfileRequest(request) {
   }
 }
 
+// EmployeeService#requireBadgeFree + EmployeeRepository#findBadgeHolder: a card number (or another employee's code,
+// which a scan also resolves against) can only belong to one person.
+function requireBadgeFree(badge, selfId) {
+  const holder = badge && db.employees.find((item) => item.id !== selfId && (item.badge === badge || item.code === badge));
+  if (holder) fail(`รหัสบัตรสแกนเวลานี้ใช้อยู่แล้วโดย ${holder.nameTh} (${holder.code})`, 409);
+}
+
 function createEmployeeRecord(payload) {
   const id = Math.max(...db.employees.map((employee) => employee.id)) + 1;
   const division = payload.divisionId || 'SAL';
@@ -8745,7 +8755,7 @@ function createEmployeeRecord(payload) {
   return {
     id,
     code: payload.code || `GLR-${1000 + id}`,
-    badge: payload.badge || `BC-${Date.now().toString().slice(-8)}`,
+    badge: payload.badge?.trim() || `BC-${Date.now().toString().slice(-8)}`,
     nameTh: payload.nameTh,
     nameEn: payload.nameEn || payload.nameTh,
     nickName: payload.nickName || '',
@@ -10281,6 +10291,8 @@ function buildDealQuotationDto(row) {
     ticketCode: dealTicket?.code ?? null,
     dealStage: dealTicket?.salesStage ?? null,
     jobClosed: mockJobClosed(dealTicket),
+    // Mirrors DealQuotationDto#keyedById, read live from the job.
+    keyedById: dealTicket?.keyedById ?? null,
     readOnly: false,
     origin,
     pricingRequestId: origin === 'PRICING_REQUEST' ? (row.pricingRequestId ?? null) : null,
@@ -13059,6 +13071,7 @@ export const api = {
     },
     async create(payload) {
       hasRole('hr');
+      requireBadgeFree(payload.badge?.trim(), null);
       const employee = createEmployeeRecord(payload);
       db.employees.unshift(employee);
       return delay({ employee });
@@ -13073,7 +13086,10 @@ export const api = {
     async update(id, payload) {
       hasRole('hr');
       const employee = findEmployee(id);
-      Object.assign(employee, payload);
+      // EmployeeRepository#update: an omitted badge is kept, an emptied one releases the card.
+      const badge = payload.badge?.trim();
+      if (badge && badge !== employee.badge) requireBadgeFree(badge, employee.id);
+      Object.assign(employee, payload, badge === undefined ? {} : { badge: badge || null });
       if (payload.statusId) {
         const status = { ACT: ['ทำงานปกติ', 'success', true], PRB: ['ทดลองงาน', 'warning', true], RSG: ['ลาออก', 'danger', false] }[payload.statusId];
         if (status) {
@@ -13939,25 +13955,6 @@ export const api = {
 
     async listDocs(ticketId) {
       return api.depositNotices.listByTicket(ticketId);
-    },
-
-    async revision(id, payload) {
-      const user = requireSession();
-      const ticket = findTicketRaw(Number(id));
-      // Phase 1 lifecycle gate (mirrors DepositNoticeService.requestRevision).
-      requireActive(ticket);
-      if (!['approved', 'document_issued'].includes(ticket.status)) fail('ไม่สามารถขอแก้ไขในสถานะนี้', 409);
-
-      const toStatus = {
-        QTY_OR_NOTE:  'approved',
-        PRICE_CHANGE: 'price_proposed',
-        NEW_ITEM:     'in_review',
-      }[payload.scope] ?? ticket.status;
-
-      ticket.status = toStatus;
-      ticket.updatedAt = new Date().toISOString().slice(0, 10);
-      pushEvent(ticket, user, 'REVISION_REQUESTED', ticket.status, toStatus, `[${payload.scope}] ${payload.reason}`);
-      return delay({ ticket: buildTicketDetail(ticket) });
     },
 
     // ── Dual-track post-quotation (ข้อ 13) ──────────────────────────────────
@@ -15733,15 +15730,15 @@ export const api = {
   // employee-only, SUBMITTED-only shape of SpecialMoneyService.cancel()/requireCanAttach(), with no
   // `requestedById` disjunct. This mock does NOT reimplement the full policy cap/eligibility engine
   // (SpecialMoneyPolicyEvaluator) -- it approximates authorization and status transitions
-  // faithfully, but `create` accepts whatever requestedAmount the caller sends without
-  // recomputing/clamping it against the policy caps. That enforcement is Java-only; never treat a
+  // faithfully, but apart from MEDICAL's yearly balance `create` accepts whatever requestedAmount the caller sends
+  // without recomputing/clamping it against the policy caps. That enforcement is Java-only; never treat a
   // mock "successful" submit as proof the real cap logic was exercised.
   //
   // approve()'s cap-override-reason guard (below) is only PARTLY mirrored. Java refuses with 400
   // when `approvedAmount > recheck.eligibleAmount()` and no reason is given
   // (SpecialMoneyService.ceoApproveFrom); the mock has no PolicyAmounts/UsageSnapshot to run
   // SpecialMoneyPolicyEvaluator, so it compares against `requestedAmount` instead. That is wrong in
-  // BOTH directions, because submit stores requestedAmount unclamped and eligibleAmount is the
+  // BOTH directions, because submit stores requestedAmount unclamped (except MEDICAL) and eligibleAmount is the
   // policy figure (FIXED_AID's flat cap, PER_DIEM_RATE's rate * days, UNIFORM_ANNUAL SELF_BUY's
   // per-piece rates, UNIFORM_PREPROBATION_KIT's kit total, MEDICAL's remaining balance):
   //   - eligible > requested: Java accepts an amount between the two with no reason; the mock
@@ -15900,6 +15897,24 @@ export const api = {
       if (!payload.eventDate) fail('ต้องระบุวันที่เกิดเหตุ', 400);
       if (!payload.requestedAmount || Number(payload.requestedAmount) <= 0) fail('requestedAmount ต้องมากกว่า 0', 400);
       if (!payload.reason || !payload.reason.trim()) fail('ต้องระบุเหตุผล', 400);
+      // Mirrors SpecialMoneyService.cutToEligible: a medical claim over the year's balance is filed at the balance,
+      // with the receipt figure in detail.claimedAmount. Nothing left refuses.
+      let requestedAmount = Number(payload.requestedAmount);
+      const detail = { ...(payload.detail || {}) };
+      delete detail.claimedAmount;
+      if (payload.requestType === 'MEDICAL') {
+        const year = Number(specialMoneyPayrollMonth().slice(0, 4));
+        const used = db.specialMoneyRequests
+          .filter((item) => item.employeeId === employeeId && item.requestType === 'MEDICAL'
+            && item.status === 'APPROVED' && item.payrollMonth && new Date(item.payrollMonth).getFullYear() === year)
+          .reduce((sum, item) => sum + Number(item.approvedAmount || 0), 0);
+        const remaining = Math.max(0, MEDICAL_ANNUAL_CAP - used);
+        if (remaining === 0) fail('ใช้วงเงินค่ารักษาพยาบาลของปีนี้ครบแล้ว ไม่มีวงเงินคงเหลือ', 400);
+        if (requestedAmount > remaining) {
+          detail.claimedAmount = String(requestedAmount);
+          requestedAmount = remaining;
+        }
+      }
 
       const id = Math.max(0, ...db.specialMoneyRequests.map((item) => item.id)) + 1;
       const now = new Date().toISOString();
@@ -15911,12 +15926,12 @@ export const api = {
         eventEndDate: payload.eventEndDate || null,
         receiptDate: payload.receiptDate || null,
         quantity: payload.quantity ?? 1,
-        requestedAmount: Number(payload.requestedAmount),
+        requestedAmount,
         approvedAmount: null,
         payrollBucket: type.payrollBucket,
         policyVersion: 1,
         reason: payload.reason.trim(),
-        detail: payload.detail || {},
+        detail,
         status: 'SUBMITTED',
         payrollMonth: null,
         capOverrideReason: null,
@@ -17450,7 +17465,9 @@ export const api = {
     },
     async unmapped() {
       hasRole('hr', 'ceo');
-      return delay({ badges: MOCK_UNMAPPED_BADGES });
+      // A badge resolves as soon as an employee holds it (AttendanceSql.RESOLVED_EMPLOYEE_JOIN).
+      return delay({ badges: MOCK_UNMAPPED_BADGES.filter(({ badge_code: code }) => !db.employees.some(
+        (employee) => employee.badge === code || employee.code === code)) });
     },
     async employees() {
       const user = requireSession();
@@ -22757,11 +22774,16 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
     // the factory's pre-existing products, which is the closest honest stand-in for commit()'s
     // incremental merge (old products not matched by the new file are carried forward, not
     // dropped).
-    async uploadAndCommit(factoryId, file, label) {
+    async uploadAndCommit(factoryId, file, label, thicknessFile) {
       hasRole('ceo', 'import');
       const fid = Number(factoryId);
-      if (!mockPriceImportFactories.some((f) => f.factoryId === fid)) {
+      const factory = mockPriceImportFactories.find((f) => f.factoryId === fid);
+      if (!factory) {
         fail(`ไม่พบ import profile สำหรับ factory id=${fid}`, 404);
+      }
+      // PriceImportService#uploadAndCommit: a profile with thickness_sidecar needs the second workbook.
+      if (factory.needsThicknessFile && !thicknessFile) {
+        fail('โรงงานนี้ส่งความหนามาแยกไฟล์ ต้องแนบไฟล์ความหนาด้วยจึงบันทึกราคาได้', 400);
       }
 
       const retainedRows = mockProductPrices.filter((p) => p.factoryId === fid).length;

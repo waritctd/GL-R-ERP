@@ -123,7 +123,12 @@ public class AttendanceCorrectionService {
         if (type == AttendanceCorrectionType.CHECK_OUT || type == AttendanceCorrectionType.BOTH) {
             repository.insertManualPunch(employeeId, siteCode, badgeCode, existing.requestedCheckOut(), workDate);
         }
-        dailyService.applyManualCorrection(new EmployeeDay(employeeId, workDate));
+        // This request is still SUBMITTED here, so its own times are laid over the earlier approvals by hand.
+        AttendanceCorrectionRepository.ApprovedTimes earlier = repository.findApprovedTimes(employeeId, workDate);
+        dailyService.applyManualCorrection(
+            new EmployeeDay(employeeId, workDate),
+            existing.requestedCheckIn() != null ? existing.requestedCheckIn() : earlier.checkIn(),
+            existing.requestedCheckOut() != null ? existing.requestedCheckOut() : earlier.checkOut());
     }
 
     @Transactional

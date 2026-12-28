@@ -74,6 +74,29 @@ class SpecialMoneyServiceTest {
         verify(notificationService).notify(eq(10L), eq("SPECIAL_MONEY_SUBMITTED"), anyString(), anyString(), eq("/employee-requests"), eq(true));
     }
 
+    @Test
+    void aMedicalClaimIsCutAgainstTheYearItWillBePaidIn() {
+        SubmitSpecialMoneyRequest request = weddingRequest(null, LocalDate.of(2026, 7, 1));
+        int thisYear = LocalDate.now(SpecialMoneyService.BUSINESS_ZONE).getYear();
+        // Every month left in this year is already processed, so approval would land in next year.
+        when(repository.payrollMonthProcessed(any()))
+            .thenAnswer(call -> call.<LocalDate>getArgument(0).getYear() == thisYear);
+        when(repository.employeeExists(10L)).thenReturn(true);
+        when(repository.findEligibility(eq(10L), any(LocalDate.class)))
+            .thenReturn(Optional.of(activeEligibility(10L)));
+        when(repository.findUsage(eq(10L), anyInt())).thenReturn(emptyUsage());
+        when(repository.findPolicyAmounts(anyString(), any(LocalDate.class))).thenReturn(weddingPolicy());
+        when(repository.findExcludedProvinces()).thenReturn(Set.of());
+
+        try {
+            service.submit("MEDICAL", request, user("employee", 10L));
+        } catch (RuntimeException ignored) {
+            // Only the balance year is under test.
+        }
+
+        verify(repository).findUsage(10L, thisYear + 1);
+    }
+
     /** Welfare has no submit-on-behalf for anyone, so the target employee is the ONLY thing this gate looks at --
      * not the caller's role, not their ฝ่าย. All three shapes that used to differ (a plain colleague, the
      * employee's own ผู้จัดการ, HR) now take the same branch. */

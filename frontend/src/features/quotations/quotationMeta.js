@@ -30,7 +30,7 @@
 // `ISSUED`/`EXPIRED` are unreachable for a DEAL_DIRECT row in practice (its single-shot approve()
 // only requests the APPROVED edge, and a DEAL_DIRECT quotation never expires): which edge a caller
 // requests decides what a row reaches, not which edges the table allows.
-import { holdsAllSalesDocumentsGrant, isOversightReader, isSalesOwner } from '../tickets/dealOwnership.js';
+import { holdsAllSalesDocumentsGrant, isOversightReader, isOwnerOrKeyer, isSalesOwner } from '../tickets/dealOwnership.js';
 import { bangkokTodayIso } from '../../utils/format.js';
 import { quarterOf, quarterRange } from '../../utils/quarter.js';
 export const DEAL_QUOTATION_TRANSITIONS = {
@@ -108,14 +108,17 @@ export function canCreateDealQuotationStandalone(user) {
   return user.role === 'sales' || user.role === 'sales_manager' || hasDealQuotationGrant(user);
 }
 
+/** The quotation's job as dealOwnership reads a deal: `salesRepId` is its owner, `keyedById` who typed it in. */
+const quotationDeal = (quotation) => ({ createdById: quotation.salesRepId, keyedById: quotation.keyedById });
+
 /** Mirrors DealQuotationService.update/submit/cancel/createRevision's owner gate: sales (deal
- * owner), sales_manager, or a canCreateQuotation-granted employee (the latter two "any deal").
+ * owner or keyer), sales_manager, or a canCreateQuotation-granted employee (the latter two "any deal").
  * Does NOT check docStatus; combine with isDealQuotationEditable / the specific transition
  * (canSubmitDealQuotation / canCancelDealQuotation / canReviseDealQuotation below). */
 export function canEditDealQuotation(user, quotation) {
   if (!user || !quotation) return false;
   if (user.role === 'sales_manager' || hasDealQuotationGrant(user) || holdsAllSalesDocumentsGrant(user)) return true;
-  return user.role === 'sales' && quotation.salesRepId != null && Number(quotation.salesRepId) === Number(user.id);
+  return user.role === 'sales' && isOwnerOrKeyer(quotationDeal(quotation), user.id);
 }
 
 /** DRAFT is the only editable status (plan: "Editing is DRAFT-only (WHERE clause enforced)"). */
@@ -162,7 +165,7 @@ export function canReviseDealQuotation(user, quotation, order) {
   if (closedJobLabel(quotation)) return false;
   if (quotation?.origin === 'PRICING_REQUEST') {
     return user?.role === 'sales'
-      && quotation.salesRepId != null && Number(quotation.salesRepId) === Number(user.id)
+      && isOwnerOrKeyer(quotationDeal(quotation), user.id)
       && (quotation.docStatus === 'ISSUED' || quotation.docStatus === 'REVISION_REQUESTED');
   }
   // Once the order is confirmed from a direct quotation it is the agreed order and cannot be revised

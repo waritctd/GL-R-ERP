@@ -51,7 +51,6 @@ vi.mock('../../api/index.js', async (importOriginal) => {
         updateStage: vi.fn(),
         // แก้ช่องทางดีล (EntryChannelFix): the remedy for the route gate's "— แก้ช่องทางดีลก่อน" refusal.
         setEntryChannel: vi.fn(),
-        revision: vi.fn(),
         editItems: vi.fn(),
         // Deal tracking.
         listActivities: vi.fn(),
@@ -290,7 +289,6 @@ describe('TicketDetailPage', () => {
     api.tickets.reserveStock.mockResolvedValue({ ticket: buildTicket() });
     api.tickets.recordDelivery.mockResolvedValue({ ticket: buildTicket() });
     api.tickets.completeDelivery.mockResolvedValue({ ticket: buildTicket() });
-    api.tickets.revision.mockResolvedValue({ ticket: buildTicket() });
     api.tickets.editItems.mockResolvedValue({ ticket: buildTicket() });
     // Default: no catalog matches. Tests that exercise the edit-items brand/model autocomplete set their own.
     api.catalog.prices.mockResolvedValue({ items: [] });

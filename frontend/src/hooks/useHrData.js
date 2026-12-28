@@ -97,6 +97,7 @@ export function useHrData({ user, showToast }) {
       queryClient.invalidateQueries({ queryKey: queryKeys.employees() });
       showToast('success', 'เพิ่มพนักงานเรียบร้อย');
     },
+    onError: (error) => showToast('error', error.message || 'เพิ่มพนักงานไม่สำเร็จ'),
   });
 
   const updateEmployeeMutation = useMutation({
@@ -107,6 +108,7 @@ export function useHrData({ user, showToast }) {
       queryClient.invalidateQueries({ queryKey: queryKeys.employeeDetail(id) });
       showToast('success', 'บันทึกข้อมูลพนักงานแล้ว');
     },
+    onError: (error) => showToast('error', error.message || 'บันทึกข้อมูลพนักงานไม่สำเร็จ'),
   });
 
   const createProfileRequestMutation = useMutation({

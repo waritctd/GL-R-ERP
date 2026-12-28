@@ -27,7 +27,7 @@ class EmployeeServiceTest {
     private final AuditService auditService = mock(AuditService.class);
     private final EmployeeService service = new EmployeeService(employees, profileRequests, auditService,
         mock(EmployeeAuthRepository.class), new TemporaryPasswordGenerator(), mock(PasswordEncoder.class),
-        mock(PayrollRepository.class));
+        mock(PayrollRepository.class), mock(th.co.glr.hr.attendance.daily.AttendanceDailyService.class));
 
     @Test
     void deniesCrossUserEmployeeDetailBeforeRepositoryLookup() {
