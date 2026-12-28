@@ -559,6 +559,16 @@ public class AttendanceDailyRepository {
         );
     }
 
+    /** Binds the badge's unstamped scans to the employee they resolve to right now. */
+    public void stampWaitingScans(long employeeId, String badge) {
+        jdbc.update(
+            "UPDATE hr.attendance_punch SET employee_id = :employeeId"
+                + " WHERE punch_id IN (SELECT p.punch_id FROM hr.attendance_punch p"
+                + RESOLVED_EMPLOYEE_JOIN
+                + " WHERE p.badge_code = :badge AND p.employee_id IS NULL AND e.employee_id = :employeeId)",
+            new MapSqlParameterSource().addValue("badge", badge).addValue("employeeId", employeeId));
+    }
+
     /** Oldest business date with any punch, or null when the ledger is empty. */
     public LocalDate findEarliestPunchDate() {
         return jdbc.queryForObject(

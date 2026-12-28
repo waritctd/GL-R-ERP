@@ -76,6 +76,10 @@ class EmployeeServiceCreateSeedsPayrollDefaultsIntegrationTest extends AbstractP
             .hasMessageContaining("บัตร ตัวอย่าง");
         assertThat(employeeService.update(id, badge("  "), hr()).badge()).isNull();
         assertThat(employeeService.update(other, badge("00012345"), hr()).badge()).isEqualTo("00012345");
+        // The scans stay with the person who held the card when they were made.
+        assertThat(jdbc.queryForList(
+                "SELECT DISTINCT employee_id FROM hr.attendance_punch WHERE badge_code = '00012345'", Map.of(), Long.class))
+            .containsExactly(id);
     }
 
     private void scan(String badge, String at) {
