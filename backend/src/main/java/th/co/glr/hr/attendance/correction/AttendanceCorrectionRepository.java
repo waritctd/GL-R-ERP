@@ -138,6 +138,28 @@ public class AttendanceCorrectionRepository {
 
     // --- attendance_punch write (approve-only; see AttendanceCorrectionService#approve) ----------
 
+    /** The times already approved for this employee-day, the latest approval per side. Either may be null. */
+    public ApprovedTimes findApprovedTimes(long employeeId, LocalDate workDate) {
+        return jdbc.queryForObject("""
+            SELECT
+              (SELECT requested_check_in FROM hr.attendance_correction_request
+                WHERE employee_id = :employeeId AND work_date = :workDate AND status = 'APPROVED'
+                  AND requested_check_in IS NOT NULL
+                ORDER BY reviewed_at DESC, request_id DESC LIMIT 1) AS check_in,
+              (SELECT requested_check_out FROM hr.attendance_correction_request
+                WHERE employee_id = :employeeId AND work_date = :workDate AND status = 'APPROVED'
+                  AND requested_check_out IS NOT NULL
+                ORDER BY reviewed_at DESC, request_id DESC LIMIT 1) AS check_out
+            """, new MapSqlParameterSource()
+            .addValue("employeeId", employeeId)
+            .addValue("workDate", workDate),
+            (rs, rowNum) -> new ApprovedTimes(
+                rs.getObject("check_in", OffsetDateTime.class),
+                rs.getObject("check_out", OffsetDateTime.class)));
+    }
+
+    public record ApprovedTimes(OffsetDateTime checkIn, OffsetDateTime checkOut) {}
+
     /** The badge_code an HR-corrected punch should carry. This is a label for audit/debugging only (the punch's
      * employee_id column, not badge_code, is what every read path actually joins on) -- see
      * hr.attendance_punch.badge_code's V7 column comment. */
@@ -176,9 +198,10 @@ public class AttendanceCorrectionRepository {
     /** Inserts one HR-corrected punch. Always punch_source = 'MANUAL', ingest_method = 'MANUAL_ENTRY' -- the two
      * enum slots V7 reserved for exactly this and that, before this feature, nothing wrote (see V7's
      * chk_attendance_punch_source/ chk_attendance_ingest_method). */
-    public long insertManualPunch(
+    public void insertManualPunch(
             long employeeId, String siteCode, String badgeCode, OffsetDateTime punchTime, LocalDate workDate) {
-        Long punchId = jdbc.queryForObject("""
+        // A later request may repeat an already approved time; that punch is already there.
+        jdbc.update("""
             INSERT INTO hr.attendance_punch (
                 site_code, employee_id, badge_code, punch_time, work_date,
                 punch_source, ingest_method
@@ -187,14 +210,13 @@ public class AttendanceCorrectionRepository {
                 :siteCode, :employeeId, :badgeCode, :punchTime, :workDate,
                 'MANUAL', 'MANUAL_ENTRY'
             )
-            RETURNING punch_id
+            ON CONFLICT DO NOTHING
             """, new MapSqlParameterSource()
             .addValue("siteCode", siteCode)
             .addValue("employeeId", employeeId)
             .addValue("badgeCode", badgeCode)
             .addValue("punchTime", punchTime)
-            .addValue("workDate", workDate), Long.class);
-        return punchId == null ? 0 : punchId;
+            .addValue("workDate", workDate));
     }
 
     private String baseSelect() {

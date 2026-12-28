@@ -139,6 +139,15 @@ public class AttendanceDailyRepository {
 
     /** That employee's punches on that date, oldest first. */
     public List<PunchRecord> findPunchesFor(long employeeId, LocalDate workDate) {
+        return punchesFor(employeeId, workDate, "");
+    }
+
+    /** #findPunchesFor without the punches an approved correction wrote: what the scanners themselves saw. */
+    public List<PunchRecord> findScannedPunchesFor(long employeeId, LocalDate workDate) {
+        return punchesFor(employeeId, workDate, " AND p.punch_source <> 'MANUAL'");
+    }
+
+    private List<PunchRecord> punchesFor(long employeeId, LocalDate workDate, String sourceClause) {
         MapSqlParameterSource params = new MapSqlParameterSource()
             .addValue("employeeId", employeeId)
             .addValue("workDate", workDate);
@@ -149,6 +158,7 @@ public class AttendanceDailyRepository {
                 + RESOLVED_EMPLOYEE_JOIN
                 + " WHERE p.work_date = :workDate"
                 + "   AND COALESCE(p.employee_id, e.employee_id) = :employeeId"
+                + sourceClause
                 + " ORDER BY p.punch_time, p.punch_id",
             params,
             (rs, rowNum) -> new PunchRecord(
