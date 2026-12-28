@@ -184,7 +184,7 @@ public class PaymentReversalService {
         // Money with its own way back is pointed there, and nothing else is worth listing.
         if (group.stream().anyMatch(r -> "TAX_INVOICE".equals(r.source()))) {
             out.add(new PaymentReversalDtos.ReversalBlocker("TAX_INVOICE", "ใบกำกับภาษีของรอบส่งของ",
-                "เงินรายการนี้มาจากใบกำกับภาษี ยกเลิกใบกำกับที่รอบส่งของแทน", "/tickets/" + ticketId + "?tab=ship",
+                "เงินรายการนี้มาจากใบกำกับภาษี ถ้ายังไม่ส่งของ ยกเลิกใบกำกับที่รอบส่งของแทน ถ้าส่งของแล้ว ให้ฝ่ายบัญชีปรับยอด", "/tickets/" + ticketId + "?tab=ship",
                 "ดูรอบส่งของ"));
             return out;
         }
