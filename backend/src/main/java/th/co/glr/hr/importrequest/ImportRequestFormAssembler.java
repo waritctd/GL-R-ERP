@@ -73,9 +73,19 @@ final class ImportRequestFormAssembler {
             row.issuedByName(),
             factoryCopy ? null : row.depositReceivedDate(),
             row.items().stream()
-                .map(it -> new ImportRequestFormData.Line(it.seq(), it.code(), it.size(), it.qty(),
+                .map(it -> new ImportRequestFormData.Line(it.seq(), codeWithModel(it.code(), it.model()), it.size(), it.qty(),
                                                           it.unit(), it.note()))
                 .toList());
+    }
+
+    /** The Code cell: "code · model", or whichever one is present; identical values print once. */
+    private static String codeWithModel(String code, String model) {
+        String c = blankToNull(code);
+        String m = blankToNull(model);
+        if (c == null) {
+            return m;
+        }
+        return m == null || c.equalsIgnoreCase(m) ? c : c + " · " + m;
     }
 
     private static String blankToNull(String s) {
