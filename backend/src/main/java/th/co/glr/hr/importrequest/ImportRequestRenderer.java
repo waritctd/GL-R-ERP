@@ -366,18 +366,37 @@ public class ImportRequestRenderer {
         cs.beginText();
         cs.setFont(font, size);
         cs.newLineAtOffset(x, baseline);
-        cs.showText(text);
+        cs.showText(printable(font, text));
         cs.endText();
     }
 
     private static float width(PDFont font, String text, float size) {
         try {
-            return font.getStringWidth(text) / 1000f * size;
+            return font.getStringWidth(printable(font, text)) / 1000f * size;
         } catch (IOException e) {
             // getStringWidth only throws on a glyph the font cannot measure; treating that as "very wide" makes the fit
             // loop shrink rather than overflow the cell.
             return Float.MAX_VALUE;
         }
+    }
+
+    /** Hand-typed text as the font can print it: PDFBox throws on a tab, a newline or a missing glyph, so
+     * whitespace and control characters become a space and anything else the font lacks becomes "?". */
+    private static String printable(PDFont font, String text) {
+        StringBuilder out = new StringBuilder(text.length());
+        text.codePoints().forEach(cp -> {
+            if (Character.isWhitespace(cp) || Character.isISOControl(cp)) {
+                out.append(' ');
+                return;
+            }
+            try {
+                font.encode(Character.toString(cp));
+                out.appendCodePoint(cp);
+            } catch (IllegalArgumentException | IOException e) {
+                out.append('?');
+            }
+        });
+        return out.toString();
     }
 
     private static float baselineOf(int row) {

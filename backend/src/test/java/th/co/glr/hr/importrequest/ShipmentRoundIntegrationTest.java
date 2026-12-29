@@ -531,6 +531,12 @@ class ShipmentRoundIntegrationTest extends AbstractPostgresIntegrationTest {
         assertThat(pdfText(irService.renderStored(order, owner))).contains("ZX-101 · Quartzo");
         jdbc.update(setLine, Map.of("c", "Quartzo", "m", " quartzo ", "r", order));
         assertThat(pdfText(irService.renderStored(order, owner)).toLowerCase()).containsOnlyOnce("quartzo");
+        jdbc.update(setLine, Map.of("c", "Quartzo Matt 60x120", "m", "quartzo", "r", order));
+        assertThat(pdfText(irService.renderStored(order, owner)).toLowerCase()).containsOnlyOnce("quartzo");
+        jdbc.update(setLine, Map.of("c", "YZI612S50", "m", "S50", "r", order));
+        assertThat(pdfText(irService.renderStored(order, owner))).contains("YZI612S50 · S50");
+        jdbc.update(setLine, Map.of("c", "ZX-101", "m", "Quar\ttzo 石", "r", order));
+        assertThat(pdfText(irService.renderStored(order, owner))).contains("ZX-101 · Quar tzo ?");
         jdbc.update("INSERT INTO hr.employee_grant (employee_id, capability) SELECT employee_id, 'SEE_SHOWROOM_ORDERS' FROM hr.employee WHERE employee_id = :id ON CONFLICT (employee_id, capability) WHERE revoked_at IS NULL DO NOTHING", Map.of("id", otherRep.id()));
         irService.get(order, otherRep);
         long sample = noProject.create(orderRequest("SAMPLE", 3), owner).id();
