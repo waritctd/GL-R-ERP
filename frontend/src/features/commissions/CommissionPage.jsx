@@ -17,7 +17,7 @@ import { useIsDesktop, useIsMobile } from '../../hooks/useIsMobile.js';
 import { cn } from '../../utils/cn.js';
 import { InvoiceFromDealForm } from './InvoiceFromDealForm.jsx';
 import { emptyInvoiceForm, prepareInvoiceAttachment, toCreateFromDealPayload } from './invoiceFromDeal.js';
-import { commissionStatusLabel as statusInfo, dealStageLabel, formatMoney, formatThaiMonthYearFromMonthInputValue, formatThaiMonthYearLongFromMonthInputValue } from '../../utils/format.js';
+import { commissionStatusLabel as statusInfo, dealStageLabel, formatMoney, formatThaiMonthYearFromMonthInputValue, formatThaiMonthYearLongFromMonthInputValue, bangkokTodayIso } from '../../utils/format.js';
 import { ApprovalBoard } from './ApprovalBoard.jsx';
 import { CommissionStatement, DeskCommissionStatement } from './CommissionStatement.jsx';
 import { MANUAL_KIND_LABELS, MANUAL_KINDS, isManualKind, monthOf } from './commissionRecord.js';
@@ -25,11 +25,10 @@ import { DeskReceiptLedger, ReceiptLedger } from './ReceiptLedger.jsx';
 import { WeightSegmented } from './WeightSegmented.jsx';
 
 /* Hallmark · redesign · system: design.md (Operations Control Desk) · pre-emit critique: P4 H4 E3 S4 R4 V3 (V: design.md locks the system, so variety is deliberately low; E3: the stock-line segmented states are proven by tests, but only the locked import-line state was seen in a browser) */
-const thisMonth = new Date().toISOString().slice(0, 7);
+const thisMonth = bangkokTodayIso().slice(0, 7);
 
-// The sales_manager / ceo page opens on the current PAYROLL month in Bangkok time (UTC+7, no DST).
-// `thisMonth` above is a UTC slice: between 00:00 and 07:00 on the 1st it is still last month.
-const bangkokMonth = () => new Date(Date.now() + 7 * 3600 * 1000).toISOString().slice(0, 7);
+// The sales_manager / ceo page opens on the current PAYROLL month in Bangkok time.
+const bangkokMonth = () => bangkokTodayIso().slice(0, 7);
 const APPROVAL_STATUSES = ['SUBMITTED', 'MANAGER_APPROVED', 'APPROVED'];
 
 const emptyCreateForm = emptyInvoiceForm();

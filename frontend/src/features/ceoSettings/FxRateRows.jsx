@@ -6,7 +6,7 @@ import { Button } from '../../components/common/Button.jsx';
 import { Icon } from '../../components/common/Icon.jsx';
 import { PhoneChips } from '../../components/common/phone.jsx';
 import { useIsMobile } from '../../hooks/useIsMobile.js';
-import { formatThaiDate } from '../../utils/format.js';
+import { bangkokTodayIso, formatThaiDate } from '../../utils/format.js';
 
 // Mirrors FxResolver.MAX_RATE_AGE_DAYS.
 const FX_RATE_MAX_AGE_DAYS = 7;
@@ -20,7 +20,7 @@ function isFxRateStale(effectiveDate) {
   if (!effectiveDate) return false;
   const effectiveMs = Date.parse(`${effectiveDate}T00:00:00Z`);
   if (Number.isNaN(effectiveMs)) return false;
-  const todayIso = new Date().toISOString().slice(0, 10);
+  const todayIso = bangkokTodayIso();
   const ageDays = Math.round((Date.parse(`${todayIso}T00:00:00Z`) - effectiveMs) / 86400000);
   return ageDays > FX_RATE_MAX_AGE_DAYS;
 }

@@ -281,7 +281,7 @@ public class LeaveController {
     /** Same "no year given -> this year" default LeaveService's own report/balances methods already apply, needed
      * here again only for the download filename. */
     private static int resolvedYear(Integer year) {
-        return year == null ? LocalDate.now().getYear() : year;
+        return year == null ? LocalDate.now(java.time.ZoneId.of("Asia/Bangkok")).getYear() : year;
     }
 
     @PostMapping("/{id}/approve")

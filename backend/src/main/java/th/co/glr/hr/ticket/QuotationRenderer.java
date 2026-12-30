@@ -275,7 +275,7 @@ public class QuotationRenderer {
         TicketSummaryDto s = ticket.summary();
         LocalDate issueDate = quotation.issuedAt() != null
             ? quotation.issuedAt().atZone(ZoneId.of("Asia/Bangkok")).toLocalDate()
-            : LocalDate.now();
+            : LocalDate.now(ZoneId.of("Asia/Bangkok"));
 
         String salesLine = quotation.issuedByName() != null ? "Sales : " + quotation.issuedByName() : "";
 

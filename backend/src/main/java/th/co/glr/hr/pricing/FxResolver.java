@@ -2,6 +2,7 @@ package th.co.glr.hr.pricing;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.time.ZoneId;
 import org.springframework.http.HttpStatus;
 import th.co.glr.hr.common.ApiException;
 
@@ -70,7 +71,7 @@ public final class FxResolver {
         String currency = firstText(currencyValue, "THB").toUpperCase();
         if ("THB".equals(currency)) {
             return fxRates.findByCurrency("THB")
-                .orElseGet(() -> new FxRateDto(0L, "THB", ONE, LocalDate.now(), null, "THB", null, null));
+                .orElseGet(() -> new FxRateDto(0L, "THB", ONE, LocalDate.now(ZoneId.of("Asia/Bangkok")), null, "THB", null, null));
         }
         FxRateDto rate = fxRates.findByCurrency(currency)
             .orElseThrow(() -> new ApiException(HttpStatus.UNPROCESSABLE_CONTENT,
@@ -83,7 +84,7 @@ public final class FxResolver {
                 "อัตราแลกเปลี่ยน " + currency + " ไม่มีวันที่มีผล (effective date)"
                     + " — กรุณาปรับปรุงที่ ตั้งค่า CEO → อัตราแลกเปลี่ยน ก่อนคำนวณต้นทุน");
         }
-        if (rate.effectiveDate().isBefore(LocalDate.now().minusDays(MAX_RATE_AGE_DAYS))) {
+        if (rate.effectiveDate().isBefore(LocalDate.now(ZoneId.of("Asia/Bangkok")).minusDays(MAX_RATE_AGE_DAYS))) {
             throw new ApiException(HttpStatus.UNPROCESSABLE_CONTENT,
                 "อัตราแลกเปลี่ยน " + currency + " มีผล ณ วันที่ " + rate.effectiveDate()
                     + " ซึ่งเก่าเกิน " + MAX_RATE_AGE_DAYS + " วัน — กรุณาปรับปรุงที่ ตั้งค่า CEO → อัตราแลกเปลี่ยน ก่อนคำนวณต้นทุน");

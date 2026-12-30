@@ -7,6 +7,7 @@ import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.Year;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -61,7 +62,7 @@ public class DealQuotationRepository {
      * across both flows (the number column is UNIQUE). */
     public String nextQuotationCode() {
         long seq = jdbc.queryForObject("SELECT nextval('sales.quotation_code_seq')", Map.of(), Long.class);
-        return "QT-" + Year.now() + "-" + String.format("%04d", seq);
+        return "QT-" + Year.now(ZoneId.of("Asia/Bangkok")) + "-" + String.format("%04d", seq);
     }
 
     /**
@@ -1871,7 +1872,7 @@ public class DealQuotationRepository {
         // #approveAndIssuePricingRequestOrigin's own LocalDate.now(BANGKOK)) — CURRENT_DATE reads
         // the DB SESSION's timezone instead, which is not guaranteed to be Bangkok. So this
         // query binds an explicit Bangkok "today" parameter instead of trusting the session TZ
-        // to agree (unlike the legacy CustomerQuotationRepository query it was modelled on).
+        // to agree.
         LocalDate bangkokToday = LocalDate.now(java.time.ZoneId.of("Asia/Bangkok"));
         return jdbc.query("""
             UPDATE sales.quotation
