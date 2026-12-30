@@ -284,6 +284,55 @@ class CommissionAutoCreateIntegrationTest extends AbstractPostgresIntegrationTes
         assertThat(created.dealAmountMismatch()).isFalse();
     }
 
+    // Owner rule 2026-12-30: an English quotation carries no VAT, so nothing is stripped from what was received --
+    // on the stored line, the month's tier base, a manager's edit and the clawback.
+    @Test
+    void englishJobsCommissionBaseIsTheAmountReceived_throughSummaryEditAndClawback() {
+        long ticketId = driveDealToClosedPaid(new BigDecimal("10"));
+        jdbc.update("UPDATE sales.quotation SET document_language = 'EN' WHERE ticket_id = :t", Map.of("t", ticketId));
+
+        CommissionRecord created = commissionService.createFromDeal(
+            ticketId, "INV-EN-" + UUID.randomUUID().toString().substring(0, 8), LocalDate.of(2026, 6, 15),
+            new BigDecimal("1000000.00"), null, null, null, null, null, null, null, invoiceFile(), accountActor);
+        assertThat(created.commissionableBase()).isEqualByComparingTo("1000000.00");
+        assertThat(monthlyBase(created)).isEqualByComparingTo("1000000.00");
+
+        CommissionRecord edited = commissionService.updateDeductions(created.id(), new UpdateCommissionDeductionsRequest(
+            null, new BigDecimal("500.00"), null, null, null, null, null, null, null, "bank fee"), salesManagerActor);
+        assertThat(edited.commissionableBase()).isEqualByComparingTo("999500.00");
+
+        commissionService.approve(created.id(), salesManagerActor);
+        commissionService.approve(created.id(), ceoActor);
+        CommissionRecord clawback = commissionService.createClawback(
+            created.id(), new CreateClawbackRequest("returned"), ceoActor);
+        assertThat(clawback.commissionableBase()).isEqualByComparingTo("-999500.00");
+        // the clawback lands in the current month and takes the same base back out
+        assertThat(commissions.sumActiveWeightedActualReceived(clawback.salesRepId(), clawback.payrollMonth()))
+            .isEqualByComparingTo(new BigDecimal("-999500.00").multiply(new BigDecimal("1.07")));
+    }
+
+    // A Thai line that happens to hold base = received (imported or seeded data) keeps its figures: only a job quoted
+    // in English is read as carrying no VAT.
+    @Test
+    void aThaiJobsLineWithEqualFigures_stillHasVatStrippedFromTheMonthsBase() {
+        long ticketId = driveDealToClosedPaid(new BigDecimal("10"));
+        CommissionRecord created = commissionService.createFromDeal(
+            ticketId, "INV-TH-" + UUID.randomUUID().toString().substring(0, 8), LocalDate.of(2026, 6, 15),
+            new BigDecimal("1070000.00"), null, null, null, null, null, null, null, invoiceFile(), accountActor);
+        assertThat(created.commissionableBase()).isEqualByComparingTo("1000000.00");
+        jdbc.update("UPDATE sales.commission_record SET commissionable_base = actual_received WHERE commission_id = :id",
+            Map.of("id", created.id()));
+
+        assertThat(monthlyBase(created)).isEqualByComparingTo("1000000.00");
+        assertThat(commissions.sumActiveWeightedActualReceived(created.salesRepId(), created.payrollMonth()))
+            .isEqualByComparingTo("1070000.00");
+    }
+
+    private BigDecimal monthlyBase(CommissionRecord record) {
+        return commissionService.monthlySummary(record.salesRepId(), record.payrollMonth(), ceoActor)
+            .commissionableBase();
+    }
+
     // Fixture helpers (same pattern as CommissionDealLinkageIntegrationTest).
 
     private MultipartFile invoiceFile() {

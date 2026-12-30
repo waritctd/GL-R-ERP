@@ -43,6 +43,7 @@ public class CommissionRepository {
                inv.withholding_tax, inv.overpayment,
                inv.invoice_attachment_id, fa.file_name AS invoice_attachment_file_name,
                inv.created_at AS invoice_created_at, inv.updated_at AS invoice_updated_at,
+               %s AS vat_free,
                job.code AS job_code, job.customer_name AS job_customer_name, job_project.name AS job_project_name
           FROM sales.commission_record cr
           -- LEFT JOIN (not JOIN): manual entries (kind ADJUSTMENT/MANAGER, V84) have invoice_id
@@ -57,7 +58,16 @@ public class CommissionRepository {
           LEFT JOIN hr.file_attachment fa ON fa.attachment_id = inv.invoice_attachment_id
           LEFT JOIN sales.ticket job ON job.ticket_id = cr.source_ticket_id
           LEFT JOIN customers.project job_project ON job_project.project_id = job.project_id
-        """;
+        """.formatted(vatFreeSql("cr"));
+
+    /** SQL for "this stored line carries no VAT": base equals amount received AND its job has an English quotation.
+     * The second half keeps a Thai line that happens to hold equal figures (imports, seeds) as it always was. */
+    private static String vatFreeSql(String line) {
+        return """
+            (%1$s.actual_received <> 0 AND %1$s.commissionable_base = %1$s.actual_received
+             AND EXISTS(SELECT 1 FROM sales.quotation en
+                         WHERE en.ticket_id = %1$s.source_ticket_id AND en.document_language = 'EN'))""".formatted(line);
+    }
 
     private final NamedParameterJdbcTemplate jdbc;
 
@@ -153,6 +163,11 @@ public class CommissionRepository {
             ));
     }
 
+    /** SQL for {@link CommissionRecord#tierReceived}: a line stored with no VAT stripped (base = received) is grossed
+     * up, so the one division in {@link CommissionCalculator#monthlyTierBase} returns it whole. */
+    private static final String TIER_RECEIVED = "(cr.actual_received * CASE WHEN " + vatFreeSql("cr")
+        + " THEN " + CommissionCalculator.VAT_DIVISOR.toPlainString() + " ELSE 1 END)";
+
     /**
      * The exact, un-divided sum of {@code actual_received &times; weight_multiplier} across every
      * active (non-VOID, non-REJECTED) commission record for the rep/month. This is real money
@@ -173,12 +188,12 @@ public class CommissionRepository {
      */
     public BigDecimal sumActiveWeightedActualReceived(long salesRepId, LocalDate payrollMonth) {
         BigDecimal value = jdbc.queryForObject("""
-            SELECT COALESCE(SUM(actual_received * COALESCE(effective_weight_multiplier, weight_multiplier)), 0)
-              FROM sales.commission_record
+            SELECT COALESCE(SUM(%s * COALESCE(effective_weight_multiplier, weight_multiplier)), 0)
+              FROM sales.commission_record cr
              WHERE sales_rep_id = :salesRepId
                AND payroll_month = :payrollMonth
                AND status NOT IN ('VOID', 'REJECTED')
-            """,
+            """.formatted(TIER_RECEIVED),
             new MapSqlParameterSource()
                 .addValue("salesRepId", salesRepId)
                 .addValue("payrollMonth", payrollMonth),
@@ -196,12 +211,12 @@ public class CommissionRepository {
      */
     public BigDecimal sumActiveActualReceived(long salesRepId, LocalDate payrollMonth) {
         BigDecimal value = jdbc.queryForObject("""
-            SELECT COALESCE(SUM(actual_received), 0)
-              FROM sales.commission_record
+            SELECT COALESCE(SUM(%s), 0)
+              FROM sales.commission_record cr
              WHERE sales_rep_id = :salesRepId
                AND payroll_month = :payrollMonth
                AND status NOT IN ('VOID', 'REJECTED')
-            """,
+            """.formatted(TIER_RECEIVED),
             new MapSqlParameterSource()
                 .addValue("salesRepId", salesRepId)
                 .addValue("payrollMonth", payrollMonth),
@@ -356,13 +371,13 @@ public class CommissionRepository {
      * non-zero manual row could never leak in). */
     public BigDecimal sumCompanyActualReceived(LocalDate payrollMonth, boolean approvedOnly) {
         BigDecimal value = jdbc.queryForObject("""
-            SELECT COALESCE(SUM(actual_received), 0)
-              FROM sales.commission_record
+            SELECT COALESCE(SUM(%s), 0)
+              FROM sales.commission_record cr
              WHERE payroll_month = :payrollMonth
                AND kind IN ('SALE', 'CLAWBACK')
                AND (CASE WHEN :approvedOnly THEN status = 'APPROVED'
                          ELSE status NOT IN ('VOID', 'REJECTED') END)
-            """,
+            """.formatted(TIER_RECEIVED),
             new MapSqlParameterSource()
                 .addValue("payrollMonth", payrollMonth)
                 .addValue("approvedOnly", approvedOnly),
@@ -1011,7 +1026,8 @@ public class CommissionRepository {
                 sourceTicketId,
                 rs.getString("job_code"),
                 rs.getString("job_customer_name"),
-                rs.getString("job_project_name"))
+                rs.getString("job_project_name")),
+            rs.getBoolean("vat_free")
         );
     }
 

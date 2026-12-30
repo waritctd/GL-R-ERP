@@ -532,6 +532,18 @@ describe('DepositNoticePage', () => {
     }
   });
 
+  // Owner rule 2026-12-30: an English quotation carries no VAT, so the preview of a save strips none.
+  it('previews no VAT on a draft that bills an English quotation', async () => {
+    api.dealQuotations.listForTicket.mockResolvedValue({ items: [{ id: 5, number: 'QT-EN-1', documentLanguage: 'EN' }] });
+    api.depositNotices.listByTicket.mockResolvedValue({
+      depositNotices: [{ ...validDraftDoc, reference: 'QT-EN-1', depositPercent: 0.3, vatPercent: 0.07 }],
+    });
+    renderDepositNoticePage();
+
+    await waitFor(() => expect(summaryLine(/ภาษีมูลค่าเพิ่ม 0%/)).toBe('ภาษีมูลค่าเพิ่ม 0% (คิดจากมัดจำ) ฿0.00'));
+    expect(summaryLine('รวมเป็นเงินที่ต้องชำระ')).toBe('รวมเป็นเงินที่ต้องชำระ ฿150.00');
+  });
+
   it('uses the served document vatPercent (10%) in the VAT label and amount, not the 7% fallback', async () => {
     api.depositNotices.listByTicket.mockResolvedValue({
       depositNotices: [{ ...validDraftDoc, vatPercent: 0.10 }],

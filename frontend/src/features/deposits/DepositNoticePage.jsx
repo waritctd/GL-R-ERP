@@ -26,7 +26,7 @@ import { depositNoticeStatusLabel, formatThaiDate } from '../../utils/format.js'
 import { downloadBlob } from '../../utils/download.js';
 import { DocumentDownloadSheet } from '../tickets/DocumentDownloadSheet.jsx';
 import { warnIfBundleSkipped } from '../../utils/userMessages.js';
-import { round2 } from '../quotations/quotationMeta.js';
+import { round2, vatRateForLanguage } from '../quotations/quotationMeta.js';
 import {
   createDepositNoticeDraft, dealQuotationsWithConfirmedQueryOptions, depositNoticeFileName, resolveNoticeQuotation,
   subtotalsDiffer,
@@ -819,9 +819,14 @@ export function DepositNoticePage({ user, ticketId, onBack, backTo, backLabel = 
   // Recalculate summary from form items as DepositNoticeRepository#depositAmounts does (HALF_UP to the satang), so
   // the screen matches the stored document: the percent of the VAT-inclusive total, then VAT backed out of it.
   const subtotal = round2(form.items.reduce((sum, it) => sum + lineAmount(it), 0));
-  // the served document's own vatPercent always wins once one exists — only before that (no `doc` yet) does this
-  // fall back to FALLBACK_VAT_PERCENT above.
-  const vatPercent = Number(doc?.vatPercent ?? FALLBACK_VAT_PERCENT);
+  const referencedQuotation = resolveNoticeQuotation(dealQuotationsQuery.data, form.reference);
+  // Read-only view: an issued notice until แก้ไข is pressed, and always for a viewer who may not write (draft too).
+  const locked = !canWrite || (doc?.status === 'ISSUED' && !editingIssued);
+  // What a save would store follows the quotation's language (DepositNoticeRepository#vatRate: none on an English
+  // one). A locked notice, or one with no quotation to read, shows the served vatPercent.
+  const vatPercent = !locked && referencedQuotation?.documentLanguage
+    ? vatRateForLanguage(referencedQuotation.documentLanguage)
+    : Number(doc?.vatPercent ?? FALLBACK_VAT_PERCENT);
   // feedback #88: typing the ยอดมัดจำ (รวม VAT) switches to amount mode; typing the % switches back (form.depositTotal '')
   const typedMode = form.depositTotal !== '';
   const live = typedMode
@@ -837,8 +842,6 @@ export function DepositNoticePage({ user, ticketId, onBack, backTo, backLabel = 
   const isIssued = doc?.status === 'ISSUED';
   const canCancel = isIssued && (canWrite || ['sales_manager', 'ceo'].includes(user?.role));
   const cancelledNotices = (depositNoticesQuery.data ?? []).filter((d) => d.status === 'CANCELLED');
-  // Read-only view: an issued notice until แก้ไข is pressed, and always for a viewer who may not write (draft too).
-  const locked = !canWrite || (isIssued && !editingIssued);
   // A locked notice shows what is stored (and printed): one issued under an earlier rounding rule keeps its own
   // figures. The live calculation is the preview of what a save would store.
   const stored = locked && doc?.totalPayable != null;
@@ -846,7 +849,6 @@ export function DepositNoticePage({ user, ticketId, onBack, backTo, backLabel = 
   const vat = stored ? Number(doc.vatAmount) : liveVat;
   const deposit = stored ? Number(doc.depositAmount) : live?.deposit ?? 0;
   const amountInvalid = !stored && live == null;
-  const referencedQuotation = resolveNoticeQuotation(dealQuotationsQuery.data, form.reference);
   const noticePercent = typedMode && !stored ? Math.round((live?.percent ?? 0) * 100) : Math.round(Number(form.depositPercent) * 100);
   // A quotation with no % stored means the 30% default (as everywhere else).
   const quotationPercent = referencedQuotation ? (referencedQuotation.depositPercent ?? 30) : null;

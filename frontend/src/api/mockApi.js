@@ -2388,25 +2388,33 @@ function mockEchoOnlyDepositItems(supplied, stored = []) {
   });
 }
 
+// DepositNoticeRepository#vatRate: none when the quotation the notice references (else the governing one) is English.
+function mockDepositVatRate(doc) {
+  const quotation = mockDealQuotations.find((q) => q.ticketId === doc.ticketId && q.number === doc.reference)
+    ?? mockGoverningQuotationForDepositNotice(doc.ticketId)?.quotation;
+  return quotation?.documentLanguage === 'EN' ? 0 : 0.07;
+}
+
 function buildMockDoc(doc) {
+  const vatRate = mockDepositVatRate(doc);
   const items = doc.items ?? [];
   const depositPct = doc.depositPercent ?? 0.5;
   // The subtotal is the sum of the per-line 2 dp amounts (a line's stored amount, else net x qty).
   const subtotal = round2(items.reduce((s, it) => s + round2(it.amount ?? (Number(it.netUnitPrice) || 0) * (Number(it.qty) || 0)), 0));
   // feedback #88 (DepositNoticeRepository#typedDepositAmounts): a typed total wins and the percent follows it.
-  const gross    = round2(subtotal + round2(subtotal * 0.07));
+  const gross    = round2(subtotal + round2(subtotal * vatRate));
   const typed    = doc.typedTotal != null ? round2(Number(doc.typedTotal)) : null;
   // As DepositNoticeRepository#depositAmounts: the percent of the VAT-inclusive total, VAT backed out of it.
   const total    = typed ?? round2(gross * depositPct);
-  const vat      = round2((total * 0.07) / 1.07);
+  const vat      = round2((total * vatRate) / (1 + vatRate));
   const deposit  = round2(total - vat);
   const percent  = typed != null && gross > 0 ? Math.round((typed / gross) * 10000) / 10000 : doc.depositPercent;
-  return { ...doc, depositPercent: percent, typedTotal: typed, subtotal, depositAmount: deposit, vatAmount: vat, totalPayable: total };
+  return { ...doc, depositPercent: percent, typedTotal: typed, subtotal, depositAmount: deposit, vatPercent: vatRate, vatAmount: vat, totalPayable: total };
 }
 
 // DepositNoticeRepository#typedDepositAmounts' limit: 0 < typed <= the quotation's VAT-inclusive total, else 400.
-function requireMockTypedWithin(subtotal, typed) {
-  const gross = round2(subtotal + round2(subtotal * 0.07));
+function requireMockTypedWithin({ subtotal, vatPercent }, typed) {
+  const gross = round2(subtotal + round2(subtotal * vatPercent));
   const total = round2(Number(typed));
   if (!(total > 0) || total > gross) {
     fail(`ยอดมัดจำต้องมากกว่า 0 และไม่เกินยอดรวมใบเสนอราคา (฿${gross.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })})`, 400);
@@ -2430,7 +2438,7 @@ ${doc.projectName ? `<div>โครงการ: ${doc.projectName}</div>` : ''}
 <table><thead><tr><th>ลำดับ</th><th>รายละเอียด</th><th>จำนวน</th><th>หน่วย</th><th>ราคา/หน่วย</th><th>ราคาสุทธิ</th><th>เป็นเงิน</th></tr></thead><tbody>${rows}</tbody></table>
 <table class="sum"><tr><td>รวมเป็นเงิน</td><td style="text-align:right">${money(doc.subtotal)} บาท</td></tr>
 <tr><td>มัดจำ ${depositPct}%</td><td style="text-align:right">${money(doc.depositAmount)} บาท</td></tr>
-<tr><td>VAT 7% (จากมัดจำ)</td><td style="text-align:right">${money(doc.vatAmount)} บาท</td></tr>
+${doc.vatPercent === 0 ? '' : `<tr><td>VAT 7% (จากมัดจำ)</td><td style="text-align:right">${money(doc.vatAmount)} บาท</td></tr>`}
 <tr style="font-weight:bold;border-top:2px solid #1e3a5f"><td>รวมต้องชำระ</td><td style="text-align:right">${money(doc.totalPayable)} บาท</td></tr></table>
 <div style="clear:both"></div>
 ${doc.notes?.length ? `<div style="margin-top:20px;font-size:12px"><strong>หมายเหตุ:</strong><ol>${doc.notes.map(n=>`<li>${n}</li>`).join('')}</ol></div>` : ''}
@@ -7577,7 +7585,7 @@ const MOCK_VAT_DIVISOR = 1.07;
 // Mirrors ONLY CommissionCalculator.calculateInvoice's subtraction formula -- arithmetic over the caller's OWN
 // input fields (gross minus each deduction, plus overpayment), not policy. The VAT strip below uses
 // MOCK_VAT_DIVISOR (see above), not a re-import of the deleted commissionCalc.js.
-function mockInvoiceCalculation(payload) {
+function mockInvoiceCalculation(payload, vatFree = false) {
   const actualReceived = round2(
     Number(payload.grossAmount || 0)
     - Number(payload.bankFees || 0)
@@ -7590,7 +7598,8 @@ function mockInvoiceCalculation(payload) {
   );
   return {
     actualReceived,
-    commissionableBase: round2(actualReceived / MOCK_VAT_DIVISOR),
+    // CommissionService#forJob: an English job carries no VAT, so the base is the amount received.
+    commissionableBase: vatFree ? actualReceived : round2(actualReceived / MOCK_VAT_DIVISOR),
   };
 }
 
@@ -16326,7 +16335,8 @@ export const api = {
       }
       const id = Math.max(0, ...db.commissions.map((item) => item.id)) + 1;
       const salesRepId = Number(payload.salesRepId || user.id);
-      const calc = mockInvoiceCalculation(payload);
+      const calc = mockInvoiceCalculation(payload,
+        payload.sourceTicketId != null && mockCreditVatPercent(Number(payload.sourceTicketId)) === 0);
       const record = {
         id,
         sourceTicketId: payload.sourceTicketId ?? null,
@@ -16338,6 +16348,7 @@ export const api = {
         payrollMonth: `${commissionMonth(payload.invoiceDate)}-01`,
         actualReceived: calc.actualReceived,
         commissionableBase: calc.commissionableBase,
+        vatFree: calc.actualReceived !== 0 && calc.commissionableBase === calc.actualReceived,
         weightMultiplier: 1,
         approvedById: null,
         approvedAt: null,
@@ -16423,7 +16434,7 @@ export const api = {
         : dealPayableAmountSnapshot;
       const dealAmountMismatch = commissionDealMismatch(effectiveGrossAmount, dealPayableAmountSnapshot);
       const id = Math.max(0, ...db.commissions.map((item) => item.id)) + 1;
-      const calc = mockInvoiceCalculation({ ...payload, grossAmount: effectiveGrossAmount });
+      const calc = mockInvoiceCalculation({ ...payload, grossAmount: effectiveGrossAmount }, mockCreditVatPercent(ticketId) === 0);
       const record = {
         id,
         sourceTicketId: ticketId,
@@ -16435,6 +16446,7 @@ export const api = {
         payrollMonth: `${commissionMonth(payload.invoiceDate)}-01`,
         actualReceived: calc.actualReceived,
         commissionableBase: calc.commissionableBase,
+        vatFree: calc.actualReceived !== 0 && calc.commissionableBase === calc.actualReceived,
         weightMultiplier: 1,
         approvedById: null,
         approvedAt: null,
@@ -16544,7 +16556,8 @@ export const api = {
         if (![1, 2, 3].includes(weight)) fail('weightMultiplier ต้องเป็น 1, 2 หรือ 3', 400);
         record.weightMultiplier = weight;
       }
-      const calc = mockInvoiceCalculation(record.invoiceDetails);
+      // a stored line keeps the VAT treatment it was created with (CommissionRecord#vatFree)
+      const calc = mockInvoiceCalculation(record.invoiceDetails, record.vatFree === true);
       db.commissions
         .filter((item) => item.invoiceDetails.id === record.invoiceDetails.id && !['VOID', 'REJECTED'].includes(item.status))
         .forEach((item) => {
@@ -20516,6 +20529,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
         deliveryRequestId: rid, customerName: buyer.name, customerTaxId: round.invoiceCustomerTaxId ?? null, customerAddress: buyer.address,
         contactName: contact ? [contact.name, contact.phone].filter(Boolean).join(' ') : null, projectRef: ticket.code, qtNumber: mockApprovedQuotationsOf(ticket.id).find((q) => q.id === round.quotationId)?.number ?? null,
         salespersonName: ticket.createdByName ?? null, invoiceNumber: round.invoiceNumber ?? null, paymentTerms: 'UNSPECIFIED', creditDays: null, note: null,
+        vatFree: mockCreditVatPercent(ticket.id) === 0,
         lines: round.lines.map((l) => {
           const item = (ticket.items ?? []).find((i) => i.id === l.itemId);
           return { itemId: l.itemId, itemCode: item?.model ?? null, description: item ? mockItemDescription(item) : '', boxes: null, qtyOrdered: l.qty, qtyIssued: 0, unitPrice: item?.approvedPrice ?? null, packPrice: null, note: null };
@@ -20555,7 +20569,8 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
         net = moneyValue(net + amount);
         return { lineNo: i + 1, itemId: l.itemId ?? null, itemCode: l.itemCode || null, description: String(l.description).trim(), boxes: l.boxes === '' ? null : l.boxes ?? null, qtyOrdered: ordered, qtyIssued: issued, unitPrice: price, packPrice: l.packPrice === '' ? null : l.packPrice ?? null, amount, note: l.note || null };
       });
-      const vat = moneyValue(net * 0.07);
+      // GoodsIssueService#issue: no VAT for an English job.
+      const vat = round && mockCreditVatPercent(round.ticketId) === 0 ? 0 : moneyValue(net * 0.07);
       const ym = bangkokTodayIso().slice(2, 4) + bangkokTodayIso().slice(5, 7);
       const counters = (db.goodsIssueCounters ??= {});
       counters[ym] = (counters[ym] ?? 0) + 1;
@@ -22121,7 +22136,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       }
       // only after every refusal: a refused save (the line check below included) changes nothing, the preparer included
       const nextItems = payload.items?.length ? mockEchoOnlyDepositItems(payload.items, doc.items) : doc.items;
-      if (typedNext != null) requireMockTypedWithin(buildMockDoc({ ...doc, items: nextItems, typedTotal: null }).subtotal, typedNext);
+      if (typedNext != null) requireMockTypedWithin(buildMockDoc({ ...doc, items: nextItems, typedTotal: null }), typedNext);
       applyMockPreparer(doc, findTicketRaw(doc.ticketId), payload.preparerId);
       Object.assign(doc, {
         typedTotal:      typedNext,

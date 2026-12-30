@@ -262,7 +262,8 @@ class CommissionServiceTest {
             // effectiveWeight() falls back to the plain weightMultiplier (1) above, matching this record's behavior before
             // V148 existed.
             null,
-            null
+            null,
+            false
         );
     }
 

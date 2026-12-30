@@ -360,6 +360,46 @@ class RemainingInvoiceNewEngineZeroDepositIntegrationTest extends AbstractPostgr
         return new UserPrincipal(id, code + "@glr.co.th", code, role, id, true, LocalDate.of(2020, 1, 1), false, null, false);
     }
 
+    // Owner rule 2026-12-30: an English job carries no VAT on the balance after a deposit notice either. A notice
+    // already issued with 7% keeps its own figures; the job then owes that notice plus the VAT-free balance.
+    @Test
+    void englishJobWithADepositNotice_billsTheBalanceWithoutVat_andAStoredSevenPercentNoticeStillAddsUp() {
+        record Case(String language, boolean noticeStoredAtSeven, String vat, String balance, String owed) {}
+        for (Case c : List.of(new Case("EN", false, "0.00", "7000.00", "10000.00"),
+                new Case("EN", true, "0.00", "7000.00", "10210.00"),
+                new Case("TH", false, "490.00", "7490.00", "10700.00"))) {
+            long ticket = deal("REQUIRED");
+            long q = quotation(ticket, "DEAL_DIRECT", "APPROVED", "10000.00");
+            jdbc.update("UPDATE sales.quotation SET document_language = :l WHERE quotation_id = :q",
+                Map.of("l", c.language(), "q", q));
+            line(q, 1, "Tile A", "1", "10000.00");
+            jdbc.update("""
+                INSERT INTO sales.ticket_event (ticket_id, actor_id, actor_name, kind, related_document_type, related_document_id)
+                VALUES (:t, :by, 'ทดสอบ', 'DEAL_PROMOTED_FROM_QUOTATION', 'QUOTATION', :q)""",
+                Map.of("t", ticket, "by", employeeId, "q", q));
+            var items = List.of(new DepositNoticeItemRequest(1, "Tile A", BigDecimal.ONE, "PIECE",
+                new BigDecimal("10000.00"), null, new BigDecimal("10000.00"), null));
+            long notice = new DepositNoticeRepository(jdbc).createDraft(ticket, new DepositNoticeDraftRequest(
+                "Test Co.", null, null, null, "PO-TEST", new BigDecimal("0.30"), null, items), items, "Sales");
+            jdbc.update("UPDATE sales.deposit_notice SET status = 'ISSUED' WHERE deposit_notice_id = :id",
+                Map.of("id", notice));
+            if (c.noticeStoredAtSeven()) {
+                jdbc.update("""
+                    UPDATE sales.deposit_notice SET vat_percent = 0.07, vat_amount = 210.00, total_payable = 3210.00
+                     WHERE deposit_notice_id = :id""", Map.of("id", notice));
+            }
+
+            jdbc.update("UPDATE sales.ticket SET payment_status = 'DEPOSIT_PAID' WHERE ticket_id = :t", Map.of("t", ticket));
+
+            var issued = remainingInvoices.issue(remainingInvoices.createDraft(ticket, null, owner).id(), owner);
+
+            assertThat(issued.depositDeduction()).isEqualByComparingTo("3000.00");
+            assertThat(issued.vatAmount()).as(c.toString()).isEqualByComparingTo(c.vat());
+            assertThat(issued.grandTotal()).as(c.toString()).isEqualByComparingTo(c.balance());
+            assertThat(tickets.payableAmount(ticket)).as(c.toString()).isEqualByComparingTo(c.owed());
+        }
+    }
+
     // ── fixtures ─────────────────────────────────────────────────────────────────────────
 
     private long deal(String depositPolicy) {
