@@ -114,6 +114,19 @@ class TaxAllowanceCarryForwardIntegrationTest extends AbstractPostgresIntegratio
             .filteredOn(row -> row.employeeId() == employeeId)
             .singleElement()
             .satisfies(row -> assertThat(row.verificationDeadline()).isNull());
+
+        // HR's 2027 register lists the row payroll carries, under its real year.
+        assertThat(payrollRepository.findTaxAllowanceRows(2027))
+            .filteredOn(row -> row.employeeId() == employeeId)
+            .singleElement()
+            .satisfies(row -> assertThat(row.taxYear()).isEqualTo(2026));
+        // And the employee's own 2027 page gets the declaration, so it does not ask them to file again.
+        assertThat(service.getOwn(2027, employeeActor(employeeId)).items())
+            .singleElement()
+            .satisfies(item -> {
+                assertThat(item.declarationId()).isEqualTo(declarationId);
+                assertThat(item.taxYear()).isEqualTo(2026);
+            });
     }
 
     @Test
@@ -131,6 +144,11 @@ class TaxAllowanceCarryForwardIntegrationTest extends AbstractPostgresIntegratio
         // Re-running a 2026 month never picks up the later year's row.
         assertThat(spouseAllowanceIn(employeeId, LocalDate.of(2026, 1, 1))).isEqualByComparingTo("60000");
         assertThat(spouseAllowanceIn(employeeId, LocalDate.of(2026, 12, 1))).isEqualByComparingTo("60000");
+        // The row starts in March, so the register still shows what January and February use.
+        assertThat(payrollRepository.findTaxAllowanceRows(2027))
+            .filteredOn(row -> row.employeeId() == employeeId)
+            .extracting(row -> row.taxYear() + "-" + row.effectiveMonth())
+            .containsExactly("2026-1", "2027-3");
     }
 
     @Test

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  applicablePayrollMonth, hasAllowanceDisagreement, resolvePayrollAllowance,
+  applicablePayrollMonth, hasAllowanceDisagreement, resolvePayrollAllowance, taxAllowanceStatusInfo,
 } from './taxAllowanceStatus.js';
 
 // Guards `resolvePayrollAllowance`/`applicablePayrollMonth` against
@@ -31,6 +31,16 @@ describe('resolvePayrollAllowance', () => {
   it('excludes a row dated AFTER the resolved month, even though it exists (the effective_month <= filter)', () => {
     const items = [row({ employeeId: 1, effectiveMonth: 9 })]; // 9 > applicablePayrollMonth's 8
     expect(resolvePayrollAllowance(items, 1, 2026, today)).toBeNull();
+  });
+
+  it('carries an earlier year row forward until a row of this year is in force', () => {
+    const carried = { ...row({ effectiveMonth: 11 }), taxYear: 2025 };
+    const later = { ...row({ effectiveMonth: 9 }), taxYear: 2026 };
+    expect(resolvePayrollAllowance([carried, later], 1, 2026, today))
+      .toEqual({ applying: carried, carriedFromYear: 2025 });
+    expect(resolvePayrollAllowance([carried, later], 1, 2026, new Date(2026, 8, 1))).toEqual({ applying: later });
+    expect(taxAllowanceStatusInfo(null, { applying: carried, carriedFromYear: 2025 }))
+      .toEqual({ label: 'ใช้แบบจากปีภาษี 2568', tone: 'success', key: 'CARRIED' });
   });
 
   it('falls back to EXPIRED when every qualifying candidate is EXPIRED_UNVERIFIED', () => {

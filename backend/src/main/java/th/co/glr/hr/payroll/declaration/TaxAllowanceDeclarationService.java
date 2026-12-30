@@ -4,6 +4,7 @@ import java.time.LocalDate;
 import java.time.ZoneId;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import org.springframework.http.HttpStatus;
@@ -145,7 +146,14 @@ public class TaxAllowanceDeclarationService {
 
     public MyTaxAllowanceDeclarationsResponse getOwn(int taxYear, UserPrincipal actor) {
         requireEmployeeActor(actor);
-        List<TaxAllowanceDeclarationDto> items = repository.findForEmployee(actor.employeeId(), taxYear);
+        List<TaxAllowanceDeclarationDto> items =
+            new ArrayList<>(repository.findForEmployee(actor.employeeId(), taxYear));
+        // Nothing current filed for this year: include the earlier declaration that still applies, so the employee
+        // is not asked to file again. Its own taxYear says where it came from.
+        if (items.stream().allMatch(d -> d.status() == TaxAllowanceDeclarationStatus.WITHDRAWN
+                || d.status() == TaxAllowanceDeclarationStatus.SUPERSEDED)) {
+            repository.findCarriedInto(actor.employeeId(), taxYear).ifPresent(items::add);
+        }
         auditService.record(actor, "VIEW_OWN_TAX_ALLOWANCE_DECLARATIONS", "tax_allowance_declaration", null,
             null, java.util.Map.of("taxYear", taxYear, "count", items.size()));
         return new MyTaxAllowanceDeclarationsResponse(taxYear, items, headerPrefill(actor));

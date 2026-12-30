@@ -43,17 +43,20 @@ export function applicablePayrollMonth(taxYear, today = new Date()) {
  * `PayrollRepository#findTaxAllowancesByEmployee`'s `SELECT DISTINCT ON (employee_id) ... */
 export function resolvePayrollAllowance(items = [], employeeId, taxYear, today = new Date()) {
   const month = applicablePayrollMonth(taxYear, today);
-  const candidates = items.filter(
-    (item) => Number(item.employeeId) === Number(employeeId) && Number(item.effectiveMonth) <= month,
-  );
+  const rows = items.filter((item) => Number(item.employeeId) === Number(employeeId));
+  const isEarlierYear = (item) => Number(item.taxYear ?? taxYear) < Number(taxYear);
+  const own = rows.filter((item) => !isEarlierYear(item) && Number(item.effectiveMonth) <= month);
+  // With no row of this year in force, the earlier year's rows carry forward, whatever their month.
+  const candidates = own.length > 0 ? own : rows.filter(isEarlierYear);
   if (candidates.length === 0) return null;
+  const carried = own.length === 0 ? { carriedFromYear: Number(candidates[0].taxYear) } : {};
 
   const latestOf = (list) => list.reduce((a, b) => (Number(b.effectiveMonth) > Number(a.effectiveMonth) ? b : a));
   // A single employee/year CAN carry more than one dated row (V93 effective dating), so this always resolves
   // "the latest QUALIFYING row" rather than assuming the single latest row's status speaks for the whole year.
   const qualifying = candidates.filter((item) => item.verificationStatus !== 'EXPIRED_UNVERIFIED');
-  if (qualifying.length > 0) return { applying: latestOf(qualifying) };
-  return { expired: latestOf(candidates) };
+  if (qualifying.length > 0) return { applying: latestOf(qualifying), ...carried };
+  return { expired: latestOf(candidates), ...carried };
 }
 
 // hr.employee_tax_allowance.verification_status vocabulary (V95, EmployeeTaxAllowanceDto #verificationStatus)
@@ -103,6 +106,9 @@ export function taxAllowanceStatusShortLabel(key) {
  * copy and StatusBadge tone. */
 export function taxAllowanceStatusInfo(declaration, payrollResolution) {
   if (!declaration) {
+    if (payrollResolution?.carriedFromYear && payrollResolution.applying?.verificationStatus === 'VERIFIED') {
+      return { label: `ใช้แบบจากปีภาษี ${payrollResolution.carriedFromYear + 543}`, tone: 'success', key: 'CARRIED' };
+    }
     if (payrollResolution?.applying) {
       // VERIFIED or GRANDFATHERED_UNVERIFIED — PayrollRepository#findTaxAllowancesByEmployee applies BOTH to
       // withholding (only EXPIRED_UNVERIFIED is excluded — see resolvePayrollAllowance above), so this employee's

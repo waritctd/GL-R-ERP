@@ -17188,9 +17188,17 @@ export const api = {
     async getTaxAllowances(year) {
       hasRole('hr', 'ceo');
       const taxYear = year ? Number(year) : new Date().getFullYear();
-      const items = db.employeeTaxAllowances
-        .filter((row) => row.taxYear === taxYear)
-        .sort((a, b) => (a.employeeCode || '').localeCompare(b.employeeCode || '') || a.effectiveMonth - b.effectiveMonth);
+      // Also the earlier year's rows that carry forward, for anyone with no row covering the whole year.
+      const rows = db.employeeTaxAllowances;
+      const items = rows
+        .filter((row) => {
+          if (row.taxYear === taxYear) return true;
+          const own = rows.filter((other) => other.employeeId === row.employeeId);
+          const prior = Math.max(...own.map((other) => other.taxYear).filter((year) => year < taxYear));
+          return row.taxYear === prior && !own.some((other) => other.taxYear === taxYear && other.effectiveMonth === 1);
+        })
+        .sort((a, b) => (a.employeeCode || '').localeCompare(b.employeeCode || '')
+          || a.taxYear - b.taxYear || a.effectiveMonth - b.effectiveMonth);
       return delay({ taxYear, items });
     },
     async saveTaxAllowances() {
@@ -17212,10 +17220,20 @@ export const api = {
       const user = requireSession();
       if (!user.employeeId) fail('บัญชีผู้ใช้นี้ยังไม่ได้ผูกกับข้อมูลพนักงาน กรุณาติดต่อฝ่ายบุคคล', 400);
       const taxYear = year ? Number(year) : new Date().getFullYear();
-      const items = db.taxAllowanceDeclarations
-        .filter((row) => row.employeeId === user.employeeId && row.taxYear === taxYear)
-        .sort((a, b) => new Date(b.submittedAt) - new Date(a.submittedAt))
-        .map(taxAllowanceDeclarationPublic);
+      const mine = db.taxAllowanceDeclarations.filter((row) => row.employeeId === user.employeeId);
+      const rows = mine
+        .filter((row) => row.taxYear === taxYear)
+        .sort((a, b) => new Date(b.submittedAt) - new Date(a.submittedAt));
+      // TaxAllowanceDeclarationRepository#findCarriedInto.
+      if (rows.every((row) => row.status === 'WITHDRAWN' || row.status === 'SUPERSEDED')) {
+        const allowances = db.employeeTaxAllowances.filter((row) => row.employeeId === user.employeeId);
+        const year = Math.max(...allowances.map((row) => row.taxYear).filter((value) => value <= taxYear));
+        const carried = year < taxYear
+          && allowances.some((row) => row.taxYear === year && row.verificationStatus !== 'EXPIRED_UNVERIFIED')
+          && mine.find((row) => row.taxYear === year && row.status === 'APPROVED' && row.appliedAt);
+        if (carried) rows.push(carried);
+      }
+      const items = rows.map(taxAllowanceDeclarationPublic);
       // `headerPrefill` rides on this envelope and NOT on the declaration DTO, matching the real response — see
       // MyTaxAllowanceDeclarationsResponse. getTaxAllowanceDeclarations (HR's register, below) must therefore NEVER
       // grow one: that would be a bulk tax-ID export.

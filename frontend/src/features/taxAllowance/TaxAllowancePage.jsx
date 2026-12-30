@@ -190,7 +190,13 @@ export function TaxAllowancePage({ user, showToast }) {
   // selectResumableDeclaration's own doc comment for why WITHDRAWN specifically and why this must never feed
   // statusInfo/canStartEdit/evidenceMode, all of which stay keyed on `current` alone below.
   const resumable = useMemo(() => selectResumableDeclaration(declarations), [declarations]);
-  const statusInfo = useMemo(() => taxAllowanceStatusInfo(current), [current]);
+  const statusInfo = useMemo(() => {
+    const info = taxAllowanceStatusInfo(current);
+    // The server sends an earlier year's declaration when it still applies to this one.
+    return current && Number(current.taxYear) < taxYear
+      ? { ...info, label: `${info.label} · ยกมาจากปีภาษี ${Number(current.taxYear) + 543}` }
+      : info;
+  }, [current, taxYear]);
   const canStartEdit = EDITABLE_STATUS_KEYS.has(statusInfo.key) && isCurrentYear;
   // Kept SEPARATE from `canStartEdit` rather than folded into it, because the two differ in what they mean for
   // the prefill below: a revisable declaration is one HR has already accepted, so it must keep showing what was
