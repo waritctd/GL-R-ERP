@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.web.MockMultipartFile;
@@ -277,6 +278,13 @@ class PaymentSlipIntegrationTest extends FinanceDealTestBase {
         assertStatus(403, () -> send(deal, "1", importUser));
         assertStatus(403, () -> slips.list(deal, null, importUser));
         assertStatus(403, () -> slips.openDeals("", accountUser));
+
+        // a returned slip stays readable; dealOpen says whether a new one would be accepted
+        assertThat(repository.find(returned).orElseThrow().dealOpen()).isTrue();
+        jdbc.update("UPDATE sales.ticket SET lifecycle = 'CLOSED_LOST' WHERE ticket_id = :t", Map.of("t", deal));
+        assertThat(repository.find(returned).orElseThrow().dealOpen()).isFalse();
+        jdbc.update("UPDATE sales.ticket SET lifecycle = 'ACTIVE', status = 'cancelled' WHERE ticket_id = :t", Map.of("t", deal));
+        assertThat(repository.find(returned).orElseThrow().dealOpen()).isFalse();
     }
 
     @Test

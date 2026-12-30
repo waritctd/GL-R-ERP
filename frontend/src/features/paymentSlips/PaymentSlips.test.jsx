@@ -2,7 +2,7 @@ import React from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { SlipFields, SlipRow, amountMismatch, canEditSlipAmount } from './PaymentSlips.jsx';
+import { SlipFields, SlipRow, amountMismatch, canEditSlipAmount, unreplacedReturns, unresolvedReturns } from './PaymentSlips.jsx';
 
 globalThis.React = React;
 
@@ -37,6 +37,12 @@ describe('slip amount guard', () => {
     expect(screen.getByTestId('slip-receipt-mismatch').textContent).toContain('ยอดที่รับจริง');
     expect(screen.getByTestId('slip-edit-history')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'แก้ยอดในสลิป' })).toBeTruthy();
+  });
+
+  it('drops a returned slip from the waiting list once its job is closed', () => {
+    const back = (id, dealOpen) => slip({ id, ticketId: id, status: 'RETURNED', dealOpen });
+    expect(unresolvedReturns([back(1, true), back(2, false)]).map((s) => s.id)).toEqual([1]);
+    expect(unreplacedReturns([back(1, true), back(2, false)])).toHaveLength(2);
   });
 
   it('lets the sender edit while it waits and after, and a money recorder only once confirmed', () => {

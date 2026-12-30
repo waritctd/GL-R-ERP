@@ -11481,8 +11481,10 @@ function mockFollowReceipt(slip, user, source) {
 // PaymentSlipService#editAmount's reader: the receipt amount is read live, so a slip edit that no longer matches shows.
 function mockSlipView(slip) {
   const receipt = slip.receiptId == null ? null : (db.paymentReceipts ?? []).find((r) => r.receiptId === slip.receiptId);
+  const ticket = db.tickets.find((t) => t.id === slip.ticketId);
   return {
     ...slip, receiptAmount: receipt ? mockReceiptAmount(receipt) : null,
+    dealOpen: (ticket?.lifecycle ?? 'ACTIVE') === 'ACTIVE' && ticket?.status !== 'cancelled',
     receiptCount: receipt ? 1 + db.paymentReceipts.filter((r) => r.splitFromReceiptId === receipt.receiptId).length : 0,
   };
 }
@@ -11504,7 +11506,7 @@ function mockSetSlip(id, status, returnReason = null) {
   const slip = mockSlips.find((s) => s.id === Number(id));
   if (!slip) fail('ไม่พบสลิป', 404);
   Object.assign(slip, { status, returnReason });
-  return delay({ slip });
+  return delay({ slip: mockSlipView(slip) });
 }
 
 function requireMockFinanceAccess(id, money = false) {
@@ -20062,7 +20064,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       // PaymentSlipService#submit: an invoice number must be a live invoice of this deal
       if (invoice && !mockDeliveryRequests.some((r) => r.ticketId === ticket.id && r.invoice?.number === invoice)) fail('ไม่พบใบกำกับภาษีนี้ในงาน', 400);
       const slip = mockPushSlip(ticket, user, { amount: Number(amount), transferDate, note, fileName: file?.name ?? 'slip.jpg', mimeType: file?.type ?? 'image/jpeg', sourceInvoiceNumber: invoice || null });
-      return delay({ slip });
+      return delay({ slip: mockSlipView(slip) });
     },
     fileUrl: (id, inline = false) => `/api/payment-slips/${id}/file${inline ? '?inline=true' : ''}`,
     async sendBack(id, reason) { hasMoneyRecorder(); return mockSetSlip(id, 'RETURNED', reason); },

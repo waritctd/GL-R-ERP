@@ -27,7 +27,7 @@ import { issuedPartialNotices, pickRemainingInvoice, unbilledRemainder } from '.
 import { isSalesOwner } from './dealOwnership.js';
 import { ReceiptSourceChip } from '../finance/ReceiptSourceChip.jsx';
 import { deliveryRoundsQueryOptions } from './delivery/deliveryRoundsQuery.js';
-import { SlipActions, unresolvedReturns, useSlips } from '../paymentSlips/PaymentSlips.jsx';
+import { SlipActions, unreplacedReturns, useSlips } from '../paymentSlips/PaymentSlips.jsx';
 import { depositOutsidePortalOf, hasNoDeposit, paymentKindLabel } from '../finance/moneyMilestone.js';
 import { ExpressDoneTick, NoticeAiLine } from './NoticeAi.jsx';
 
@@ -279,7 +279,7 @@ export function DealPaymentSection({
   const roundNotes = new Set(invoicedRounds.map(roundNote));
   const rowSlipIds = new Set([slipForReceipt(depositReceipt), ...invoicedRounds.map(roundSlip), ...otherReceipts.map(slipForReceipt)]
     .filter(Boolean).map((x) => x.id));
-  const returnedOpen = new Set(unresolvedReturns(slips).map((x) => x.id));
+  const returnedOpen = new Set(unreplacedReturns(slips).map((x) => x.id));
   const straySlips = slips.filter((x) => !rowSlipIds.has(x.id) && !roundNotes.has(x.note) && (x.status !== 'RETURNED' || returnedOpen.has(x.id)));
   const linkable = paymentReceipts.map((r) => ({ id: r.receiptId, kind: r.kind, amount: r.amount, receivedAt: r.receivedAt }));
   const slipActions = (slip, extra = {}) => (

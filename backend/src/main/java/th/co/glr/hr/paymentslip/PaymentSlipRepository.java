@@ -25,7 +25,9 @@ public class PaymentSlipRepository {
                rc.amount + COALESCE((SELECT SUM(sp.amount) FROM sales.payment_receipt sp
                                       WHERE sp.split_from_receipt_id = rc.receipt_id), 0) AS receipt_amount,
                CASE WHEN rc.receipt_id IS NULL THEN 0 ELSE 1 + (SELECT COUNT(*) FROM sales.payment_receipt sp
-                                      WHERE sp.split_from_receipt_id = rc.receipt_id) END AS receipt_count
+                                      WHERE sp.split_from_receipt_id = rc.receipt_id) END AS receipt_count,
+               -- what PaymentSlipService#submit accepts
+               (t.lifecycle IS NOT DISTINCT FROM 'ACTIVE' AND t.status IS DISTINCT FROM 'cancelled') AS deal_open
           FROM sales.payment_slip s
           LEFT JOIN sales.payment_receipt rc ON rc.receipt_id = s.receipt_id
           JOIN sales.ticket t ON t.ticket_id = s.ticket_id
@@ -230,6 +232,6 @@ public class PaymentSlipRepository {
             rs.getString("return_reason"), rs.getObject("receipt_id", Long.class), rs.getLong("attachment_id"),
             rs.getString("file_name"), rs.getString("mime_type"), rs.getString("source_invoice_number"),
             rs.getBigDecimal("submitted_amount"), rs.getBigDecimal("receipt_amount"), rs.getInt("receipt_count"),
-            List.of());
+            List.of(), rs.getBoolean("deal_open"));
     }
 }
