@@ -14,7 +14,7 @@ const MARGIN_MAX_PCT = 20; // mirrors UpdateFxMarginRequest
 const RATE_ERROR = 'กรุณากรอกอัตราแลกเปลี่ยนที่ถูกต้อง';
 
 // Mirrors FxResolver.resolve(): refused only when STRICTLY more than FX_RATE_MAX_AGE_DAYS old, so this stays `>`. Both
-// dates are UTC midnight because the backend compares against its own LocalDate.now(), and the server runs in UTC.
+// dates are Bangkok calendar days, as FxResolver compares, held at UTC midnight only for the subtraction.
 // Advisory only: the backend's check is the one that counts.
 function isFxRateStale(effectiveDate) {
   if (!effectiveDate) return false;

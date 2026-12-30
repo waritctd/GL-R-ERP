@@ -4,6 +4,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { CeoSettingsPage } from './CeoSettingsPage.jsx';
 import { api } from '../../api/index.js';
+import { bangkokTodayIso } from '../../utils/format.js';
 
 globalThis.React = React;
 
@@ -161,7 +162,7 @@ describe('CeoSettingsPage', () => {
     // Deliberately PURE UTC day arithmetic, matching exactly how isFxRateStale itself computes "today" (`new
     // Date.toISOString.slice`).
     function isoDaysAgo(n) {
-      const date = new Date();
+      const date = new Date(`${bangkokTodayIso()}T00:00:00Z`);
       date.setUTCDate(date.getUTCDate() - n);
       return date.toISOString().slice(0, 10);
     }
