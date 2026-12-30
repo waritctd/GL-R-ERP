@@ -498,7 +498,7 @@ public class TaxAllowanceDeclarationService {
      *       double-apply 409 on the second caller without needing an {@code @Version} column: the
      *       second racer's conditional UPDATE simply matches zero rows.</li>
      *   <li>Delete this employee/tax-year's mid-year rows — see the trap below.</li>
-     *   <li>Only then promote, via the three {@link PayrollRepository} methods.</li>
+     *   <li>Only then promote, via the {@link PayrollRepository} methods.</li>
      * </ol>
      *
      * <p><b>THE trap, and why step 2 exists.</b> {@code
@@ -525,12 +525,10 @@ public class TaxAllowanceDeclarationService {
         TaxAllowanceDeclarationDto declaration = repository.findById(declarationId)
             .orElseThrow(() -> new ApiException(HttpStatus.INTERNAL_SERVER_ERROR, "Declaration not found before apply"));
 
-        // expires_on default: year-end of the declaration's own tax year. Shared verbatim between the
-        // DECLARATION's own expires_on (read by TaxAllowanceExpiryWorker's sweep, via
-        // findExpirySweepCandidates) and the PARENT table's verification_deadline -- one LocalDate
-        // computed once so the two can never independently drift.
-        LocalDate expiresOn = LocalDate.of(declaration.taxYear(), 12, 31);
-        int flagged = repository.markApplied(declarationId, actor.employeeId(), expiresOn);
+        // No expiry date is stamped: a ล.ย.01 stays in force, into later tax years too, until the employee
+        // files a new one (owner ruling 2026-12-30). Carry-forward lives in
+        // PayrollRepository#findTaxAllowancesByEmployee.
+        int flagged = repository.markApplied(declarationId, actor.employeeId());
         if (flagged == 0) {
             throw new ApiException(HttpStatus.CONFLICT, "รายการนี้ถูกนำไปใช้แล้ว หรือยังไม่ได้รับการอนุมัติ");
         }
@@ -539,7 +537,6 @@ public class TaxAllowanceDeclarationService {
         EmployeeTaxAllowanceUpsertRequest upsertRequest = toUpsertRequest(declaration, WHOLE_YEAR_EFFECTIVE_MONTH);
         payrollRepository.upsertTaxAllowances(declaration.taxYear(), List.of(upsertRequest), actor.employeeId());
         payrollRepository.markTaxAllowanceVerified(declaration.employeeId(), declaration.taxYear(), actor.employeeId());
-        payrollRepository.setTaxAllowanceVerificationDeadline(declaration.employeeId(), declaration.taxYear(), expiresOn);
     }
 
     // ---- Caps metadata (decision #1: never hardcode caps in the UI) -----------------------
@@ -551,41 +548,13 @@ public class TaxAllowanceDeclarationService {
         return new TaxAllowanceCapsResponse(taxYear, capCatalog.capsFor(taxYear));
     }
 
-    // ---- Yearly expiry (decision #10) ------------------------------------------------------
-
-    /** The sweep TaxAllowanceExpiryWorker's @Scheduled method triggers. Expiring only the latest dated row would
-     * make findTaxAllowancesByEmployee's DISTINCT ON ... ORDER BY effective_month DESC silently fall back to an
-     * OLDER still-VERIFIED row instead of returning nothing. */
-    @Transactional
-    public int expireOverdueVerifications() {
-        List<TaxAllowanceDeclarationRepository.ExpirySweepCandidate> candidates =
-            repository.findExpirySweepCandidates(LocalDate.now());
-        int expiredCount = 0;
-        for (TaxAllowanceDeclarationRepository.ExpirySweepCandidate candidate : candidates) {
-            int rows = repository.expireApplied(candidate.declarationId());
-            if (rows > 0) {
-                payrollRepository.expireTaxAllowanceVerification(candidate.employeeId(), candidate.taxYear());
-                // Notified per row, inside the `rows > 0` guard: a candidate whose conditional UPDATE matched nothing (a
-                // concurrent sweep already flipped it) must not produce a second notification for the same expiry.
-                notifyOwner(candidate.employeeId(), "TAX_ALLOWANCE_EXPIRED",
-                    "แบบแจ้ง ล.ย.01 หมดอายุ",
-                    "แบบแจ้งค่าลดหย่อนภาษีปี " + candidate.taxYear()
-                        + " หมดอายุแล้ว กรุณายื่นฉบับใหม่เพื่อคงสิทธิลดหย่อน");
-                expiredCount++;
-            }
-        }
-        return expiredCount;
-    }
+    // ---- Re-verification ------------------------------------------------------------------
 
     /**
-     * HR re-verifies an EXPIRED declaration against supporting documents: EXPIRED -> APPROVED, a
-     * fresh {@code expires_on}/{@code verification_deadline}. The mirror of {@link
-     * #expireOverdueVerifications}: {@code payrollRepository.markTaxAllowanceVerified} restores the
-     * WHOLE year's lineage on the parent table (every dated row, same as expiry flips every dated
-     * row) — never just the row {@code declarationId} references.
-     *
-     * <p>New deadline policy: twelve months from today. This is a provisional choice, not a
-     * confirmed business rule.
+     * HR re-verifies an EXPIRED declaration against supporting documents: EXPIRED -> APPROVED. Nothing
+     * expires automatically any more (owner ruling 2026-12-30), so this only reaches rows expired before
+     * that. {@code payrollRepository.markTaxAllowanceVerified} restores the WHOLE year's lineage on the
+     * parent table (every dated row), never just the row {@code declarationId} references.
      */
     @Transactional
     public TaxAllowanceDeclarationDto reverify(long declarationId, UserPrincipal actor) {
@@ -595,19 +564,17 @@ public class TaxAllowanceDeclarationService {
         if (existing.status() != TaxAllowanceDeclarationStatus.EXPIRED) {
             throw new ApiException(HttpStatus.CONFLICT, "ต้องเป็นรายการที่หมดอายุแล้วเท่านั้นจึงจะยืนยันใหม่ได้");
         }
-        LocalDate newExpiresOn = LocalDate.now().plusYears(1);
-        int rows = repository.reverify(declarationId, actor.employeeId(), newExpiresOn);
+        int rows = repository.reverify(declarationId, actor.employeeId());
         if (rows == 0) {
             throw new ApiException(HttpStatus.CONFLICT, "ต้องเป็นรายการที่หมดอายุแล้วเท่านั้นจึงจะยืนยันใหม่ได้");
         }
         payrollRepository.markTaxAllowanceVerified(existing.employeeId(), existing.taxYear(), actor.employeeId());
-        payrollRepository.setTaxAllowanceVerificationDeadline(existing.employeeId(), existing.taxYear(), newExpiresOn);
 
         TaxAllowanceDeclarationDto updated = repository.findById(declarationId)
             .orElseThrow(() -> new ApiException(HttpStatus.INTERNAL_SERVER_ERROR, "Declaration not found after reverify"));
         auditService.record(actor, "REVERIFY_TAX_ALLOWANCE_DECLARATION", "tax_allowance_declaration",
             declarationId, existing, updated);
-        // The mirror image of #expireOverdueVerifications notifying on EXPIRED -- an employee whose
+        // An employee whose
         // allowance lapsed and was told so must also be told it came back. Reuses
         // TAX_ALLOWANCE_APPROVED for the same reason createOnBehalf does above: the declaration IS
         // approved again, and the frontend needs no new type to render that correctly.

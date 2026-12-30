@@ -1606,8 +1606,8 @@ export const api = {
     // before the whole-year ruling and never applied can still reach this endpoint.
     applyTaxAllowanceDeclaration: (id) =>
       apiRequest(API_ROUTES.payroll.taxAllowanceDeclarations.apply(id), { method: 'POST' }),
-    // Yearly expiry: HR-only mirror of the scheduled expiry sweep (EXPIRED -> APPROVED, a fresh
-    // deadline). Mirrors TaxAllowanceDeclarationService#reverify.
+    // HR only: EXPIRED -> APPROVED. Nothing expires on its own any more, so this only reaches rows
+    // expired before 2026-12-30. Mirrors TaxAllowanceDeclarationService#reverify.
     reverifyTaxAllowanceDeclaration: (id) =>
       apiRequest(API_ROUTES.payroll.taxAllowanceDeclarations.reverify(id), { method: 'POST' }),
     // Caps metadata, sourced from the backend so the UI never hardcodes a ค่าลดหย่อน cap.

@@ -4083,7 +4083,6 @@ function promoteTaxAllowanceDeclaration(row, actor) {
   row.appliedAt = new Date().toISOString();
   row.appliedById = actor.employeeId;
   row.appliedEffectiveMonth = 1;
-  row.expiresOn = `${row.taxYear}-12-31`;
 
   const employee = db.employees.find((item) => item.id === row.employeeId);
   db.employeeTaxAllowances = db.employeeTaxAllowances.filter(
@@ -4104,7 +4103,7 @@ function promoteTaxAllowanceDeclaration(row, actor) {
     verificationStatus: 'VERIFIED',
     verifiedById: actor.employeeId,
     verifiedAt: row.appliedAt,
-    verificationDeadline: row.expiresOn,
+    verificationDeadline: null,
   };
   if (existing) Object.assign(existing, promoted);
   else db.employeeTaxAllowances.push(promoted);

@@ -469,7 +469,7 @@ export function TaxAllowanceReviewPage({ user, showToast }) {
       <ConfirmDialog
         open={!!reverifyTarget}
         title="ยืนยันแบบแจ้งใหม่"
-        message={reverifyTarget ? `ยืนยันแบบแจ้งของ ${reverifyTarget.employeeName} ใหม่ (ต่ออายุอีก 1 ปี)` : ''}
+        message={reverifyTarget ? `ยืนยันแบบแจ้งของ ${reverifyTarget.employeeName} ใหม่ ให้กลับมาใช้กับเงินเดือน` : ''}
         busy={reverifyMutation.isPending}
         onConfirm={() => reverifyMutation.mutate(reverifyTarget.declaration.declarationId)}
         onCancel={() => setReverifyTarget(null)}
