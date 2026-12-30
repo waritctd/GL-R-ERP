@@ -25,6 +25,7 @@ vi.mock('../../api/index.js', () => ({
       preview: vi.fn(),
       process: vi.fn(),
       exportFile: vi.fn(),
+      exportPnd1a: vi.fn(),
       exportPreviewFile: vi.fn(),
       downloadPayslip: vi.fn(),
       downloadPayslipsZip: vi.fn(),
@@ -547,12 +548,23 @@ describe('PayrollPage read-only CEO view (issue #390)', () => {
   // the read-only view for that month, and the payslip stays downloadable.
   it('shows a HISTORICAL month read-only to HR, with no process button, while its payslip still downloads', async () => {
     api.payroll.current.mockResolvedValue({ period: previewPeriod({ id: 7, status: 'HISTORICAL' }) });
-    renderWithClient(<PayrollPage user={hrUser} showToast={vi.fn()} />);
+    const showToast = vi.fn();
+    const annual = new Blob(['x']);
+    annual.incompleteCodes = 'E001,E002';
+    api.payroll.exportPnd1a.mockResolvedValue(annual);
+    renderWithClient(<PayrollPage user={hrUser} showToast={showToast} />);
 
     expect(await screen.findByText('ข้อมูลย้อนหลัง จ่ายนอกระบบ — อ่านอย่างเดียว')).toBeTruthy();
     expect(screen.queryByRole('button', { name: /ประมวลผลเงินเดือน/i })).toBeNull();
     fireEvent.click(await screen.findByRole('button', { name: /^ดาวน์โหลดสลิป$/i }));
     await waitFor(() => expect(api.payroll.downloadPayslip).toHaveBeenCalledWith(7, 55));
     expect(api.payroll.saveInputDraft).not.toHaveBeenCalled();
+
+    // The annual ภ.ง.ด.1ก stays available on a HISTORICAL month, and names who has missing data.
+    fireEvent.click(screen.getByRole('button', { name: 'เอกสาร' }));
+    const year = Number(thisMonth.slice(0, 4));
+    fireEvent.click(await screen.findByRole('menuitem', { name: new RegExp(`ภ\\.ง\\.ด\\.1ก ปี ${year + 543}`) }));
+    expect((await screen.findByText(/E001, E002/)).closest('[role="alert"]')).toBeTruthy();
+    expect(api.payroll.exportPnd1a).toHaveBeenCalledWith(year);
   });
 });

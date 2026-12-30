@@ -153,6 +153,24 @@ public class PayrollController {
             .body(file.content());
     }
 
+    /** Annual ภ.ง.ด.1ก for a Gregorian year. Employees with missing data are listed by code in a header. */
+    @GetMapping("/years/{year}/export/pnd1a")
+    @PreAuthorize("hasAnyRole('HR','CEO')")
+    public ResponseEntity<byte[]> exportPnd1a(@PathVariable int year, HttpSession session) {
+        UserPrincipal user = sessions.requireUser(session);
+        PayrollService.AnnualPnd1Export export = payrollService.exportPnd1a(year, user);
+        ResponseEntity.BodyBuilder response = ResponseEntity.ok()
+            .header(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.attachment()
+                .filename(export.file().fileName())
+                .build()
+                .toString())
+            .contentType(MediaType.parseMediaType(export.file().kind().contentType()));
+        if (!export.incompleteEmployeeCodes().isEmpty()) {
+            response.header("X-Incomplete-Employee-Codes", String.join(",", export.incompleteEmployeeCodes()));
+        }
+        return response.body(export.file().content());
+    }
+
     /**
      * Preview-time detail xlsx export: lets HR review a month's full
      * payroll detail BEFORE processing it, e.g. a live-but-unprocessed month like July 2026. Takes

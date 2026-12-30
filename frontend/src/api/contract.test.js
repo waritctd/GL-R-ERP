@@ -112,6 +112,7 @@ const ARITY_EXEMPTIONS = {
   'payroll.preview': 'Deliberate "not supported in mock mode" stub — real Thai tax/SSO math; fabricating figures here would be a mirrored computation, which is never independent evidence.',
   'payroll.process': 'Deliberate "not supported in mock mode" stub — processing writes real payroll lines and carries the full tax/SSO calculation.',
   'payroll.exportFile': 'Deliberate "not supported in mock mode" stub — the KBank/PND1/SSO statutory files are byte-pinned fixed-width formats, not worth fabricating.',
+  'payroll.exportPnd1a': 'Deliberate "not supported in mock mode" stub — same reasoning as exportFile.',
   'payroll.exportPreviewFile': 'Deliberate "not supported in mock mode" stub — same reasoning as exportFile: real tax/SSO figures in a binary xlsx.',
   'payroll.downloadPayslip': 'Deliberate "not supported in mock mode" stub — payslip rendering needs real computed payroll lines.',
   'payroll.downloadOwnPayslip': 'Deliberate "not supported in mock mode" stub — same reasoning as downloadPayslip.',

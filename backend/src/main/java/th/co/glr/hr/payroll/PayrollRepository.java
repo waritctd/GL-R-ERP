@@ -6,11 +6,12 @@ import java.sql.SQLException;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.util.Collection;
-import java.util.Set;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.stream.Collectors;
 import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
@@ -1483,9 +1484,54 @@ public class PayrollRepository {
             (rs, rowNum) -> mapLine(rs));
     }
 
+    /** ภ.ง.ด. income type 4 part of one payroll_line: all of it for a director with no salary (bonus included),
+     * else the director pay, capped at taxable income. */
+    private static final String DIRECTOR_INCOME_SQL = """
+        CASE WHEN COALESCE(pl.director_remuneration, 0) > 0 AND COALESCE(pl.base_salary, 0) = 0
+             THEN pl.gross_taxable_income
+             ELSE LEAST(COALESCE(pl.director_remuneration, 0), pl.gross_taxable_income)
+        END""";
+
     /** Rows for the statutory export files (KBank/PND1/SSO): the already-computed payroll_line amounts joined with
      * the identity, bank and current-address fields the file formats need. */
     public List<PayrollExportRow> findExportRows(long periodId) {
+        return queryExportRows(
+            "SELECT pl.*, " + DIRECTOR_INCOME_SQL + " AS director_income FROM hr.payroll_line pl WHERE pl.period_id = :periodId",
+            Map.of("periodId", periodId));
+    }
+
+    /** One row per employee summing the calendar year, for ภ.ง.ด.1ก. HISTORICAL is included on purpose
+     * (unlike other money queries): the annual return covers all pay of the year. */
+    public List<PayrollExportRow> findAnnualExportRows(int year) {
+        return queryExportRows("""
+            SELECT pl.employee_id,
+                   SUM(pl.net_amount) AS net_amount,
+                   SUM(pl.gross_taxable_income) AS gross_taxable_income,
+                   SUM(pl.withholding_tax) AS withholding_tax,
+                   SUM(pl.sso_wage_base) AS sso_wage_base,
+                   SUM(pl.sso_wage_gross) AS sso_wage_gross,
+                   SUM(pl.social_security) AS social_security,
+                   SUM(""" + DIRECTOR_INCOME_SQL + """
+                   ) AS director_income
+              FROM hr.payroll_line pl
+              JOIN hr.payroll_period pp ON pp.period_id = pl.period_id
+             WHERE pp.status IN ('PROCESSED', 'HISTORICAL')
+               AND EXTRACT(YEAR FROM pp.payroll_month) = :year
+             GROUP BY pl.employee_id
+            """, Map.of("year", year));
+    }
+
+    /** Months (1-12) of the year that have a PROCESSED or HISTORICAL period. */
+    public Set<Integer> findPaidMonths(int year) {
+        return new HashSet<>(jdbc.queryForList("""
+            SELECT EXTRACT(MONTH FROM payroll_month)::int
+              FROM hr.payroll_period
+             WHERE status IN ('PROCESSED', 'HISTORICAL')
+               AND EXTRACT(YEAR FROM payroll_month) = :year
+            """, Map.of("year", year), Integer.class));
+    }
+
+    private List<PayrollExportRow> queryExportRows(String lineSql, Map<String, ?> params) {
         return jdbc.query("""
             SELECT pl.employee_id, e.employee_code,
                    t.name_th AS title_th,
@@ -1498,18 +1544,18 @@ public class PayrollRepository {
                    addr.postal_code,
                    pl.net_amount, pl.gross_taxable_income, pl.withholding_tax,
                    pl.sso_wage_base, pl.sso_wage_gross, pl.social_security,
-                   e.sso_branch_code
-              FROM hr.payroll_line pl
+                   e.sso_branch_code, pl.director_income
+              FROM (""" + lineSql + """
+                   ) pl
               JOIN hr.employee e ON e.employee_id = pl.employee_id
               LEFT JOIN hr.title t ON t.title_id = e.title_id
               LEFT JOIN hr_restricted.employee_pii pii ON pii.employee_id = e.employee_id
               LEFT JOIN hr.employee_bank_account ba ON ba.employee_id = e.employee_id
               LEFT JOIN hr.employee_address addr
                      ON addr.employee_id = e.employee_id AND addr.address_type = 'CURRENT'
-             WHERE pl.period_id = :periodId
              ORDER BY e.employee_code
             """,
-            Map.of("periodId", periodId),
+            params,
             (rs, rowNum) -> new PayrollExportRow(
                 rs.getLong("employee_id"),
                 rs.getString("employee_code"),
@@ -1532,7 +1578,8 @@ public class PayrollRepository {
                 // V123, distinct from a genuine ฿0.00 wage. SsoExporter falls back to sso_wage_base when this is null.
                 rs.getBigDecimal("sso_wage_gross"),
                 rs.getBigDecimal("social_security"),
-                rs.getString("sso_branch_code")));
+                rs.getString("sso_branch_code"),
+                rs.getBigDecimal("director_income")));
     }
 
     /** Identity/salary-history enrichment for PayrollDetailExporter only — see PayrollDetailIdentityDto's javadoc
