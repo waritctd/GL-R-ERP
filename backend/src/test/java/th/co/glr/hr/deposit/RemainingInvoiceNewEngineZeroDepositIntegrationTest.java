@@ -401,6 +401,14 @@ class RemainingInvoiceNewEngineZeroDepositIntegrationTest extends AbstractPostgr
             assertThat(issued.vatAmount()).as(c.toString()).isEqualByComparingTo(c.vat());
             assertThat(issued.grandTotal()).as(c.toString()).isEqualByComparingTo(c.balance());
             assertThat(tickets.payableAmount(ticket)).as(c.toString()).isEqualByComparingTo(c.owed());
+
+            if ("EN".equals(c.language())) {
+                // The stored figures alone say VAT free: a Thai quotation accepted later changes nothing.
+                jdbc.update("UPDATE sales.remaining_invoice SET customer_quotation_id = NULL WHERE id = :id",
+                    Map.of("id", issued.id()));
+                quotation(ticket, "DEAL_DIRECT", "ACCEPTED", "10000.00");
+                assertThat(tickets.payableAmount(ticket)).as(c.toString()).isEqualByComparingTo(c.owed());
+            }
         }
     }
 

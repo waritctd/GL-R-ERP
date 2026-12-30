@@ -2577,9 +2577,10 @@ public class TicketRepository {
      * Trailing comma included; VAT-inclusive variant only (the ex-VAT figure stays the quotation's subtotal).
      */
     private static String issuedDocumentsPayable(String ticketIdRef) {
-        // An EN quotation carries no VAT: read the language, not only the rounded VAT. The quotation the invoice cites;
-        // only an invoice that cites none follows the deal's quotation, picked as payableIsVatFree picks it.
-        String vatFree = "(ri.vat_amount = 0 AND COALESCE("
+        // An EN quotation carries no VAT. From a grand total of 1 baht up, a stored VAT of 0 proves it (7% would round
+        // to more than 0), so a later quotation cannot change an issued invoice. Below that a Thai 100% deposit looks the
+        // same, so read the language: of the quotation the invoice cites, else the deal's, as payableIsVatFree picks it.
+        String vatFree = "(ri.vat_amount = 0 AND (ri.grand_total >= 1 OR COALESCE("
             + " (SELECT COALESCE(cq.document_language, 'TH') FROM sales.quotation cq WHERE cq.quotation_id = ri.customer_quotation_id),"
             + " (SELECT q.document_language FROM sales.quotation q WHERE q.ticket_id = ri.ticket_id"
             + " AND (" + ANSWERED_QUOTATION_SQL + " OR q.doc_status IN ('ISSUED','SENT'))"
@@ -2587,7 +2588,7 @@ public class TicketRepository {
             + " CASE WHEN q.doc_status = 'ACCEPTED' THEN 0 ELSE 1 END,"
             + " CASE q.recipient_type WHEN 'BUYER' THEN 0 WHEN 'OWNER' THEN 1 ELSE 2 END,"
             + " CASE WHEN " + ANSWERED_QUOTATION_SQL + " THEN q.accepted_at END DESC NULLS LAST,"
-            + " q.issued_at DESC, q.quotation_id DESC LIMIT 1), 'TH') = 'EN')";
+            + " q.issued_at DESC, q.quotation_id DESC LIMIT 1), 'TH') = 'EN'))";
         // A VAT-free invoice's deduction is already the whole of the money taken off (VAT a notice charged included).
         return "(SELECT COALESCE(CASE WHEN ri.deposit_deduction IS NULL"
             + " OR (ri.deposit_deduction = dn.deposit_amount AND NOT " + vatFree + ")"
