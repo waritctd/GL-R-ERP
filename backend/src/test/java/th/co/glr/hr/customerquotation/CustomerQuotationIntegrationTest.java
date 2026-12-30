@@ -428,7 +428,7 @@ class CustomerQuotationIntegrationTest extends AbstractPostgresIntegrationTest {
         assertThat(reloaded.grandTotal()).isEqualByComparingTo(expectedGrandTotal);
     }
 
-    // Un-cancel a job (V309, drawing UC1)
+    // Un-cancel a job (V314, drawing UC1)
 
     @Test
     void cancelThenUndo_putsEveryChildBackExactly_andTheJobCarriesOn() {
@@ -469,7 +469,7 @@ class CustomerQuotationIntegrationTest extends AbstractPostgresIntegrationTest {
     }
 
     @Test
-    void jobCancelledBeforeV309_reopensOnHold_andLeavesItsPriceRequestCancelled() {
+    void jobCancelledBeforeV314_reopensOnHold_andLeavesItsPriceRequestCancelled() {
         long pricingRequestId = approvedPricingRequest();
         TicketService jobs = transactional(ticketService);
         ticketService.placeOnHold(ticketId, null, null, salesActor);

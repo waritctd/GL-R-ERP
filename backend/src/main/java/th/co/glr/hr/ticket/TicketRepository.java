@@ -1971,7 +1971,7 @@ public class TicketRepository {
                 .addValue("id", ticketId));
     }
 
-    /** A job's open children as {@code cancel} finds them, kept so ยกเลิก can be taken back exactly (V309). The
+    /** A job's open children as {@code cancel} finds them, kept so ยกเลิก can be taken back exactly (V314). The
      * predicates mirror the cancel cascade ({@code PricingRequestRepository#cancelOpenChildrenForDeadRequest},
      * {@code #supersedeOpenPricingDecisionAndQuotation}): widen one, widen this. Call BEFORE the cascade. */
     public void saveCancelSnapshot(long ticketId, String lifecycle) {
@@ -2003,7 +2003,7 @@ public class TicketRepository {
             """, params);
     }
 
-    /** The lifecycle the job had when it was cancelled. Jobs cancelled before V309 have no snapshot, so it is read
+    /** The lifecycle the job had when it was cancelled. Jobs cancelled before V314 have no snapshot, so it is read
      * from the history: the last lifecycle event before the cancel, else ACTIVE. */
     public String lifecycleBeforeCancel(long ticketId) {
         return jdbc.queryForObject("""
@@ -2030,7 +2030,7 @@ public class TicketRepository {
             }).stream().filter(Objects::nonNull).findFirst();
     }
 
-    /** Price requests cancelled together with the job that nothing can bring back: the job was cancelled before V309.
+    /** Price requests cancelled together with the job that nothing can bring back: the job was cancelled before V314.
      * Both timestamps are {@code now()} of the one cancel transaction. */
     public int countUnrestorablePricingRequests(long ticketId) {
         return jdbc.queryForObject("""
