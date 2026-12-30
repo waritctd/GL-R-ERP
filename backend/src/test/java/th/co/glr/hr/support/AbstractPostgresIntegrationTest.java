@@ -25,8 +25,8 @@ import th.co.glr.hr.payroll.PayrollRepository;
 import th.co.glr.hr.payroll.PayrollTaxTreatment;
 
 /** Base for repository integration tests that run the real dynamic SQL against a real PostgreSQL database — the
- * gap Mockito-based unit tests cannot cover (issue #28). They do not skip. The external TEST_DB_URL path keeps
- * clean+migrate so we never drop a database we don't own. */
+ * gap Mockito-based unit tests cannot cover (issue #28). They do not skip. The TEST_DB_URL database itself is
+ * never dropped: an external server gets its own template and working databases beside it. */
 @EnabledIf(
     value = "th.co.glr.hr.support.PostgresTestSupport#isAvailable",
     disabledReason = "No TEST_DB_URL and no Docker available for Testcontainers Postgres")
@@ -44,14 +44,14 @@ public abstract class AbstractPostgresIntegrationTest {
 
     @BeforeEach
     void resetSchema() {
-        if (PostgresTestSupport.usesContainer()) {
+        if (PostgresTestSupport.usesTemplateClone()) {
             // Fast path: clone the pre-migrated golden template. Must run before dataSource() first connects, since it
             // (re)creates the working database this test connects to. A pool that survived the drop would keep handing out
             // sockets to a database that no longer exists.
             closePool();
             PostgresTestSupport.resetToGolden();
         } else {
-            // External TEST_DB_URL: replay clean + migrate, so we never drop a DB we don't own.
+            // External server that refuses CREATE DATABASE: replay clean + migrate on the TEST_DB_URL database.
             Flyway flyway = PostgresTestSupport.externalFlyway(dataSource());
             flyway.clean();
             flyway.migrate();
