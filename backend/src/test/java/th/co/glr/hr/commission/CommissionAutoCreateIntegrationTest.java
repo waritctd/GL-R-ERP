@@ -326,6 +326,19 @@ class CommissionAutoCreateIntegrationTest extends AbstractPostgresIntegrationTes
         assertThat(monthlyBase(created)).isEqualByComparingTo("1000000.00");
         assertThat(commissions.sumActiveWeightedActualReceived(created.salesRepId(), created.payrollMonth()))
             .isEqualByComparingTo("1070000.00");
+
+        // somebody quoting the job in English afterwards does not restate the saved line
+        for (String status : List.of("DRAFT", "ISSUED")) {
+            jdbc.update("""
+                INSERT INTO sales.quotation
+                    (ticket_id, number, issued_by, issued_at, origin, doc_status, quotation_version, document_language)
+                SELECT ticket_id, 'QT-EN-LATE-' || :s, issued_by, now(), 'DEAL_DIRECT', :s, :v, 'EN'
+                  FROM sales.quotation WHERE ticket_id = :t LIMIT 1""",
+                Map.of("t", ticketId, "s", status, "v", "DRAFT".equals(status) ? 98 : 99));
+        }
+        assertThat(monthlyBase(created)).isEqualByComparingTo("1000000.00");
+        assertThat(commissions.sumActiveWeightedActualReceived(created.salesRepId(), created.payrollMonth()))
+            .isEqualByComparingTo("1070000.00");
     }
 
     private BigDecimal monthlyBase(CommissionRecord record) {

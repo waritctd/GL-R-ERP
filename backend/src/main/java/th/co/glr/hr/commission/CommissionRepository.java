@@ -60,13 +60,15 @@ public class CommissionRepository {
           LEFT JOIN customers.project job_project ON job_project.project_id = job.project_id
         """.formatted(vatFreeSql("cr"));
 
-    /** SQL for "this stored line carries no VAT": base equals amount received AND its job has an English quotation.
-     * The second half keeps a Thai line that happens to hold equal figures (imports, seeds) as it always was. */
+    /** SQL for "this stored line carries no VAT": base equals amount received AND its job had an English quotation when
+     * the line was saved. The second half keeps a Thai line that happens to hold equal figures (imports, seeds) as it
+     * always was: a quotation drafted or raised afterwards never restates it (issued_at is when the row was raised). */
     private static String vatFreeSql(String line) {
         return """
             (%1$s.actual_received <> 0 AND %1$s.commissionable_base = %1$s.actual_received
              AND EXISTS(SELECT 1 FROM sales.quotation en
-                         WHERE en.ticket_id = %1$s.source_ticket_id AND en.document_language = 'EN'))""".formatted(line);
+                         WHERE en.ticket_id = %1$s.source_ticket_id AND en.document_language = 'EN'
+                           AND en.doc_status <> 'DRAFT' AND en.issued_at <= %1$s.created_at))""".formatted(line);
     }
 
     private final NamedParameterJdbcTemplate jdbc;
