@@ -4,7 +4,7 @@ import { STAT_ICON_TILE_CLASSES, STAT_TONE_CLASSES } from '../../components/comm
 import { cn } from '../../utils/cn.js';
 
 /** Landing-page nudge for ล.ย.01, shown ONLY when the employee actually has something to do. It exists because
- * nothing in the ล.ย.01 workflow notifies anyone: a rejection or a yearly expiry is otherwise discoverable
+ * nothing in the ล.ย.01 workflow notifies anyone: a rejection or an expiry is otherwise discoverable
  * only by opening a page the employee has no reason to visit. */
 
 // Only states the form will actually accept a submission for — mirrors TaxAllowancePage's

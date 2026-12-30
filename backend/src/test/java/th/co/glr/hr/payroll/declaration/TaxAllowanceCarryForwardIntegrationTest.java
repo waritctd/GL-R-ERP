@@ -30,15 +30,14 @@ import th.co.glr.hr.payroll.declaration.TaxAllowanceDeclarationDtos.TaxAllowance
 import th.co.glr.hr.support.AbstractPostgresIntegrationTest;
 import th.co.glr.hr.ticket.TicketRepository;
 
-/** Yearly expiry (decision #10) — driven directly against TaxAllowanceDeclarationService
- * #expireOverdueVerifications (never the @Scheduled worker, per QuotationExpiryWorker's own house pattern of
- * keeping all logic testable without a timer). */
 import th.co.glr.hr.config.AppProperties;
 import th.co.glr.hr.notification.CeoApproverRepository;
 
 import th.co.glr.hr.payroll.declaration.loryor01.LorYor01Renderer;
 
-class TaxAllowanceExpiryIntegrationTest extends AbstractPostgresIntegrationTest {
+/** A ล.ย.01 does not expire at year end: it keeps applying, into later tax years, until a new one is filed
+ * (owner ruling 2026-12-30). */
+class TaxAllowanceCarryForwardIntegrationTest extends AbstractPostgresIntegrationTest {
     private TaxAllowanceDeclarationRepository declarationRepository;
     private TaxAllowanceDeclarationService service;
     private PayrollRepository payrollRepository;
@@ -87,43 +86,64 @@ class TaxAllowanceExpiryIntegrationTest extends AbstractPostgresIntegrationTest 
             mock(FileStorageService.class),
             payrollService,
             new NotificationRepository(jdbc, SalesNotificationMailer.NO_OP),
-            // Not under test here — this class is about the expiry SWEEP's own selection/timing logic
+            // Not under test here
             // (TaxAllowanceNotificationIntegrationTest covers the notification content).
             mock(NotificationService.class),
             new AppProperties(), new LorYor01Renderer());
 
-        hrEmployeeId = seedEmployee("EXP-HR", new BigDecimal("50000.00"));
+        hrEmployeeId = seedEmployee("CF-HR", new BigDecimal("50000.00"));
     }
 
     @Test
-    void sweepExpiresAnOverdueApplicationOnBothTablesAndIsIdempotent() {
-        long employeeId = seedEmployee("EXP-A", new BigDecimal("50000.00"));
-        // taxYear 2020: the promotion's expires_on default (31 Dec of the declaration's own tax year) is therefore
-        // 2020-12-31 -- safely in the past regardless of when this test actually runs.
-        long declarationId = submitApprovedAndApplied(employeeId, 2020, new BigDecimal("60000"));
+    void a2026DeclarationStaysApprovedAndFeedsJanuary2027Payroll() {
+        long employeeId = seedEmployee("CF-A", new BigDecimal("50000.00"));
+        long declarationId = submitApprovedAndApplied(employeeId, 2026, new BigDecimal("60000"));
+        // What the rows applied before the ruling look like in production: a year-end date on both tables.
+        jdbc.update("UPDATE hr.tax_allowance_declaration SET expires_on = DATE '2026-12-31' WHERE declaration_id = :id",
+            Map.of("id", declarationId));
+        jdbc.update("UPDATE hr.employee_tax_allowance SET verification_deadline = DATE '2026-12-31' WHERE employee_id = :id",
+            Map.of("id", employeeId));
 
-        int expiredCount = service.expireOverdueVerifications();
-        assertThat(expiredCount).isEqualTo(1);
+        assertThat(spouseAllowanceIn(employeeId, LocalDate.of(2027, 1, 1))).isEqualByComparingTo("60000");
+        assertThat(spouseAllowanceIn(employeeId, LocalDate.of(2028, 6, 1))).isEqualByComparingTo("60000");
 
         TaxAllowanceDeclarationDto declaration = declarationRepository.findById(declarationId).orElseThrow();
-        assertThat(declaration.status()).isEqualTo(TaxAllowanceDeclarationStatus.EXPIRED);
-        assertThat(declaration.expiredAt()).isNotNull();
+        assertThat(declaration.status()).isEqualTo(TaxAllowanceDeclarationStatus.APPROVED);
+        assertThat(declaration.expiresOn()).as("the old year-end date is not reported as a deadline").isNull();
+        assertThat(payrollRepository.findTaxAllowanceRows(2026))
+            .filteredOn(row -> row.employeeId() == employeeId)
+            .singleElement()
+            .satisfies(row -> assertThat(row.verificationDeadline()).isNull());
+    }
 
-        String verificationStatus = jdbc.queryForObject(
-            "SELECT verification_status FROM hr.employee_tax_allowance WHERE employee_id = :id AND tax_year = 2020",
-            Map.of("id", employeeId), String.class);
-        assertThat(verificationStatus)
-            .as("the sweep must flip the PARENT table too, via expireTaxAllowanceVerification -- "
-                + "not just the staging declaration's own status")
-            .isEqualTo("EXPIRED_UNVERIFIED");
+    @Test
+    void aRowFiledForTheNewYearTakesOverFromItsEffectiveMonth() {
+        long employeeId = seedEmployee("CF-B", new BigDecimal("50000.00"));
+        submitApprovedAndApplied(employeeId, 2026, new BigDecimal("60000"));
+        jdbc.update("""
+            INSERT INTO hr.employee_tax_allowance (employee_id, tax_year, effective_month, spouse_allowance)
+            VALUES (:id, 2027, 3, 30000)
+            """, Map.of("id", employeeId));
 
-        // Idempotent: a second sweep run must not re-expire the same row, error, or move the count.
-        int secondRunCount = service.expireOverdueVerifications();
-        assertThat(secondRunCount).as("nothing left eligible -- the row is already EXPIRED").isZero();
-        TaxAllowanceDeclarationDto afterSecondRun = declarationRepository.findById(declarationId).orElseThrow();
-        assertThat(afterSecondRun.expiredAt())
-            .as("expired_at must not be re-stamped by a second sweep")
-            .isEqualTo(declaration.expiredAt());
+        assertThat(spouseAllowanceIn(employeeId, LocalDate.of(2027, 1, 1))).isEqualByComparingTo("60000");
+        assertThat(spouseAllowanceIn(employeeId, LocalDate.of(2027, 2, 1))).isEqualByComparingTo("60000");
+        assertThat(spouseAllowanceIn(employeeId, LocalDate.of(2027, 3, 1))).isEqualByComparingTo("30000");
+        // Re-running a 2026 month never picks up the later year's row.
+        assertThat(spouseAllowanceIn(employeeId, LocalDate.of(2026, 1, 1))).isEqualByComparingTo("60000");
+        assertThat(spouseAllowanceIn(employeeId, LocalDate.of(2026, 12, 1))).isEqualByComparingTo("60000");
+    }
+
+    @Test
+    void anExpiredUnverifiedYearIsExcludedAndDoesNotBringBackAnOlderOne() {
+        long employeeId = seedEmployee("CF-C", new BigDecimal("50000.00"));
+        jdbc.update("""
+            INSERT INTO hr.employee_tax_allowance
+                (employee_id, tax_year, effective_month, spouse_allowance, verification_status)
+            VALUES (:id, 2025, 1, 60000, 'VERIFIED'), (:id, 2026, 1, 30000, 'EXPIRED_UNVERIFIED')
+            """, Map.of("id", employeeId));
+
+        assertThat(payrollRepository.findTaxAllowancesByEmployee(LocalDate.of(2026, 6, 1))).doesNotContainKey(employeeId);
+        assertThat(payrollRepository.findTaxAllowancesByEmployee(LocalDate.of(2027, 1, 1))).doesNotContainKey(employeeId);
     }
 
     // --- helpers ---------------------------------------------------------------------------------
@@ -146,6 +166,10 @@ class TaxAllowanceExpiryIntegrationTest extends AbstractPostgresIntegrationTest 
         // APPROVED declaration with applied_at set.
         approveSigned(declaration.declarationId());
         return declaration.declarationId();
+    }
+
+    private BigDecimal spouseAllowanceIn(long employeeId, LocalDate payrollMonth) {
+        return payrollRepository.findTaxAllowancesByEmployee(payrollMonth).get(employeeId).spouseAllowance();
     }
 
     private long seedEmployee(String code, BigDecimal salary) {

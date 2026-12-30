@@ -120,7 +120,7 @@ class TaxAllowanceApplySeamIntegrationTest extends AbstractPostgresIntegrationTe
         assertThat(approved.appliedEffectiveMonth())
             .as("whole tax year, never a chosen month")
             .isEqualTo(1);
-        assertThat(approved.expiresOn()).isEqualTo(LocalDate.of(2026, 12, 31));
+        assertThat(approved.expiresOn()).as("a ล.ย.01 has no year-end expiry (owner ruling 2026-12-30)").isNull();
 
         // A second promotion is refused -- the applied_at IS NULL guard in markApplied.
         assertThatThrownBy(() -> service.apply(declaration.declarationId(), hrActor()))

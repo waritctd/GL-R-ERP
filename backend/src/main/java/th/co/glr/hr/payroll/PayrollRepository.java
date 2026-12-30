@@ -404,6 +404,10 @@ public class PayrollRepository {
      * from the period it was notified. Declarations are therefore dated rows, and this resolves the
      * latest one on or before the payroll month — never a later one, so re-running an earlier month
      * reproduces the tax that month was actually filed on.
+     *
+     * <p>A declaration does not lapse at year end (owner ruling 2026-12-30): with no row in force for the
+     * payroll month's own tax year, the latest row of the most recent earlier year applies to the whole
+     * year, until a row filed for this year takes over from its effective month.
      */
     public Map<Long, PayrollTaxAllowanceInput> findTaxAllowancesByEmployee(LocalDate payrollMonth) {
         return jdbc.query("""
@@ -415,9 +419,16 @@ public class PayrollRepository {
                    home_loan_interest_allowance, education_donation, general_donation, political_donation,
                    child_count, child_count_double, disabled_care_count,
                    disability_card_holder, parent_care_count, provident_fund_allowance
-              FROM hr.employee_tax_allowance
-             WHERE tax_year = :taxYear
-               AND effective_month <= :payrollMonthValue
+              FROM hr.employee_tax_allowance eta
+             WHERE (tax_year < :taxYear
+                    OR (tax_year = :taxYear AND effective_month <= :payrollMonthValue))
+               -- Only the newest tax year that has a row in force. Picked BEFORE the status filter below, so an
+               -- expired year never brings back the older one it had replaced.
+               AND tax_year = (SELECT MAX(newest.tax_year)
+                                 FROM hr.employee_tax_allowance newest
+                                WHERE newest.employee_id = eta.employee_id
+                                  AND (newest.tax_year < :taxYear
+                                       OR (newest.tax_year = :taxYear AND newest.effective_month <= :payrollMonthValue)))
                -- Declaration verification gating (handoff section 3, task 2): an EXPIRED_UNVERIFIED
                -- declaration stops applying to withholding from the next payroll onward. Excluding it
                -- here means PayrollService#mergeAllowances' stored=null fallback (PayrollTaxAllowanceInput
@@ -512,7 +523,10 @@ public class PayrollRepository {
                 rs.getString("verification_status"),
                 nullableLong(rs, "verified_by_id"),
                 rs.getObject("verified_at", OffsetDateTime.class),
-                rs.getObject("verification_deadline", LocalDate.class)
+                // Same rule as the declaration's expires_on: a year-end deadline stamped before the no-expiry
+                // ruling is not a deadline any more.
+                "EXPIRED_UNVERIFIED".equals(rs.getString("verification_status"))
+                    ? rs.getObject("verification_deadline", LocalDate.class) : null
             ));
     }
 
@@ -551,16 +565,14 @@ public class PayrollRepository {
      * EXPIRED_UNVERIFIED} a silent PROMOTION -- {@link #findTaxAllowancesByEmployee} excludes only
      * {@code EXPIRED_UNVERIFIED}, so a lapsed, no-longer-applied declaration would re-enter the
      * withholding base on nothing more than a bare amount edit through the legacy PUT, with no
-     * reviewer and no deadline, and no automated way back out (the expiry sweep only re-examines
-     * declarations still {@code APPROVED} in {@code hr.tax_allowance_declaration}, and an expired
-     * one no longer is).
+     * reviewer.
      *
      * <p>Consequence of the VERIFIED-only gate: a {@code GRANDFATHERED_UNVERIFIED} row that is
      * re-edited stays {@code GRANDFATHERED_UNVERIFIED} (already the "unreviewed but still applied"
      * state -- nothing to invalidate). An {@code EXPIRED_UNVERIFIED} row that is re-edited stays
      * {@code EXPIRED_UNVERIFIED} and KEEPS whatever verified_by_id/verified_at it carried from
-     * before it expired -- {@link #expireTaxAllowanceVerification} only ever flips the status, never
-     * clears those, so they are genuine history ("this was reviewed once, by whom, before it
+     * before it expired -- expiry (no longer run) only ever flipped the status, never
+     * cleared those, so they are genuine history ("this was reviewed once, by whom, before it
      * lapsed"), not staleness this method should launder away. The only route back from {@code
      * EXPIRED_UNVERIFIED} is the real declaration workflow's own {@code
      * TaxAllowanceDeclarationService#reverify}.
@@ -593,10 +605,9 @@ public class PayrollRepository {
      * EXPIRED_UNVERIFIED row is never touched by this reset regardless of content, whatever it was.
      *
      * <p><b>Scope is per-row, not per-year.</b> This is deliberately narrower than {@link
-     * #markTaxAllowanceVerified}/{@link #setTaxAllowanceVerificationDeadline}/{@link
-     * #expireTaxAllowanceVerification} below, which all key on {@code (employee_id, tax_year)} with
-     * no {@code effective_month} and flip EVERY dated row for the year at once (an employee can
-     * carry several dated rows per year) -- those three persist ONE holistic yearly review decision
+     * #markTaxAllowanceVerified} below, which keys on {@code (employee_id, tax_year)} with
+     * no {@code effective_month} and flips EVERY dated row for the year at once (an employee can
+     * carry several dated rows per year) -- that persists ONE holistic yearly review decision
      * the service layer already made. This reset is the opposite: an unreviewed overwrite of ONE
      * dated row's content, so only that row's own verification is invalidated. A sibling row for a
      * different effective_month that this call never touched had its own supporting documents
@@ -955,11 +966,11 @@ public class PayrollRepository {
     // for the one row it touched.
     //
     // TaxAllowanceDeclarationService#apply is the ONLY caller that routes through this method AND
-    // then re-verifies: apply() calls upsertTaxAllowances, then markTaxAllowanceVerified, then
-    // setTaxAllowanceVerificationDeadline, all in the SAME transaction, so its own row always ends
+    // then re-verifies: apply() calls upsertTaxAllowances, then markTaxAllowanceVerified, both
+    // in the SAME transaction, so its own row always ends
     // VERIFIED regardless of the reset (see TaxAllowanceApplySeamIntegrationTest). #reverify is
     // DIFFERENT: it never calls upsertTaxAllowances at all (it only promotes an already-stored row
-    // straight from EXPIRED via markTaxAllowanceVerified + setTaxAllowanceVerificationDeadline), so
+    // straight from EXPIRED via markTaxAllowanceVerified), so
     // this reset cannot fire in that path and there is nothing here for reverify() to race with.
     //
     // Known gap: markTaxAllowanceVerified has no effective_month filter, so
@@ -1009,18 +1020,6 @@ public class PayrollRepository {
                 .addValue("taxYear", taxYear));
     }
 
-    public void setTaxAllowanceVerificationDeadline(long employeeId, int taxYear, LocalDate deadline) {
-        jdbc.update("""
-            UPDATE hr.employee_tax_allowance
-               SET verification_deadline = :deadline
-             WHERE employee_id = :employeeId AND tax_year = :taxYear
-            """,
-            new MapSqlParameterSource()
-                .addValue("employeeId", employeeId)
-                .addValue("taxYear", taxYear)
-                .addValue("deadline", deadline));
-    }
-
     /** HR verifies a declaration against supporting documents: VERIFIED, verifier + timestamp recorded. */
     public void markTaxAllowanceVerified(long employeeId, int taxYear, long verifiedById) {
         jdbc.update("""
@@ -1034,18 +1033,6 @@ public class PayrollRepository {
                 .addValue("employeeId", employeeId)
                 .addValue("taxYear", taxYear)
                 .addValue("verifiedById", verifiedById));
-    }
-
-    /** The verification deadline lapsed unverified: EXPIRED_UNVERIFIED. From the next payroll the declared amount
-     * stops applying (service-layer concern -- this only flips the stored status; it never retro-alters an
-     * already-filed month). */
-    public void expireTaxAllowanceVerification(long employeeId, int taxYear) {
-        jdbc.update("""
-            UPDATE hr.employee_tax_allowance
-               SET verification_status = 'EXPIRED_UNVERIFIED'
-             WHERE employee_id = :employeeId AND tax_year = :taxYear
-            """,
-            Map.of("employeeId", employeeId, "taxYear", taxYear));
     }
 
     /** Rows for the GET /api/payroll/ytd-seed listing, joined to employee for display. */
