@@ -400,6 +400,32 @@ class RemainingInvoiceNewEngineZeroDepositIntegrationTest extends AbstractPostgr
         }
     }
 
+    // A draft saved at 7% (before the job's quotation was known to be English) goes out at the rate that applies at issue.
+    @Test
+    void issuingADraftStoredWithAnotherVatRate_recalculatesIt_keepingATypedTotal() {
+        for (boolean typed : new boolean[] {false, true}) {
+            long ticket = deal("REQUIRED");
+            long q = quotation(ticket, "DEAL_DIRECT", "APPROVED", "10000.00");
+            jdbc.update("UPDATE sales.quotation SET document_language = 'EN' WHERE quotation_id = :q", Map.of("q", q));
+            var items = List.of(new DepositNoticeItemRequest(1, "Tile A", BigDecimal.ONE, "PIECE",
+                new BigDecimal("10000.00"), null, new BigDecimal("10000.00"), null));
+            long notice = new DepositNoticeRepository(jdbc).createDraft(ticket, new DepositNoticeDraftRequest(
+                "Test Co.", null, null, null, "QT-RI0-" + seq, new BigDecimal("0.30"), null, items), items, "Sales");
+            jdbc.update("""
+                UPDATE sales.deposit_notice SET vat_percent = 0.07, vat_amount = 210.00, total_payable = 3210.00,
+                       deposit_amount = 3000.00, typed_total = CASE WHEN :typed THEN 3210.00 END
+                 WHERE deposit_notice_id = :id""", Map.of("id", notice, "typed", typed));
+
+            var issued = depositNotices.issue(notice, owner);
+
+            assertThat(issued.vatPercent()).isEqualByComparingTo("0");
+            assertThat(issued.vatAmount()).isEqualByComparingTo("0");
+            assertThat(issued.depositAmount()).isEqualByComparingTo(typed ? "3210.00" : "3000.00");
+            assertThat(issued.totalPayable()).isEqualByComparingTo(typed ? "3210.00" : "3000.00");
+            assertThat(issued.depositPercent()).isEqualByComparingTo(typed ? "0.3210" : "0.30");
+        }
+    }
+
     // ── fixtures ─────────────────────────────────────────────────────────────────────────
 
     private long deal(String depositPolicy) {

@@ -22319,6 +22319,8 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
         fail('ใบแจ้งรับมัดจำนี้ถูกแก้ไขโดยผู้ใช้อื่น กรุณาโหลดข้อมูลใหม่แล้วลองอีกครั้ง', 409);
       }
 
+      // DepositNoticeRepository#restateDraftVat: the figures follow the rate that applies at issue.
+      Object.assign(doc, buildMockDoc(doc));
       const thaiYear = new Date().getFullYear() + 543;
       doc.docNumber = `GLRD${String(thaiYear).slice(-2)}${String(mockDocNumberSeq++).padStart(3,'0')}`;
       doc.issueDate = new Date().toISOString().slice(0, 10);
