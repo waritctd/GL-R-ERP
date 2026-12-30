@@ -79,6 +79,7 @@ import { NextStepCard, actorForGate, stepFromPath } from './NextStepCard.jsx';
 import { DealPartiesPanel } from './DealPartiesPanel.jsx';
 import { AddOnOrderSheet } from './AddOnOrderSheet.jsx';
 import { BidOutcomeModal } from './BidOutcomeModal.jsx';
+import { PossibleDuplicateDialog } from '../finance/PossibleDuplicateDialog.jsx';
 import { DealWaiverCard } from './DealWaiverCard.jsx';
 import { DealIrBeforeDepositCard } from './DealIrBeforeDepositCard.jsx';
 import { DealStageCorrectionCard } from './DealStageCorrectionCard.jsx';
@@ -340,6 +341,7 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
 
   // Confirmation dialogs (state-driven, replaces native browser confirm)
   const [confirm, setConfirm] = useState(null); // { kind: 'deleteAttachment', id, name } | { kind: 'cancelTicket' } | { kind: 'finalPayment' } | null
+  const [duplicateOf, setDuplicateOf] = useState(null); // the uploaded Express receipt a final payment may repeat
 
   // Download busy-state — keyed so each quotation/format pair (and the remaining-invoice download) gets its own
   // disabled+label state instead of one shared flag that would disable every download button at once. Not
@@ -630,16 +632,23 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
       showToast('success', successMsg);
       resetActionDrafts();
     },
-    onError: (error) => showToast('error', error.message || 'เกิดข้อผิดพลาด'),
+    onError: (error, { onPossibleDuplicate }) => {
+      // A money call the server asks about first (409 POSSIBLE_DUPLICATE): ask, do not toast a dead end.
+      if (onPossibleDuplicate && error?.status === 409 && error?.details?.code === 'POSSIBLE_DUPLICATE') {
+        onPossibleDuplicate(error.details.expressDocNo);
+        return;
+      }
+      showToast('error', error.message || 'เกิดข้อผิดพลาด');
+    },
   });
   const actionLoading = actionMutation.isPending;
 
   // doAction swallows its own rejection (mutateAsync always rejects, even after onError runs) so
   // call sites can fire it without a try/catch. Resolves true when the action succeeded (DealItemsPanel
   // closes its edit mode on that).
-  async function doAction(fn, successMsg) {
+  async function doAction(fn, successMsg, onPossibleDuplicate) {
     try {
-      await actionMutation.mutateAsync({ fn, successMsg });
+      await actionMutation.mutateAsync({ fn, successMsg, onPossibleDuplicate });
       return true;
     } catch { /* onError above already toasted */ }
     return false;
@@ -1803,8 +1812,13 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
   // one of the most financially consequential actions. doAction swallows/toasts its own error, so
   // closing the dialog afterwards is unconditional.
   async function confirmFinalPaymentAction() {
-    await doAction(() => api.tickets.confirmFinalPayment(ticketId), 'ชำระครบแล้ว');
+    await doAction(() => api.tickets.confirmFinalPayment(ticketId), 'ชำระครบแล้ว', setDuplicateOf);
     setConfirm(null);
+  }
+
+  async function recordFinalPaymentAnyway() {
+    await doAction(() => api.tickets.confirmFinalPayment(ticketId, { confirmPossibleDuplicate: true }), 'ชำระครบแล้ว');
+    setDuplicateOf(null);
   }
 
   async function handleDownloadQuotation(quotationId, number, format) {
@@ -2523,6 +2537,15 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
         onConfirm={confirmFinalPaymentAction}
         onCancel={() => setConfirm(null)}
       />
+
+      {duplicateOf ? (
+        <PossibleDuplicateDialog
+          expressDocNo={duplicateOf}
+          busy={actionLoading}
+          onConfirm={recordFinalPaymentAnyway}
+          onCancel={() => setDuplicateOf(null)}
+        />
+      ) : null}
 
       {/* W4-10 (owner ruling 2026-10-30): the CEO's close cannot be undone, so it asks first. */}
       <ConfirmDialog
