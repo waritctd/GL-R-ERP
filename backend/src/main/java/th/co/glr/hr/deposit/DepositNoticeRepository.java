@@ -21,6 +21,7 @@ import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
 import th.co.glr.hr.commission.CommissionRepository;
 import th.co.glr.hr.dealquotation.WastageCalculator;
+import th.co.glr.hr.ticket.TicketRepository;
 import th.co.glr.hr.dealquotation.DealQuotationRenderAdapter;
 import th.co.glr.hr.ticket.QuotationRenderer;
 
@@ -251,7 +252,8 @@ public class DepositNoticeRepository {
     }
 
     /** The notice's VAT rate: that of the quotation its reference names on this deal, else (a PO number, no
-     * reference) of the governing quotation. An English quotation carries none (WastageCalculator#vatRateFor). */
+     * reference) of the quotation the deal's payable follows, the same rule the balance invoice, credit note and
+     * commission use. An English quotation carries none (WastageCalculator#vatRateFor). */
     private BigDecimal vatRate(long ticketId, String reference) {
         List<String> language = jdbc.queryForList("""
             SELECT document_language FROM sales.quotation
@@ -259,12 +261,9 @@ public class DepositNoticeRepository {
              ORDER BY quotation_id DESC LIMIT 1
             """, new MapSqlParameterSource().addValue("ticketId", ticketId).addValue("reference", reference), String.class);
         if (language.isEmpty()) {
-            language = findGoverningQuotation(ticketId)
-                .map(q -> jdbc.queryForList("SELECT document_language FROM sales.quotation WHERE quotation_id = :id",
-                    Map.of("id", q.quotationId()), String.class))
-                .orElse(language);
+            return new TicketRepository(jdbc).payableIsVatFree(ticketId) ? BigDecimal.ZERO : WastageCalculator.vatRateFor(null);
         }
-        return WastageCalculator.vatRateFor(language.isEmpty() ? null : language.get(0));
+        return WastageCalculator.vatRateFor(language.get(0));
     }
 
     record DepositAmounts(BigDecimal deposit, BigDecimal vat, BigDecimal total) {

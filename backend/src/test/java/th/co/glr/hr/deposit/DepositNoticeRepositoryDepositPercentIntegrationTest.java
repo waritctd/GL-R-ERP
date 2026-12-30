@@ -110,8 +110,13 @@ class DepositNoticeRepositoryDepositPercentIntegrationTest extends AbstractPostg
         long quotationId = insertOriginTaggedQuotation(english, "DEAL_DIRECT", "APPROVED", (short) 30);
         jdbc.update("UPDATE sales.quotation SET document_language = 'EN' WHERE quotation_id = :id",
             new MapSqlParameterSource("id", quotationId));
-        // a free-text reference (a PO number) still follows the deal's quotation
+        // a free-text reference (a PO number) still follows the quotation the balance invoice follows (a SENT one too)
+        jdbc.update("UPDATE sales.quotation SET doc_status = 'SENT' WHERE quotation_id = :id",
+            new MapSqlParameterSource("id", quotationId));
+        assertThat(tickets.payableIsVatFree(english)).isTrue();
         assertNotice(createNotice(english, "PO-TEST-1"), "0", "0.00", "3000.00", english);
+        jdbc.update("UPDATE sales.quotation SET doc_status = 'ISSUED' WHERE quotation_id = :id",
+            new MapSqlParameterSource("id", quotationId));
         long docId = createNotice(english, "QTD" + english + "-" + quotationVersionSeq);
         assertNotice(docId, "0", "0.00", "3000.00", english);
 

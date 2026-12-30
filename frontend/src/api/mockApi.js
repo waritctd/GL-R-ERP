@@ -2388,11 +2388,13 @@ function mockEchoOnlyDepositItems(supplied, stored = []) {
   });
 }
 
-// DepositNoticeRepository#vatRate: none when the quotation the notice references (else the governing one) is English.
+// DepositNoticeRepository#vatRate: none when the quotation the notice references is English; a reference that names no
+// quotation follows the deal's approved quotation, as the balance invoice and credit note do.
 function mockDepositVatRate(doc) {
-  const quotation = mockDealQuotations.find((q) => q.ticketId === doc.ticketId && q.number === doc.reference)
-    ?? mockGoverningQuotationForDepositNotice(doc.ticketId)?.quotation;
-  return quotation?.documentLanguage === 'EN' ? 0 : 0.07;
+  const referenced = mockDealQuotations.find((q) => q.ticketId === doc.ticketId && q.number === doc.reference);
+  if (referenced) return referenced.documentLanguage === 'EN' ? 0 : 0.07;
+  return mockApprovedQuotationsOf(doc.ticketId)
+    .some((a) => mockDealQuotations.find((q) => q.id === a.id)?.documentLanguage === 'EN') ? 0 : 0.07;
 }
 
 function buildMockDoc(doc) {
