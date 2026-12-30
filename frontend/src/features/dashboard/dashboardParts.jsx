@@ -30,7 +30,7 @@ export const WORKLIST_MAX_ROWS = 3;
 /**
  * One group of a landing page's grouped worklist (CeoOverview's pattern). `rows` is null while its
  * own source loads (small skeleton, aria-busy); `failed` says so instead of loading forever.
- * `count` may exceed rows.length. `override` styles the CEO's own-decision group. row = { testId, entity, meta, amount?, ctaLabel, ctaVariant?, to }.
+ * `count` may exceed rows.length. `override` styles the CEO's own-decision group. row = { testId, entity, meta, amount?, wait?: { text, late }, ctaLabel, ctaVariant?, to }.
  */
 export function WorklistGroup({ groupKey, label, dot, summary, tint, override = false, rows, count, failed: hasFailed, to, onOpen }) {
   if (!hasFailed && rows !== null && count === 0) return null;
@@ -77,6 +77,7 @@ export function WorklistGroup({ groupKey, label, dot, summary, tint, override = 
               </div>
               <div className="flex shrink-0 items-center gap-3 mobile:w-full mobile:justify-between">
                 {row.amount != null ? <span className="text-sm font-bold tabular-nums text-text">{row.amount}</span> : null}
+                {row.wait ? <span className={`whitespace-nowrap text-xs tabular-nums ${row.wait.late ? 'font-bold text-warning-dark' : 'text-text-muted'}`}>{row.wait.text}</span> : null}
                 <Button
                   type="button"
                   variant={override ? 'primary' : (row.ctaVariant ?? 'secondary')}

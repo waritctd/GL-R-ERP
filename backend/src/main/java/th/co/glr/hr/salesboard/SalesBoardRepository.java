@@ -157,6 +157,11 @@ public class SalesBoardRepository {
         return fold(jdbc.query(RETURNING_SELECT + " ORDER BY last_touched_at, t.ticket_id", params(), this::map), null, true);
     }
 
+    /** Every งาน the analytics count as a test: flagged, named as one, or worth 0 to 1 baht (V315). */
+    public java.util.Set<Long> testTicketIds() {
+        return new java.util.HashSet<>(jdbc.queryForList("SELECT ticket_id FROM analytics.stg_deal WHERE is_test", java.util.Map.of(), Long.class));
+    }
+
     /** One order that finished (FinishedRule): how it ended, and its board value. */
     public record FinishedOrder(java.time.LocalDate finishedOn, boolean lost, boolean addOn, BigDecimal value, String currency) {}
 

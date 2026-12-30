@@ -7,20 +7,22 @@ import { api } from '../../api/index.js';
 import { listAllTickets } from '../../api/listAllTickets.js';
 import { queryKeys } from '../../api/queryKeys.js';
 import { Icon } from '../../components/common/Icon.jsx';
-import { PageHeader } from '../../components/common/PageHeader.jsx';
+import { DeskHead } from '../../components/common/desk.jsx';
 import { PageStack, Panel } from '../../components/common/Layout.jsx';
 import { Skeleton } from '../../components/common/Skeleton.jsx';
-import { bangkokMonthStartIso, formatMoney, formatThaiDate, greetingName } from '../../utils/format.js';
+import { bangkokMonthStartIso, bangkokTodayIso, formatMoney, formatThaiDate, greetingName } from '../../utils/format.js';
 import { isManualKind } from '../commissions/commissionRecord.js';
-import { Figure, WorklistGroup, WorklistTotal, failed } from './dashboardParts.jsx';
-import { defaultRange } from '../tickets/movementRange.js';
-import { TeamMovementPanel } from './TeamMovementPanel.jsx';
-import { InsightLanding } from './InsightSwitch.jsx';
+import { WorklistGroup, WorklistTotal, failed } from './dashboardParts.jsx';
+import { InsightLanding, LandingTop } from './InsightSwitch.jsx';
 import { SALES_ENABLED } from '../../app/features.js';
 import { useIsMobile } from '../../hooks/useIsMobile.js';
-import { PhoneFigures, PhoneLanding, PhoneWorklist } from './ExecPhone.jsx';
-import { PhoneCard, PhoneKv, PhonePill, PhoneSection, PHONE_BTN, PHONE_PAD } from '../../components/common/phone.jsx';
-import { TeamOverview } from '../salesBoard/TeamOverview.jsx';
+import { PhoneLanding, PhoneWorklist } from './ExecPhone.jsx';
+import { PhoneCard, PhoneSection, PHONE_BTN, PHONE_PAD } from '../../components/common/phone.jsx';
+import { UnmatchedReceiptsSummary } from '../salesBoard/UnmatchedReceipts.jsx';
+import { monthLabel } from './insight/erpFormat.js';
+import { useSalesErp } from './insight/erpPanels.jsx';
+import { AgingPanel, CeoKpis, ExpectedPanel, OpsStrip, SignalsPanel, SixMonthsPanel, StagePanel, TeamTable } from './CeoPanels.jsx';
+import { buildSignals, headlines, monthProgress, paceOf, requestedOf, teamRows, waitOf } from './ceoFigures.js';
 
 /** CEO exec-cockpit landing (plan: docs/agent-handoffs/valiant-watching-map.md "6. Every row here deep-links to
  * the real page that owns the mutation — this component never calls an approve/verify/decide endpoint itself
@@ -87,18 +89,11 @@ function CeoToday({ user, employee, dashboardSummary, switcher, panelProps }) {
   // already populate for a CEO session — one company-wide fetch each, no
   // per-row detail calls (see the tickets.list() mock-parity note below for
   // why that matters for the close-verify worklist).
-  // The team-movement panel reads the same list with the default 7-day range (server flags per row).
-  const teamRange = useMemo(() => defaultRange(), []);
-  const ticketsQuery = useQuery({
-    queryKey: queryKeys.ticketListByRange(teamRange.from, teamRange.to),
-    queryFn: () => listAllTickets({ movementFrom: teamRange.from, movementTo: teamRange.to }),
-  });
-  // The panel reads one row per project (like the list it links to); the close-verify worklist below stays per order.
-  const projectTicketsQuery = useQuery({
-    queryKey: queryKeys.ticketListByRange(teamRange.from, teamRange.to, 'project'),
-    queryFn: () => api.tickets.list({ movementFrom: teamRange.from, movementTo: teamRange.to, fold: 'project' })
-      .then((r) => r?.tickets ?? []),
-  });
+  const ticketsQuery = useQuery({ queryKey: queryKeys.ticketList(''), queryFn: () => listAllTickets({}) });
+  // Everything below the worklist: the CEO-only figures, the live sales figures and the team's board.
+  const ceoQuery = useQuery({ queryKey: queryKeys.ceoDashboard(), queryFn: () => api.dashboard.ceo(), staleTime: 60_000 });
+  const erpQuery = useSalesErp();
+  const teamQuery = useQuery({ queryKey: queryKeys.salesBoardTeam(), queryFn: () => api.salesBoard.teamOverview(), enabled: SALES_ENABLED });
   const pricingQueueQuery = useQuery({
     queryKey: queryKeys.pricingRequestQueue({ activeOnly: true }),
     queryFn: () => api.pricingRequests.queue({ activeOnly: true }).then((r) => r.items ?? []),
@@ -173,27 +168,19 @@ function CeoToday({ user, employee, dashboardSummary, switcher, panelProps }) {
   // request was by definition one whose manager FK was the CEO.
   const leaveRows = leaveSubmitted;
 
-  // ── ผลบริษัทเดือนนี้: เงินรับแล้ว / ค้างรับ / ยอดคาดการณ์ come from /api/dashboard/summary (server
-  // totals; เกินกำหนดชำระ is the sum of the deal list's overdue flags, counted on the server). ────
-  const outstanding = dashboardSummary?.financeOutstanding;
-  const forecast = dashboardSummary?.forecastValue;
-  const cashReceived = dashboardSummary?.cashReceivedThisMonth;
-  const overdue = dashboardSummary?.overdueOutstanding;
-  const headcountActive = dashboardSummary?.headcount?.active ?? null;
-  const lateToday = dashboardSummary?.attendance?.lateToday ?? null;
+  const ceo = ceoQuery.data ?? null;
+  const erp = erpQuery.data ?? null;
+  const team = teamQuery.data ?? null;
+  const today = ceo?.today ?? bangkokTodayIso();
+  const progress = monthProgress(today);
+  const pace = paceOf(dashboardSummary?.cashReceivedThisMonth, team?.cash?.forecast, today);
+  const stateOf = (...queries) => (queries.some(failed) ? 'failed' : queries.every((q) => q.data !== undefined) ? 'ready' : 'loading');
+  const signals = buildSignals({ E: erp, team, ceo, today });
+  const reps = teamRows(erp, team);
+  const month = monthLabel(today.slice(0, 7), false);
 
-  // ── ยอดตามทีม/ฝ่าย: this month's cash received split per sales rep, served by the dashboard
-  // summary (cashReceivedByRep; its rows add up to เงินรับแล้ว). Tickets carry no divisionId and
-  // employees.list() is hr-only, so a division breakdown is not derivable for the CEO. No target/
-  // quota field exists, so bars are sized relative to this month's top rep, never against a quota.
-  const repBreakdown = useMemo(
-    () =>
-      [...(dashboardSummary?.cashReceivedByRep ?? [])]
-        .map((row) => ({ name: row.repName, amount: Number(row.amount) || 0 }))
-        .sort((a, b) => b.amount - a.amount),
-    [dashboardSummary?.cashReceivedByRep],
-  );
-  const repBreakdownMax = repBreakdown.reduce((max, row) => Math.max(max, row.amount), 0);
+  // A pricing request and a close carry the งาน's own value, read from the ticket list.
+  const ticketValue = useMemo(() => new Map((tickets ?? []).map((t) => [t.id, Number(t.amountPayable) > 0 ? formatMoney(t.amountPayable) : null])), [tickets]);
 
   // ── the cross-domain worklist: one group per source, in money-blocking order. Each group is
   // null (loading) until its own query lands. ─────────────────────────────────────────────
@@ -203,10 +190,12 @@ function CeoToday({ user, employee, dashboardSummary, switcher, panelProps }) {
         testId: `worklist-row-price-${pr.id}`,
         entity: pr.customerName || pr.ticketCode || pr.requestCode,
         meta: [pr.requestCode, pr.ticketCode].filter(Boolean).join(' · '),
+        amount: ticketValue.get(pr.ticketId) ?? null,
+        wait: requestedOf(pr.submittedAt ?? pr.createdAt, today),
         ctaLabel: 'ตั้งราคา',
         to: `/pricing-requests/${pr.id}`,
       })) ?? null,
-    [priceApprovalRows],
+    [priceApprovalRows, ticketValue, today],
   );
   const closeGroup = useMemo(
     () =>
@@ -214,37 +203,43 @@ function CeoToday({ user, employee, dashboardSummary, switcher, panelProps }) {
         testId: `worklist-row-close-${t.id}`,
         entity: t.customerName || t.title || t.code,
         meta: [t.code, t.closeConfirmedByName ? `ยืนยันโดย ${t.closeConfirmedByName}` : null].filter(Boolean).join(' · '),
+        amount: ticketValue.get(t.id) ?? null,
+        wait: waitOf(t.closeConfirmedAt, today),
         ctaLabel: 'ตรวจปิดงาน',
         to: `/tickets/${t.id}`,
       })) ?? null,
-    [closeVerifyRows],
+    [closeVerifyRows, ticketValue, today],
   );
   // Commission is ONE row: every rep once (however many records wait) plus the kinds involved.
   const commissionGroup = useMemo(() => {
     if (!commissionRows) return null;
     if (commissionRows.length === 0) return [];
     const reps = [...new Set(commissionRows.map((c) => c.salesRepName || `พนักงาน #${c.salesRepId}`))];
+    // The oldest one waiting; a manual entry has no manager step, so it waits from the day it was entered.
+    const oldest = commissionRows.map((c) => c.managerApprovedAt ?? c.createdAt).filter(Boolean).sort()[0];
     const kinds = [...new Set(commissionRows.map((c) => commissionKindLabel(c.kind)))];
     return [
       {
         testId: 'worklist-row-commission',
         entity: reps.join(', '),
         meta: kinds.join(' · '),
+        wait: waitOf(oldest, today),
         ctaLabel: 'เปิดหน้าอนุมัติ',
         to: '/commissions?view=pending',
       },
     ];
-  }, [commissionRows]);
+  }, [commissionRows, today]);
   const otGroup = useMemo(
     () =>
       otRows?.map((r) => ({
         testId: `worklist-row-ot-${r.id}`,
         entity: r.employeeName || r.employeeCode || `พนักงาน #${r.employeeId}`,
         meta: formatWorkDate(r.workDate),
+        wait: waitOf(r.managerApprovedAt ?? r.requestedAt, today),
         ctaLabel: 'อนุมัติ',
         to: '/employee-requests?tab=ot',
       })) ?? null,
-    [otRows],
+    [otRows, today],
   );
   const leaveGroup = useMemo(
     () =>
@@ -254,10 +249,11 @@ function CeoToday({ user, employee, dashboardSummary, switcher, panelProps }) {
         meta: [r.leaveTypeNameTh, r.startDate && r.endDate ? `${formatWorkDate(r.startDate)} - ${formatWorkDate(r.endDate)}` : null]
           .filter(Boolean)
           .join(' · '),
+        wait: waitOf(r.requestedAt, today),
         ctaLabel: 'อนุมัติ',
         to: '/leave',
       })) ?? null,
-    [leaveRows],
+    [leaveRows, today],
   );
 
   const groups = [
@@ -277,9 +273,19 @@ function CeoToday({ user, employee, dashboardSummary, switcher, panelProps }) {
   // skeleton stands in; after that each group loads (and shows its own skeleton) independently.
   const anyLoaded = settled.some(Boolean);
 
-  const today = formatThaiDate(new Date().toISOString());
   const greeting = `สวัสดี, ${greetingName(employee?.nickName || employee?.nameTh || user?.name)}`;
-  const money = (value) => (value == null ? '—' : formatMoney(value));
+  const summaryLine = [allLoaded ? `รอคุณตัดสินใจ ${total} รายการ` : null, ...headlines({ pace, receivables: ceo?.receivables })].filter(Boolean).join(' · ') || greeting;
+  const passed = `ผ่านไปแล้ว ${progress.day} จาก ${progress.days} วันของเดือน`;
+  const priceCount = priceGroup?.length ?? 0;
+
+  const kpis = <CeoKpis summary={dashboardSummary} E={erp} team={team} ceo={ceo} pace={pace} sales={SALES_ENABLED} day={progress.day} />;
+  const signalsPanel = SALES_ENABLED ? <SignalsPanel signals={signals} state={stateOf(erpQuery, teamQuery, ceoQuery)} /> : null;
+  const stagePanel = SALES_ENABLED ? <StagePanel E={erp} state={stateOf(erpQuery)} /> : null;
+  const sixMonthsPanel = <SixMonthsPanel E={erp} ceo={ceo} state={stateOf(erpQuery, ceoQuery)} />;
+  const expectedPanel = <ExpectedPanel ceo={ceo} state={stateOf(ceoQuery)} />;
+  const agingPanel = <AgingPanel ceo={ceo} state={stateOf(ceoQuery)} />;
+  const teamTable = SALES_ENABLED ? <><TeamTable rows={reps} month={month} state={stateOf(erpQuery, teamQuery)} /><UnmatchedReceiptsSummary /></> : null;
+  const opsStrip = <OpsStrip ceo={ceo} E={erp} summary={dashboardSummary} />;
 
   if (isMobile) {
     const PILL = { price: ['info', 'ตั้งราคา'], close: ['ok', 'ตรวจปิดงาน'], commission: ['info', 'เปิดหน้าอนุมัติ'], ot: ['info', 'อนุมัติ'], leave: ['info', 'อนุมัติ'] };
@@ -288,7 +294,7 @@ function CeoToday({ user, employee, dashboardSummary, switcher, panelProps }) {
       pill: PILL[key][0], rows: rows?.map((r) => ({ ...r, cta: PILL[key][1] })) ?? null,
     }));
     return (
-      <PhoneLanding title={CEO_TITLE} switcher={switcher} subtitle={`${greeting} · ${today}`}>
+      <PhoneLanding title={CEO_TITLE} switcher={switcher} subtitle={`${formatThaiDate(today)} · ${passed}`}>
         <div className="grid gap-4" {...panelProps}>
           <PhoneSection title="รอคุณตัดสินใจ" meta={allLoaded ? `รวม ${total} รายการ` : null}>
             {!anyLoaded ? <PhoneCard className={PHONE_PAD} role="status" aria-busy="true"><Skeleton height={36} /></PhoneCard> : allLoaded && allEmpty ? (
@@ -298,35 +304,15 @@ function CeoToday({ user, employee, dashboardSummary, switcher, panelProps }) {
               <Link to={GROUP_META.price.to} className="inline-flex min-h-11 items-center justify-self-start px-1 text-phone-md font-bold text-link no-underline">ดูทั้งหมด (ตั้งราคา) →</Link>
             ) : null}
           </PhoneSection>
-          <PhoneSection title="ผลบริษัทเดือนนี้">
-            <PhoneFigures figures={[
-              { lead: true, label: 'เงินรับแล้ว (เดือนนี้)', value: money(cashReceived), caption: 'เงินที่บัญชียืนยันรับแล้ว' },
-              { label: 'ค้างรับ', value: money(outstanding), caption: 'ยอดคงค้างรวม (หน้าการเงิน)' },
-              { label: 'เกินกำหนดชำระ', value: money(overdue), caption: 'งานที่เลยกำหนดชำระ', danger: true, tag: overdue > 0 ? <PhonePill tone="bad">ต้องตาม</PhonePill> : null },
-              { label: 'ยอดคาดการณ์', value: money(forecast), caption: 'งานที่ยังไม่ได้รับคำสั่งซื้อ' },
-            ]} />
-          </PhoneSection>
-          <TeamMovementPanel deals={projectTicketsQuery.data ?? null} orders={ticketsQuery.data ?? null} ordersFailed={failed(ticketsQuery)} range={teamRange} />
-          {SALES_ENABLED ? <Link to="?view=report" className={cn(buttonVariants({ variant: 'secondary' }), PHONE_BTN, 'no-underline')}>ดูภาพรวมทีมขาย</Link> : null}
-          <PhoneSection title="เงินรับตามพนักงานขาย" meta="เทียบกับคนที่ยอดสูงสุดเดือนนี้">
-            <PhoneCard className={PHONE_PAD}>
-              {repBreakdown.length === 0 ? <p className="m-0 text-sm text-text-muted">ยังไม่มีเงินรับเข้าเดือนนี้</p> : repBreakdown.map((row, index) => (
-                <div key={`${row.name}-${index}`} data-testid="rep-row" className="grid gap-1">
-                  <div className="flex items-baseline justify-between gap-3">
-                    <b data-testid="rep-name" className="min-w-0 truncate text-md">{index + 1}. {row.name}</b>
-                    <b data-testid="rep-amount" className="shrink-0 text-md tabular-nums">{formatMoney(row.amount)}</b>
-                  </div>
-                  <div className="h-1.5 overflow-hidden rounded-pill bg-surface-subtle"><i className="block h-full bg-primary" style={{ width: `${repBreakdownMax > 0 ? Math.max(4, (row.amount / repBreakdownMax) * 100) : 0}%` }} /></div>
-                </div>
-              ))}
-            </PhoneCard>
-          </PhoneSection>
-          <PhoneSection title="ทีมงานวันนี้">
-            <PhoneCard className={PHONE_PAD}>
-              <PhoneKv label="กำลังพล">{headcountActive != null ? `${headcountActive} คน` : '-'}</PhoneKv>
-              <PhoneKv label="มาสายวันนี้">{lateToday != null ? `${lateToday} คน` : '-'}</PhoneKv>
-            </PhoneCard>
-          </PhoneSection>
+          {kpis}
+          {signalsPanel}
+          {sixMonthsPanel}
+          {expectedPanel}
+          {agingPanel}
+          {stagePanel}
+          {teamTable}
+          {opsStrip}
+          <Link to="/tickets" className={cn(buttonVariants({ variant: 'secondary' }), PHONE_BTN, 'no-underline')}>งานทั้งหมด</Link>
         </div>
       </PhoneLanding>
     );
@@ -334,27 +320,14 @@ function CeoToday({ user, employee, dashboardSummary, switcher, panelProps }) {
 
   return (
     <PageStack>
-      <PageHeader title={CEO_TITLE} subtitle={`${greeting} · ${today}`} actions={switcher} />
+      <LandingTop switcher={switcher} note={passed} />
       <PageStack {...panelProps}>
+      <DeskHead title={CEO_TITLE} sub={summaryLine}>
+        {priceCount > 0 ? <Link to={GROUP_META.price.to} className={cn(buttonVariants({ variant: 'primary' }), 'no-underline')}>ตั้งราคา {priceCount} รายการ</Link> : null}
+        <Link to="/tickets" className={cn(buttonVariants({ variant: 'secondary' }), 'no-underline')}>งานทั้งหมด</Link>
+      </DeskHead>
 
-      {/* Spec 2026-11-15 §7.4: the team's deals and quiet list first. */}
-      {SALES_ENABLED ? <TeamOverview /> : null}
-
-      <section className="rounded-md border border-border bg-surface p-5 mobile:p-3.5" aria-label="ผลบริษัทเดือนนี้">
-        <dl className="m-0 grid grid-cols-[1.5fr_1fr_1fr_1fr] gap-x-6 nav-drawer:grid-cols-2 nav-drawer:gap-y-4 mobile:grid-cols-1 mobile:divide-y mobile:divide-border mobile:[&>div]:py-2.5">
-          <Figure lead label="เงินรับแล้ว (เดือนนี้)" value={money(cashReceived)} caption="เงินที่บัญชียืนยันรับแล้ว" />
-          <Figure label="ค้างรับ" value={money(outstanding)} caption="ยอดคงค้างรวม (หน้าการเงิน)" />
-          <Figure
-            danger
-            label="เกินกำหนดชำระ"
-            value={money(overdue)}
-            caption="งานที่เลยกำหนดชำระ"
-          />
-          <Figure label="ยอดคาดการณ์" value={money(forecast)} caption="งานที่ยังไม่ได้รับคำสั่งซื้อ" />
-        </dl>
-      </section>
-
-      <TeamMovementPanel deals={projectTicketsQuery.data ?? null} orders={ticketsQuery.data ?? null} ordersFailed={failed(ticketsQuery)} range={teamRange} />
+      {kpis}
 
       <div className="grid items-start gap-[18px] grid-cols-[1.6fr_1fr] nav-drawer:grid-cols-1">
         <Panel
@@ -397,57 +370,19 @@ function CeoToday({ user, employee, dashboardSummary, switcher, panelProps }) {
         </Panel>
 
         <div className="grid gap-[18px]">
-          <Panel title="เงินรับตามพนักงานขาย">
-            {/* No target/quota field exists on any endpoint the CEO can reach
-                (see the repBreakdown comment above) — bars are sized against
-                this month's own top performer, and no % is shown, so this
-                never implies a quota that does not exist. Grouped by sales
-                rep, not division: tickets carry no divisionId and
-                employees.list() is hr-only, so a real division breakdown is
-                not derivable from any endpoint the CEO can call. */}
-            {repBreakdown.length === 0 ? (
-              <p className="m-0 text-sm text-text-muted">ยังไม่มีเงินรับเข้าเดือนนี้</p>
-            ) : (
-              <div className="flex flex-col gap-3">
-                {repBreakdown.map((row, index) => (
-                  <div key={`${row.name}-${index}`} data-testid="rep-row" className="grid gap-1">
-                    <div className="flex items-baseline justify-between gap-3">
-                      <span data-testid="rep-name" className="min-w-0 truncate text-sm font-bold text-text">
-                        {row.name}
-                      </span>
-                      <span data-testid="rep-amount" className="shrink-0 text-sm tabular-nums text-text-muted">
-                        {formatMoney(row.amount)}
-                      </span>
-                    </div>
-                    <div className="h-2 w-full rounded-full bg-surface-subtle">
-                      <div
-                        className="h-2 rounded-full bg-primary"
-                        style={{
-                          width: `${repBreakdownMax > 0 ? Math.max(4, (row.amount / repBreakdownMax) * 100) : 0}%`,
-                        }}
-                      />
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </Panel>
-
-          <Panel title="ทีมงานวันนี้">
-            <dl className="m-0 grid grid-cols-2 gap-4">
-              {[
-                ['กำลังพล', headcountActive != null ? `${headcountActive} คน` : '-'],
-                ['มาสายวันนี้', lateToday != null ? `${lateToday} คน` : '-'],
-              ].map(([term, value]) => (
-                <div key={term} className="grid gap-0.5">
-                  <dt className="!m-0 !text-xs !font-bold !text-text-muted">{term}</dt>
-                  <dd className="m-0 text-xl font-extrabold !text-text">{value}</dd>
-                </div>
-              ))}
-            </dl>
-          </Panel>
+          {signalsPanel}
+          {stagePanel}
         </div>
       </div>
+
+      <div className="grid grid-cols-3 gap-[18px] nav-drawer:grid-cols-1">
+        {sixMonthsPanel}
+        {expectedPanel}
+        {agingPanel}
+      </div>
+
+      {teamTable}
+      {opsStrip}
       </PageStack>
     </PageStack>
   );

@@ -43,7 +43,7 @@ export function PhoneWorklist({ groups, onOpen }) {
               data-testid={row.testId}
               onClick={() => onOpen(row.to)}
               title={row.entity}
-              lines={[row.meta]}
+              lines={[row.meta, row.amount, row.wait ? <span key="wait" className={row.wait.late ? 'font-bold text-warning-dark' : undefined}>{row.wait.text}</span> : null]}
               trailing={row.cta ? <PhonePill tone={g.pill ?? 'info'}>{row.cta}</PhonePill> : null}
               chevron
             />

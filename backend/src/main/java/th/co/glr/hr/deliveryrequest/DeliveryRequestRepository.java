@@ -92,7 +92,8 @@ public class DeliveryRequestRepository {
         return params;
     }
 
-    private static final String WAITING = "r.status = 'FORWARDED' AND t.lifecycle NOT IN ('CLOSED_LOST', 'CANCELLED', 'COMPLETED')";
+    /** Waiting for its tax invoice; also counted on ภาพรวมผู้บริหาร. Aliases: r the round, t the ticket. */
+    public static final String WAITING = "r.status = 'FORWARDED' AND t.lifecycle NOT IN ('CLOSED_LOST', 'CANCELLED', 'COMPLETED')";
 
     /** Every FORWARDED round of a deal not closed (a paused one can still be invoiced), the day it is meant to ship first (the planned ship date, else the requested date; none last), then longest waiting. */
     public List<Row> awaitingInvoice(boolean account) {
