@@ -739,6 +739,8 @@ export function PayrollPage({ user, showToast }) {
   // toast, which auto-dismisses after 3.2s -- see useToast.js -- and is therefore not sufficient on its own for
   // "another user saved this month's draft," which HR must not miss).
   const [draftConflictMessage, setDraftConflictMessage] = useState(null);
+  // Employee codes the last ภ.ง.ด.1ก file left incomplete. Stays on screen until closed or downloaded again.
+  const [pnd1aIncomplete, setPnd1aIncomplete] = useState('');
   const adjustmentsRef = useRef({});
   const draftDirtyRef = useRef(false);
   const draftVersionRef = useRef(0);
@@ -1292,6 +1294,23 @@ export function PayrollPage({ user, showToast }) {
     }
   }
 
+  async function downloadAnnualPnd1() {
+    const year = Number(month.slice(0, 4));
+    setSaving(true);
+    try {
+      const blob = await api.payroll.exportPnd1a(year);
+      downloadBlob(blob, `PND1A_${year + 543}.txt`);
+      setPnd1aIncomplete(blob.incompleteCodes || '');
+      showToast(blob.incompleteCodes ? 'warning' : 'success', blob.incompleteCodes
+        ? 'ดาวน์โหลดไฟล์แล้ว แต่ข้อมูลพนักงานยังไม่ครบ'
+        : 'ดาวน์โหลดไฟล์ ภ.ง.ด.1ก แล้ว');
+    } catch (error) {
+      showToast('error', error.message || 'ดาวน์โหลดไฟล์ไม่สำเร็จ');
+    } finally {
+      setSaving(false);
+    }
+  }
+
   async function downloadPayslipsZip() {
     if (!period?.id || !(period?.status === 'PROCESSED' || period?.status === 'HISTORICAL')) return;
     setSaving(true);
@@ -1375,6 +1394,18 @@ export function PayrollPage({ user, showToast }) {
     setDraftSaveStatus('dirty');
   }
 
+  const pnd1aIncompleteBanner = pnd1aIncomplete ? (
+    <div
+      role="alert"
+      className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-solid border-warning-border bg-warning-bg-soft px-4 py-3 text-sm font-bold text-warning"
+    >
+      <span>
+        ไฟล์ ภ.ง.ด.1ก ยังไม่ครบ พนักงานรหัส {pnd1aIncomplete.split(',').join(', ')} ขาดเลขประจำตัวประชาชน ชื่อ คำนำหน้า
+        ที่อยู่ หรือรหัสไปรษณีย์ กรุณาเติมข้อมูลในไฟล์ก่อนยื่น
+      </span>
+      <Button type="button" variant="secondary" onClick={() => setPnd1aIncomplete('')}>ปิด</Button>
+    </div>
+  ) : null;
   const hasLoadedLines = period?.lineCount > 0;
   const hasSavedPeriod = Boolean(period?.id);
   const hasProcessedPeriod = hasSavedPeriod && (period?.status === 'PROCESSED' || isHistorical);
@@ -1383,13 +1414,13 @@ export function PayrollPage({ user, showToast }) {
   const needsProcessedPeriod = 'ต้องประมวลผลเงินเดือนก่อนสร้างเอกสารนี้';
   const needsLines = 'กดคำนวณตัวอย่างเพื่อสร้างรายการเงินเดือนก่อน';
   const payrollDocumentItems = [
-    ...EXPORT_KINDS.map((kind) => {
+    ...EXPORT_KINDS.flatMap((kind) => {
       const isDetailKind = kind.value === 'payroll-detail';
       const disabledReason = disabledBecauseBusy
         || (isDetailKind
           ? (!hasLoadedLines ? needsLines : null)
           : (!hasSavedPeriod ? needsSavedPeriod : isHistorical ? 'งวดย้อนหลังจ่ายและยื่นนอกระบบแล้ว' : null));
-      return {
+      const item = {
         key: `export-${kind.value}`,
         label: `ดาวน์โหลด ${kind.label}`,
         icon: 'fileText',
@@ -1398,6 +1429,16 @@ export function PayrollPage({ user, showToast }) {
         disabled: Boolean(disabledReason),
         disabledReason,
       };
+      // The annual file is per year, so the selected period's state does not matter: the server checks the months.
+      return kind.value !== 'pnd1' ? item : [item, {
+        key: 'export-pnd1a',
+        label: `ดาวน์โหลด ภ.ง.ด.1ก ปี ${Number(month.slice(0, 4)) + 543}`,
+        icon: 'fileText',
+        hint: 'ไฟล์ .txt · รวมทั้งปี',
+        onSelect: downloadAnnualPnd1,
+        disabled: Boolean(disabledBecauseBusy),
+        disabledReason: disabledBecauseBusy,
+      }];
     }),
     {
       key: 'payslips-zip',
@@ -1446,6 +1487,7 @@ export function PayrollPage({ user, showToast }) {
     const draftTone = draftSaveStatus === 'conflict' || draftSaveStatus === 'error' ? 'bad' : draftDirty || draftSaving ? 'warn' : 'ok';
     return (
       <>
+        {pnd1aIncompleteBanner ? <div className="mb-3">{pnd1aIncompleteBanner}</div> : null}
         <PayrollPhoneHome
           month={month}
           onMonth={setMonth}
@@ -1569,6 +1611,8 @@ export function PayrollPage({ user, showToast }) {
           </span>
         </div>
       )}
+
+      {pnd1aIncompleteBanner}
 
       {/* Persistent conflict message: unlike the header badge (easy to miss) and the global toast
           (auto-dismisses after 3.2s), this stays until HR acts, because HR's typed values are still

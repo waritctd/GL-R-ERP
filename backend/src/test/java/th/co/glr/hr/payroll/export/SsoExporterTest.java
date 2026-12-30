@@ -199,7 +199,7 @@ class SsoExporterTest {
             nationalId, null, socialSecurityNo, null,
             null, null, null,
             BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO,
-            money(wageBase), money(wageGross), money(contribution), branch);
+            money(wageBase), money(wageGross), money(contribution), branch, BigDecimal.ZERO);
     }
 
     private BigDecimal money(String value) {

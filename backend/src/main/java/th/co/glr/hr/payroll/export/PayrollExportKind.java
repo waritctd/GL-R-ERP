@@ -11,6 +11,8 @@ public enum PayrollExportKind {
     KBANK("kbank", "PCT", "PCT", "txt", "application/octet-stream"),
     /** Revenue Department withholding-tax submission (ภ.ง.ด.1). */
     PND1("pnd1", "PND1", "Pnd1", "txt", "application/octet-stream"),
+    /** Annual ภ.ง.ด.1ก. Per year, not per period: has its own route and filename. */
+    PND1A("pnd1a", "PND1A", "PND1A", "txt", "application/octet-stream"),
     /** Social Security Office contribution submission (สปส.1-10) — a real xlsx workbook, one sheet per branch
      * sequence. Was a CP874 fixed-width .txt until 2026-08-31; see SsoExporter's javadoc for why it changed. */
     SSO("sso", "SPS1-10", "SPS1-10", "xlsx",

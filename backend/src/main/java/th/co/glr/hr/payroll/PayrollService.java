@@ -6,7 +6,9 @@ import java.io.UncheckedIOException;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDate;
+import java.time.Month;
 import java.time.OffsetDateTime;
+import java.time.format.TextStyle;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.EnumMap;
@@ -14,10 +16,12 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 import org.slf4j.Logger;
@@ -38,6 +42,7 @@ import th.co.glr.hr.payroll.export.PayrollDetailExporter;
 import th.co.glr.hr.payroll.export.PayrollDetailIdentityDto;
 import th.co.glr.hr.payroll.export.PayrollExportFile;
 import th.co.glr.hr.payroll.export.PayrollExportKind;
+import th.co.glr.hr.payroll.export.PayrollExportRow;
 import th.co.glr.hr.payroll.export.Pnd1Exporter;
 import th.co.glr.hr.payroll.export.SsoExporter;
 import th.co.glr.hr.payroll.PayrollClassificationDtos.ComponentTaxTreatmentUpsertRequest;
@@ -423,6 +428,9 @@ public class PayrollService {
      */
     public PayrollExportFile export(PayrollExportKind kind, long periodId, LocalDate effectiveDate, UserPrincipal actor) {
         requireRole(actor, PAYROLL_VIEW_ROLES);
+        if (kind == PayrollExportKind.PND1A) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "ไฟล์ ภ.ง.ด.1ก ออกเป็นรายปี ไม่ใช่รายงวด");
+        }
         PayrollPeriodDto period = payrollRepository.findPeriodById(periodId)
             .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "ไม่พบงวดเงินเดือนนี้"));
         LocalDate payrollMonth = period.payrollMonth();
@@ -472,6 +480,48 @@ public class PayrollService {
         return new PayrollExportFile(kind, kind.fileName(payDate), content);
     }
 
+    /** The ภ.ง.ด.1ก file, plus the codes of employees whose identity or address is incomplete. */
+    public record AnnualPnd1Export(PayrollExportFile file, List<String> incompleteEmployeeCodes) {}
+
+    /** Annual ภ.ง.ด.1ก for a Gregorian year. Refused until all twelve months are paid. Missing employee data does
+     * not block the file (HR has no screen for some of it), it is reported back instead. */
+    public AnnualPnd1Export exportPnd1a(int year, UserPrincipal actor) {
+        requireRole(actor, PAYROLL_VIEW_ROLES);
+        Set<Integer> paid = payrollRepository.findPaidMonths(year);
+        String missingMonths = IntStream.rangeClosed(1, 12)
+            .filter(month -> !paid.contains(month))
+            .mapToObj(month -> Month.of(month).getDisplayName(TextStyle.FULL, Locale.forLanguageTag("th")))
+            .collect(Collectors.joining(", "));
+        if (!missingMonths.isEmpty()) {
+            throw new ApiException(HttpStatus.CONFLICT, "ยังออกไฟล์ ภ.ง.ด.1ก ปี " + (year + 543)
+                + " ไม่ได้ เนื่องจากยังไม่มีเงินเดือนที่ประมวลผลแล้วของเดือน " + missingMonths);
+        }
+        AppProperties.Employer employer = appProperties.getPayroll().getEmployer();
+        requireEmployerConfiguredForStatutoryExport(PayrollExportKind.PND1A, employer);
+        List<PayrollExportRow> rows = payrollRepository.findAnnualExportRows(year);
+        byte[] content = pnd1Exporter.exportAnnual(rows, employer, year);
+        List<String> incomplete = rows.stream()
+            .filter(this::isIncompleteForPnd1)
+            .map(PayrollExportRow::employeeCode)
+            .toList();
+        AUDIT.info(
+            "sensitive_data_access action=EXPORT_PAYROLL_PND1A actorId={} actorEmail=\"{}\" payrollYear={} targetEmployeeIds=\"{}\" resultCount={} fields=\"national_id,tax_id,gross_taxable_income,withholding_tax\"",
+            actor.id(),
+            actor.email(),
+            year,
+            rows.stream().map(row -> String.valueOf(row.employeeId())).collect(Collectors.joining(",")),
+            rows.size());
+        return new AnnualPnd1Export(
+            new PayrollExportFile(PayrollExportKind.PND1A, "PND1A_" + (year + 543) + ".txt", content), incomplete);
+    }
+
+    private boolean isIncompleteForPnd1(PayrollExportRow row) {
+        return row.nationalId() == null || row.nationalId().replaceAll("\\D", "").length() != 13
+            || isBlank(row.titleTh()) || isBlank(row.firstNameTh()) || isBlank(row.lastNameTh())
+            || (isBlank(row.houseNo()) && isBlank(row.addressRest()))
+            || row.postalCode() == null || !row.postalCode().trim().matches("\\d{5}");
+    }
+
     /**
      * Fail closed, before any exporter runs, when the employer registration fields a {@code
      * KBANK}/{@code PND1}/{@code SSO} file renders have no value configured. {@link
@@ -503,7 +553,7 @@ public class PayrollService {
                 requireConfigured(missing, employer.getKbankDebitAccount(), "APP_PAYROLL_KBANK_DEBIT_ACCOUNT");
                 requireConfigured(missing, employer.getCompanyNameTh(), "APP_PAYROLL_COMPANY_NAME_TH");
             }
-            case PND1 -> {
+            case PND1, PND1A -> {
                 requireConfigured(missing, employer.getCompanyTaxId(), "APP_PAYROLL_COMPANY_TAX_ID");
                 requireConfigured(missing, employer.getPnd1Branch(), "APP_PAYROLL_PND1_BRANCH");
             }
