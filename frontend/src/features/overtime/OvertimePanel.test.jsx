@@ -2,7 +2,7 @@ import React from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { OvertimePage } from './OvertimePage.jsx';
+import { OvertimePanel } from './OvertimePanel.jsx';
 import { api } from '../../api/index.js';
 
 globalThis.React = React;
@@ -18,7 +18,7 @@ vi.mock('../../api/index.js', () => ({
       cancel: vi.fn(),
     },
     // #ot-holiday-visibility: OvertimePanel now reads this unconditionally -- every describe block below that
-    // renders OvertimePage needs its own default resolved value, or the verdict/panel queries error out under
+    // renders OvertimePanel needs its own default resolved value, or the verdict/panel queries error out under
     // every pre-existing test too.
     leave: {
       calendarContext: vi.fn(),
@@ -56,7 +56,7 @@ function isoDaysFromToday(days) {
   }).format(date);
 }
 
-function renderOvertimePage() {
+function renderOvertimePanel() {
   const queryClient = new QueryClient({
     defaultOptions: {
       queries: { retry: false },
@@ -66,12 +66,12 @@ function renderOvertimePage() {
 
   return render(
     <QueryClientProvider client={queryClient}>
-      <OvertimePage user={user} currentEmployee={currentEmployee} showToast={vi.fn()} />
+      <OvertimePanel user={user} currentEmployee={currentEmployee} showToast={vi.fn()} />
     </QueryClientProvider>,
   );
 }
 
-describe('OvertimePage form validation', () => {
+describe('OvertimePanel form validation', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     api.overtime.employees.mockResolvedValue({
@@ -92,7 +92,7 @@ describe('OvertimePage form validation', () => {
   });
 
   it('sends the existing overtime payload shape for a valid submit', async () => {
-    renderOvertimePage();
+    renderOvertimePanel();
     const workDate = isoDaysFromToday(3);
 
     fireEvent.change(await screen.findByLabelText(/วันที่ทำ OT/), { target: { value: workDate } });
@@ -112,7 +112,7 @@ describe('OvertimePage form validation', () => {
   });
 
   it('accepts a backdated request when the reason explains the delay', async () => {
-    renderOvertimePage();
+    renderOvertimePanel();
     const workDate = isoDaysFromToday(-3);
 
     fireEvent.change(await screen.findByLabelText(/วันที่ทำ OT/), { target: { value: workDate } });
@@ -127,7 +127,7 @@ describe('OvertimePage form validation', () => {
   });
 
   it('blocks a request backdated beyond the retroactive window', async () => {
-    renderOvertimePage();
+    renderOvertimePanel();
 
     fireEvent.change(await screen.findByLabelText(/วันที่ทำ OT/), { target: { value: isoDaysFromToday(-120) } });
     fireEvent.blur(screen.getByLabelText(/วันที่ทำ OT/));
@@ -146,7 +146,7 @@ describe('OvertimePage form validation', () => {
   // (plannedWindowLongerThanOneDayIsRejected / ...ExactlyOneDayAfterWorkDateIsAccepted) have no frontend
   // counterpart until now.
   it('blocks submit when วันที่สิ้นสุด is more than one day after วันที่ทำ OT', async () => {
-    renderOvertimePage();
+    renderOvertimePanel();
     const workDate = isoDaysFromToday(3);
     const tooFarEndDate = isoDaysFromToday(5); // workDate + 2 days -- one day past the allowed cap.
 
@@ -166,7 +166,7 @@ describe('OvertimePage form validation', () => {
 
 // feat/ot-nonworkday-rate-suggestion: the approve dialog's day-type selector. Defaults to the suggestion; the
 // approver's selection, not the request's stored claim, is what gets sent.
-describe('OvertimePage approve dialog day-type override', () => {
+describe('OvertimePanel approve dialog day-type override', () => {
   const managerUser = {
     employeeId: 99,
     name: 'ผู้จัดการ ทดสอบ',
@@ -188,7 +188,7 @@ describe('OvertimePage approve dialog day-type override', () => {
     });
     return render(
       <QueryClientProvider client={queryClient}>
-        <OvertimePage
+        <OvertimePanel
           user={reviewerUser}
           currentEmployee={{ id: reviewerUser.employeeId, nameTh: reviewerUser.name }}
           showToast={vi.fn()}
@@ -257,7 +257,7 @@ describe('OvertimePage approve dialog day-type override', () => {
 });
 
 
-describe('OvertimePage desktop layout', () => {
+describe('OvertimePanel desktop layout', () => {
   afterEach(() => vi.unstubAllGlobals());
 
   it('replaces the status select with chips that apply at once', async () => {
@@ -266,7 +266,7 @@ describe('OvertimePage desktop layout', () => {
     api.overtime.employees.mockResolvedValue({ employees: [] });
     api.overtime.list.mockResolvedValue({ requests: [] });
     api.leave.calendarContext.mockResolvedValue({ calendarContext: { holidays: [] } });
-    renderOvertimePage();
+    renderOvertimePanel();
 
     fireEvent.click(screen.getByRole('button', { name: 'อนุมัติแล้ว' }));
 

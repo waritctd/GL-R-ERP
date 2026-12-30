@@ -36,7 +36,7 @@ import {
 } from './AttendancePhone.jsx';
 
 // Reproduces `.filter-bar` for this page's native <form onSubmit> (Enter-to-submit needed); Layout.jsx's
-// FilterBar only renders a <div> — same pattern established in OvertimePage/LeavePage
+// FilterBar only renders a <div> — same pattern established in OvertimePanel/LeavePage
 // (docs/agent-handoffs/29_tw-convert-overtime-leave.md).
 const FILTER_BAR_CLASS =
   'flex flex-wrap gap-[10px] items-end bg-surface border border-border rounded-md p-[14px]';

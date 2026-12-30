@@ -30,7 +30,6 @@ synced: develop@fe5138dd
 
 ## Frontend
 ### `features/overtime` — [overtime/](https://github.com/waritctd/GL-R-ERP/blob/develop/frontend/src/features/overtime)
-- `frontend/src/features/overtime/OvertimePage.jsx`
 - `frontend/src/features/overtime/OvertimePanel.jsx`
 
 ## DB
