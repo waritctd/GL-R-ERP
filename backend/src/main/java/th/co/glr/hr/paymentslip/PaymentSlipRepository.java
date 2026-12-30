@@ -69,14 +69,15 @@ public class PaymentSlipRepository {
             .addValue("aiFile", ai == null ? null : ai.addressAttachmentId());
     }
 
-    /** Spec 0038 correction. 0 rows: the slip was returned or withdrawn meanwhile. */
-    public int changeKind(long id, String moneyKind, PaymentSlipDto.AiName ai) {
+    /** Spec 0038 correction; {@code invoiceNumber} links the slip to an invoice, null keeps its link. 0 rows: it was returned or withdrawn meanwhile. */
+    public int changeKind(long id, String moneyKind, PaymentSlipDto.AiName ai, String invoiceNumber) {
         return jdbc.update("""
             UPDATE sales.payment_slip
                SET money_kind = :kind, ai_customer_id = :aiId, ai_customer_source = :aiSource, ai_name = :aiName,
-                   ai_tax_id = :aiTax, ai_branch = :aiBranch, ai_address = :aiAddress, ai_address_attachment_id = :aiFile
+                   ai_tax_id = :aiTax, ai_branch = :aiBranch, ai_address = :aiAddress, ai_address_attachment_id = :aiFile,
+                   source_invoice_number = COALESCE(:inv, source_invoice_number)
              WHERE slip_id = :id AND status IN ('PENDING', 'CONFIRMED')
-            """, kindParams(moneyKind, ai).addValue("id", id));
+            """, kindParams(moneyKind, ai).addValue("id", id).addValue("inv", invoiceNumber));
     }
 
     /** The newest sent-back slip no later live slip has replaced. */
@@ -192,17 +193,20 @@ public class PaymentSlipRepository {
             new MapSqlParameterSource("t", ticketId).addValue("n", invoiceNumber), Boolean.class));
     }
 
-    /** The invoice a sent-back slip stood for, when no newer live slip has replaced it: the next slip takes its place. */
-    public String returnedInvoiceNumber(long ticketId) {
+    /**
+     * The invoice a sent-back slip stood for, when no newer live slip has replaced it: the next slip takes its place.
+     * {@code forSlipId}: the slip taking it (only an older sent-back slip counts, and it does not block itself).
+     */
+    public String returnedInvoiceNumber(long ticketId, long forSlipId) {
         return jdbc.query("""
             SELECT source_invoice_number FROM sales.payment_slip r
-             WHERE r.ticket_id = :t AND r.status = 'RETURNED' AND r.source_invoice_number IS NOT NULL
+             WHERE r.ticket_id = :t AND r.status = 'RETURNED' AND r.source_invoice_number IS NOT NULL AND r.slip_id < :self
                AND EXISTS (SELECT 1 FROM sales.delivery_request d WHERE d.ticket_id = :t AND d.invoice_number = r.source_invoice_number)
                AND NOT EXISTS (SELECT 1 FROM sales.payment_slip n WHERE n.ticket_id = :t AND n.slip_id > r.slip_id
-                                  AND n.status NOT IN ('WITHDRAWN', 'RETURNED')
+                                  AND n.slip_id <> :self AND n.status NOT IN ('WITHDRAWN', 'RETURNED')
                                   AND n.money_kind IS DISTINCT FROM 'DEPOSIT') -- a deposit slip never stands for an invoice
              ORDER BY r.slip_id DESC LIMIT 1
-            """, new MapSqlParameterSource("t", ticketId), rs -> rs.next() ? rs.getString(1) : null);
+            """, new MapSqlParameterSource("t", ticketId).addValue("self", forSlipId), rs -> rs.next() ? rs.getString(1) : null);
     }
 
     /** Withdraws the deal's waiting slips made from this invoice, decided by the actor like {@link #decide}. */

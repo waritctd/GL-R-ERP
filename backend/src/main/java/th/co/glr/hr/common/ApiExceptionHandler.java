@@ -120,7 +120,7 @@ public class ApiExceptionHandler {
     }
 
     // The upload exceeded spring.servlet.multipart.max-file-size / max-request-size (${APP_MAX_FILE_SIZE:10MB} /
-    // ${APP_MAX_REQUEST_SIZE:12MB} in application.yml).
+    // ${APP_MAX_REQUEST_SIZE:22MB} in application.yml).
     @ExceptionHandler(MaxUploadSizeExceededException.class)
     ResponseEntity<ErrorResponse> handleUploadTooLarge(MaxUploadSizeExceededException exception) {
         return ResponseEntity

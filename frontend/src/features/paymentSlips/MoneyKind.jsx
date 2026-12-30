@@ -23,7 +23,7 @@ export function SlipKindChip({ slip }) {
 const branchFields = (branch) => (/^\d{5}$/.test(branch ?? '') ? { branchType: 'BRANCH', branchCode: branch } : { branchType: 'HEAD', branchCode: '' });
 /** The branch a customer record prints: a company's (with a tax id), or a real branch code. Mirrors PaymentSlipService. */
 const printedBranch = (c) => (c.branch && (c.taxId || c.branch !== HEAD_OFFICE) ? c.branch : null);
-const EMPTY_ADDRESS = { addressMode: 'TYPE', address: '', addressFile: null };
+const EMPTY_ADDRESS = { addressMode: null, address: '', addressFile: null };
 
 /**
  * The state behind {@link MoneyKindFields}. `forced`: a slip from a tax invoice is IV without being asked. `current`: the
@@ -47,7 +47,9 @@ export function useMoneyKind(ticketId, { forced = null, current = null } = {}) {
   const chosen = value.pick !== undefined ? value.pick : starting;
   // a file already on the corrected slip still counts for the same customer
   const keptFile = chosen && chosen.customerId === current?.ai?.customerId ? current.ai.addressFileName : null;
-  const needsAddress = Boolean(chosen) && !chosen.address && !keptFile;
+  // while the record has no address both ways stay open, so a wrong file can be replaced
+  const needsAddress = Boolean(chosen) && !chosen.address;
+  const addressMode = value.addressMode ?? (keptFile ? 'FILE' : 'TYPE');
   const branch = value.branchType ? value : branchFields(chosen?.branch);
   const set = (patch) => { setValue((v) => ({ ...v, ...patch })); setError(''); };
 
@@ -57,9 +59,9 @@ export function useMoneyKind(ticketId, { forced = null, current = null } = {}) {
     if (!kind) problem = 'เลือกประเภทการรับเงินก่อน';
     else if (kind === 'DEPOSIT') {
       if (!chosen) problem = 'เลือกลูกค้าที่จะออก AI';
-      else if (needsAddress && value.addressMode === 'TYPE' && !value.address.trim()) problem = 'พิมพ์ที่อยู่สำหรับออก AI';
-      else if (needsAddress && value.addressMode === 'TYPE' && branch.branchType === 'BRANCH' && !/^\d{5}$/.test(branch.branchCode)) problem = 'ใส่รหัสสาขา 5 หลัก';
-      else if (needsAddress && value.addressMode === 'FILE' && !value.addressFile) problem = 'แนบไฟล์ที่อยู่สำหรับออก AI';
+      else if (needsAddress && addressMode === 'TYPE' && !value.address.trim()) problem = keptFile ? '' : 'พิมพ์ที่อยู่สำหรับออก AI';
+      else if (needsAddress && addressMode === 'TYPE' && branch.branchType === 'BRANCH' && !/^\d{5}$/.test(branch.branchCode)) problem = 'ใส่รหัสสาขา 5 หลัก';
+      else if (needsAddress && addressMode === 'FILE' && !value.addressFile && !keptFile) problem = 'แนบไฟล์ที่อยู่สำหรับออก AI';
     }
     setError(problem);
     return problem;
@@ -67,22 +69,22 @@ export function useMoneyKind(ticketId, { forced = null, current = null } = {}) {
 
   const payload = () => {
     if (kind !== 'DEPOSIT') return { moneyKind: kind };
-    const typed = needsAddress && value.addressMode === 'TYPE';
+    const typed = needsAddress && addressMode === 'TYPE' && value.address.trim() !== '';
     return {
       moneyKind: kind,
       aiCustomerId: chosen?.customerId,
       aiCustomerSource: chosen?.source,
       aiAddress: typed ? value.address.trim() : undefined,
       aiBranch: typed ? (branch.branchType === 'BRANCH' ? branch.branchCode : HEAD_OFFICE) : undefined,
-      addressFile: needsAddress && value.addressMode === 'FILE' ? value.addressFile : undefined,
+      addressFile: needsAddress && addressMode === 'FILE' ? value.addressFile : undefined,
     };
   };
 
-  return { forced, query, value, set, error, kind, chosen, choices, branch, needsAddress, keptFile, check, payload };
+  return { forced, query, value, set, error, kind, chosen, choices, branch, needsAddress, addressMode, keptFile, check, payload };
 }
 
-function AiCustomer({ idPrefix, state, showToast }) {
-  const { query, value, set, chosen, choices, branch, needsAddress, keptFile } = state;
+function AiCustomer({ idPrefix, state }) {
+  const { query, value, set, chosen, choices, branch, needsAddress, addressMode, keptFile } = state;
   // a new chooser after every pick, so "เปลี่ยน" never reopens the new customer form that was just saved
   const [picks, setPicks] = useState(0);
   const pick = (customer, file) => { if (!customer) setPicks((n) => n + 1); set({
@@ -112,10 +114,10 @@ function AiCustomer({ idPrefix, state, showToast }) {
           </dl>
           {needsAddress ? (
             <>
-              <p className="m-0 rounded-md border border-warning-border bg-warning-bg-soft px-2.5 py-1.5 text-xs font-bold text-warning-dark">ลูกค้านี้ยังไม่มีที่อยู่ ใส่ที่อยู่ก่อนแนบสลิป</p>
+              {keptFile ? null : <p className="m-0 rounded-md border border-warning-border bg-warning-bg-soft px-2.5 py-1.5 text-xs font-bold text-warning-dark">ลูกค้านี้ยังไม่มีที่อยู่ ใส่ที่อยู่ก่อนแนบสลิป</p>}
               <span className="text-sm font-bold text-text">ที่อยู่</span>
-              <Segmented label="ที่อยู่" options={ADDRESS_MODES} value={value.addressMode} onChange={(addressMode) => set({ addressMode })} />
-              {value.addressMode === 'TYPE' ? (
+              <Segmented label="ที่อยู่" options={ADDRESS_MODES} value={addressMode} onChange={(mode) => set({ addressMode: mode })} />
+              {addressMode === 'TYPE' ? (
                 <>
                   <textarea id={`${idPrefix}-ai-address`} aria-label="ที่อยู่สำหรับออก AI" rows={3} className="min-h-20" maxLength={2000}
                     value={value.address} onChange={(e) => set({ address: e.target.value })}
@@ -124,7 +126,7 @@ function AiCustomer({ idPrefix, state, showToast }) {
                 </>
               ) : (
                 <FileUploadField id={`${idPrefix}-ai-file`} aria-label="ไฟล์ที่อยู่" accept={ADDRESS_ACCEPT} buttonLabel="เลือกไฟล์"
-                  emptyLabel={value.addressFile?.name} onChange={(e) => set({ addressFile: e.target.files?.[0] ?? null })} />
+                  emptyLabel={value.addressFile?.name ?? (keptFile ? `ไฟล์ปัจจุบัน: ${keptFile}` : undefined)} onChange={(e) => set({ addressFile: e.target.files?.[0] ?? null })} />
               )}
             </>
           ) : null}
@@ -152,7 +154,7 @@ function AiCustomer({ idPrefix, state, showToast }) {
           {query.data?.canSearch ? (
             // the chooser's own box would sit inside this one
             <div className="[&>div]:p-0"><CustomerChooser key={picks} id={`${idPrefix}-ai-customer`} label="หรือค้นหาลูกค้าอื่น" focusSearch={false}
-              placeholder="พิมพ์ชื่อหรือเลขผู้เสียภาษี" requireAddress showToast={showToast} onPick={fromList} /></div>
+              placeholder="พิมพ์ชื่อหรือเลขผู้เสียภาษี" requireAddress onPick={fromList} /></div>
           ) : null}
           {query.data && !query.data.canSearch && !choices.length
             ? <p className="m-0 text-xs font-bold text-warning-dark">งานนี้ไม่มีชื่อลูกค้าในรายชื่อ ให้ฝ่ายขายแนบสลิปมัดจำ</p> : null}
@@ -163,7 +165,7 @@ function AiCustomer({ idPrefix, state, showToast }) {
 }
 
 /** ประเภทการรับเงิน, and under AI who it is issued to. */
-export function MoneyKindFields({ idPrefix, state, showToast }) {
+export function MoneyKindFields({ idPrefix, state }) {
   const { forced, kind, set, error } = state;
   const [opened, setOpened] = useState(false);
   if (kind === 'DEPOSIT' && !opened) setOpened(true);
@@ -175,7 +177,7 @@ export function MoneyKindFields({ idPrefix, state, showToast }) {
           disabledKey={forced ? 'DEPOSIT' : undefined} onChange={(next) => set({ kind: next })} />
         {error && !kind ? <p role="alert" className="m-0 text-sm font-bold text-danger">{error}</p> : null}
       </div>
-      {opened ? <div hidden={kind !== 'DEPOSIT'}><AiCustomer idPrefix={idPrefix} state={state} showToast={showToast} /></div> : null}
+      {opened ? <div hidden={kind !== 'DEPOSIT'}><AiCustomer idPrefix={idPrefix} state={state} /></div> : null}
     </>
   );
 }

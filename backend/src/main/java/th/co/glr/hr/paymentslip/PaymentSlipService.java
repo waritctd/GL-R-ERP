@@ -230,18 +230,24 @@ public class PaymentSlipService {
             throw bad("สลิปนี้มาจากใบกำกับภาษี จึงเป็น IV ค่าสินค้า");
         }
         PaymentSlipDto.AiName ai = resolveAi(kind, requireTicket(slip.ticketId()), slip.ai(), actor);
-        if (slips.changeKind(id, kind.moneyKind(), ai) == 0) {
+        // A waiting slip corrected to IV stands for its sent-back invoice, as if sent as IV. A confirmed one keeps its link:
+        // its money is already recorded.
+        String stands = BALANCE.equals(kind.moneyKind()) && "PENDING".equals(slip.status()) && slip.sourceInvoiceNumber() == null
+            ? slips.returnedInvoiceNumber(slip.ticketId(), id) : null;
+        if (slips.changeKind(id, kind.moneyKind(), ai, stands) == 0) {
             throw new ApiException(HttpStatus.CONFLICT, "แก้ประเภทสลิปนี้ไม่ได้แล้ว กรุณาโหลดใหม่");
         }
         audit.record(actor, "PAYMENT_SLIP_KIND_CHANGED", "payment_slip", id,
-            kindAudit(slip.moneyKind(), slip.ai()), kindAudit(kind.moneyKind(), ai));
+            kindAudit(slip.moneyKind(), slip.ai(), slip.sourceInvoiceNumber()),
+            kindAudit(kind.moneyKind(), ai, stands != null ? stands : slip.sourceInvoiceNumber()));
         return requireSlip(id);
     }
 
-    private static Map<String, Object> kindAudit(String moneyKind, PaymentSlipDto.AiName ai) {
+    private static Map<String, Object> kindAudit(String moneyKind, PaymentSlipDto.AiName ai, String invoiceNumber) {
         Map<String, Object> out = new java.util.LinkedHashMap<>();
         out.put("moneyKind", moneyKind);
         out.put("ai", ai);
+        out.put("sourceInvoiceNumber", invoiceNumber);
         return out;
     }
 
@@ -287,7 +293,7 @@ public class PaymentSlipService {
         // A slip attached from an invoice stands for it; one that replaces a sent-back invoice slip does too,
         // so confirming it marks the invoice paid.
         String stands = !invoice.isEmpty() ? invoice
-            : BALANCE.equals(said.moneyKind()) ? slips.returnedInvoiceNumber(ticketId) : null;
+            : BALANCE.equals(said.moneyKind()) ? slips.returnedInvoiceNumber(ticketId, Long.MAX_VALUE) : null;
         return create(s, stored, value, transferDate, note, actor, !account, stands, said.moneyKind(), ai);
     }
 

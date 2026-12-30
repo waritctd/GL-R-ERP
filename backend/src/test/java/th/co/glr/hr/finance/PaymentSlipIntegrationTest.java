@@ -109,6 +109,36 @@ class PaymentSlipIntegrationTest extends FinanceDealTestBase {
         PaymentSlipDto fixed = slips.changeKind(goods, new PaymentSlipService.Kind("BALANCE", null, null, null, null, null), accountUser);
         assertThat(fixed.moneyKind()).isEqualTo("BALANCE");
         assertThat(fixed.ai()).isNull();
+        assertThat(fixed.sourceInvoiceNumber()).isNull();
+
+        // a wrong address file is replaced, by another file or by a typed address
+        long noAddress = new th.co.glr.hr.customer.CustomerRepository(jdbc)
+            .create("บริษัท ตัวอย่าง แนบไฟล์ จำกัด", null, null, "สำนักงานใหญ่", null).id();
+        PaymentSlipDto filed = slips.changeKind(send(deal, "500", salesRep).id(), withFile(noAddress, "a.pdf"), salesRep);
+        PaymentSlipDto refiled = slips.changeKind(filed.id(), withFile(noAddress, "b.pdf"), salesRep);
+        assertThat(refiled.ai().addressFileName()).isEqualTo("b.pdf");
+        PaymentSlipDto typed = slips.changeKind(filed.id(),
+            new PaymentSlipService.Kind("DEPOSIT", noAddress, "LIST", "3 ถนนตัวอย่าง", null, null), salesRep);
+        assertThat(typed.ai().address()).isEqualTo("3 ถนนตัวอย่าง");
+        assertThat(typed.ai().addressAttachmentId()).isNull();
+
+        // an invoice slip sent back, its replacement sent as AI by mistake: corrected to IV it stands for the invoice
+        jdbc.update("UPDATE sales.payment_slip SET status = 'WITHDRAWN' WHERE ticket_id = :t", Map.of("t", deal));
+        jdbc.update("""
+            INSERT INTO sales.delivery_request (ticket_id, round_no, invoice_number) VALUES (:t, 1, 'IV-TEST-167')
+            """, Map.of("t", deal));
+        long back = send(deal, "700", salesRep).id();
+        jdbc.update("UPDATE sales.payment_slip SET source_invoice_number = 'IV-TEST-167', status = 'RETURNED', return_reason = 'x' "
+            + "WHERE slip_id = :id", Map.of("id", back));
+        PaymentSlipDto mistaken = sendKind(deal, "DEPOSIT", customerId, "DEAL", null, null, salesRep);
+        assertThat(mistaken.sourceInvoiceNumber()).isNull();
+        assertThat(slips.changeKind(mistaken.id(), new PaymentSlipService.Kind("BALANCE", null, null, null, null, null), salesRep)
+            .sourceInvoiceNumber()).isEqualTo("IV-TEST-167");
+    }
+
+    private PaymentSlipService.Kind withFile(long customerId, String name) {
+        return new PaymentSlipService.Kind("DEPOSIT", customerId, "LIST", null, null,
+            new MockMultipartFile("addressFile", name, "application/pdf", new byte[] {1}));
     }
 
     private static RecordPaymentRequest payment(String kind, String amount, Long slipId) {
