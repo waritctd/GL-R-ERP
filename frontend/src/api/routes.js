@@ -510,6 +510,8 @@ export const API_ROUTES = {
     openDeals: '/api/payment-slips/open-deals',
     missing: '/api/payment-slips/missing',
     file: (id) => `/api/payment-slips/${id}/file`,
+    aiCustomers: (ticketId) => `/api/payment-slips/ai-customers?ticketId=${ticketId}`,
+    addressFile: (id) => `/api/payment-slips/${id}/address-file`,
     action: (id, action) => `/api/payment-slips/${id}/${action}`,
   },
   salesDocuments: {

@@ -145,6 +145,7 @@ export async function attachSlip(context, ticketId, amount) {
     multipart: {
       ticketId: String(ticketId),
       amount: String(amount),
+      moneyKind: 'BALANCE',
       transferDate: new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Bangkok' }).format(new Date()),
       file: { name: 'slip.png', mimeType: 'image/png', buffer: Buffer.from('89504e470d0a1a0a', 'hex') },
     },

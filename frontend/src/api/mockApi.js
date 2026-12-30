@@ -11550,13 +11550,29 @@ function mockSalesDocumentRows(rows, { from, to, q }, dateKey, numberKey) {
     .slice(0, 500);
 }
 
+// PaymentSlipService#resolveAi: the slip's own copy; a typed address also fills an empty customer record.
+function mockSlipKind({ moneyKind, aiCustomerId, aiCustomerSource, aiAddress, aiBranch, addressFile }, current = null) {
+  if (!['DEPOSIT', 'BALANCE'].includes(moneyKind)) fail('เลือกประเภทการรับเงินก่อน', 400);
+  if (moneyKind === 'BALANCE') return { moneyKind, ai: null };
+  const c = mockCustomers.find((x) => x.id === Number(aiCustomerId));
+  if (!c) fail('เลือกลูกค้าที่จะออก AI', 400);
+  const same = current?.customerId === c.id;
+  if (!c.address && !aiAddress && !addressFile && !(same && current.addressAttachmentId != null)) fail('ลูกค้านี้ยังไม่มีที่อยู่ พิมพ์ที่อยู่หรือแนบไฟล์ที่อยู่', 400);
+  if (!c.address && aiAddress) Object.assign(c, { address: aiAddress, branch: aiBranch || 'สำนักงานใหญ่' });
+  return { moneyKind, ai: {
+    customerId: c.id, source: aiCustomerSource, name: c.name, taxId: c.taxId || null, branch: c.taxId || c.branch !== 'สำนักงานใหญ่' ? c.branch : null,
+    address: c.address || null, addressAttachmentId: addressFile ? 1 : same ? current.addressAttachmentId : null,
+    addressFileName: addressFile?.name ?? (same ? current.addressFileName : null), addressMimeType: addressFile?.type ?? null,
+  } };
+}
+
 function mockPushSlip(ticket, user, { amount, transferDate, note, fileName, mimeType, sourceInvoiceNumber = null }) {
   const slip = {
     id: mockSlips.length + 1, ticketId: ticket.id, ticketCode: ticket.code, customerName: ticket.customerName ?? null,
     projectName: ticket.projectName ?? null, amount, transferDate, note: note || null, status: 'PENDING',
     submittedById: user.employeeId ?? user.id, submittedByName: user.name ?? null, submittedAt: new Date().toISOString(),
     returnReason: null, receiptId: null, attachmentId: 0, fileName, mimeType,
-    sourceInvoiceNumber, submittedAmount: null, receiptAmount: null, edits: [],
+    sourceInvoiceNumber, submittedAmount: null, receiptAmount: null, edits: [], moneyKind: sourceInvoiceNumber ? 'BALANCE' : null, ai: null,
   };
   mockSlips.push(slip);
   return slip;
@@ -20231,13 +20247,36 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       requireSession();
       return delay({ receipts: [] });
     },
-    async submit({ ticketId, file, amount, transferDate, note, invoiceNumber }) {
+    // PaymentSlipService#aiCustomers: the job's names (InvoiceNameChoices) plus the last sent-back slip's customer.
+    async aiCustomers(ticketId) {
+      const user = requireSession();
+      const ticket = findTicketRaw(Number(ticketId));
+      const names = mockInvoiceNameChoices({ id: -1, ticketId: ticket.id, quotationId: null }, ticket);
+      const back = [...mockSlips].reverse().find((s) => s.ticketId === ticket.id && s.status === 'RETURNED' && s.moneyKind);
+      if (back?.ai && !names.some((c) => c.customerId === back.ai.customerId)) names.push({ customerId: back.ai.customerId, source: back.ai.source });
+      const choices = names.map(({ customerId, source }) => {
+        const c = mockCustomers.find((x) => x.id === customerId);
+        return { customerId, source, name: c?.name, taxId: c?.taxId || null, branch: c?.taxId ? c.branch : null, address: c?.address || null };
+      });
+      return delay({ choices, returned: back ? { moneyKind: back.moneyKind, customerId: back.ai?.customerId ?? null, source: back.ai?.source ?? null } : null,
+        canSearch: ['sales', 'sales_manager'].includes(user.role) });
+    },
+    async changeKind(id, kind) {
+      requireSession();
+      const slip = mockSlips.find((s) => s.id === Number(id));
+      if (!slip) fail('ไม่พบสลิป', 404);
+      Object.assign(slip, mockSlipKind(kind, slip.ai));
+      return delay({ slip: mockSlipView(slip) });
+    },
+    addressFileUrl: (id, inline = false) => `/api/payment-slips/${id}/address-file${inline ? '?inline=true' : ''}`,
+    async submit({ ticketId, file, amount, transferDate, note, invoiceNumber, ...kind }) {
       const user = requireSession();
       const ticket = findTicketRaw(Number(ticketId));
       const invoice = (invoiceNumber ?? '').trim();
       // PaymentSlipService#submit: an invoice number must be a live invoice of this deal
       if (invoice && !mockDeliveryRequests.some((r) => r.ticketId === ticket.id && r.invoice?.number === invoice)) fail('ไม่พบใบกำกับภาษีนี้ในงาน', 400);
       const slip = mockPushSlip(ticket, user, { amount: Number(amount), transferDate, note, fileName: file?.name ?? 'slip.jpg', mimeType: file?.type ?? 'image/jpeg', sourceInvoiceNumber: invoice || null });
+      Object.assign(slip, mockSlipKind(invoice ? { moneyKind: 'BALANCE' } : kind));
       return delay({ slip: mockSlipView(slip) });
     },
     fileUrl: (id, inline = false) => `/api/payment-slips/${id}/file${inline ? '?inline=true' : ''}`,

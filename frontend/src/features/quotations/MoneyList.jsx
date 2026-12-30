@@ -366,7 +366,7 @@ export function MoneyList({ user, showToast }) {
         emptyState={{ icon: 'fileText', title: EMPTY[status] }} />
       {open ? <ExpressDocsModal row={open} onClose={() => setOpen(null)} /> : null}
       {recording ? (
-        <NoticeAiDialog kind={recording.noticeKind} ticketId={recording.ticketId} showToast={showToast} onClose={() => setRecording(null)} onSaved={refresh}
+        <NoticeAiDialog kind={recording.noticeKind} ticketId={recording.ticketId} receiptId={recording.receiptId} showToast={showToast} onClose={() => setRecording(null)} onSaved={refresh}
           title="บันทึกเลข AI / IV" fieldLabel="เลขที่เอกสารจาก Express"
           notice={{ id: recording.noticeKind === 'receipt' ? recording.receiptId : recording.noticeId, aiNumber: recording.aiNumber, aiDate: recording.aiDate, aiAttachmentId: recording.aiAttachmentId }} />
       ) : null}

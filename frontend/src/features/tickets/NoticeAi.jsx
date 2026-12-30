@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../../api/index.js';
 import { queryKeys } from '../../api/queryKeys.js';
 import { Button } from '../../components/common/Button.jsx';
@@ -8,6 +8,7 @@ import { ThaiDateInput } from '../../components/common/ThaiDateInput.jsx';
 import { bangkokTodayIso, formatThaiDate } from '../../utils/format.js';
 import { invalidateDealDocuments } from '../documentChain/documentChain.js';
 import { holdsAllSalesDocumentsGrant } from './dealOwnership.js';
+import { SlipAiBlock } from '../paymentSlips/MoneyKind.jsx';
 
 // S9 (spec 0015, AC-13 / AC-14): the Express AI number on a notice and the "ทำใน Express แล้ว" tick on a received payment.
 
@@ -56,8 +57,16 @@ export function NoticeAiLine({ kind, notice, ticketId, user, showToast }) {
 }
 
 /** The record sheet. {@code title}/{@code fieldLabel} default to the deal page's wording; {@code onSaved} lets a list outside the deal page refresh. */
-export function NoticeAiDialog({ kind, notice, ticketId, showToast, onClose, onSaved, title = 'เลข AI จาก Express', fieldLabel = 'เลข AI' }) {
+export function NoticeAiDialog({ kind, notice, ticketId, receiptId = null, showToast, onClose, onSaved, title = 'เลข AI จาก Express', fieldLabel = 'เลข AI' }) {
   const queryClient = useQueryClient();
+  // Spec 0038 AC-6: the name and address the sender gave on the slip this payment was confirmed from.
+  const slips = useQuery({
+    enabled: receiptId != null,
+    queryKey: queryKeys.paymentSlips({ ticketId, status: 'CONFIRMED' }),
+    queryFn: () => api.paymentSlips.list({ ticketId, status: 'CONFIRMED' }).then((r) => r.slips ?? []),
+    retry: false,
+  });
+  const slip = slips.data?.find((s) => s.receiptId === receiptId && s.moneyKind === 'DEPOSIT');
   const [aiNumber, setAiNumber] = useState(notice.aiNumber ?? '');
   const [aiDate, setAiDate] = useState(notice.aiDate ?? bangkokTodayIso());
   const [otherJobs, setOtherJobs] = useState([]);
@@ -110,6 +119,7 @@ export function NoticeAiDialog({ kind, notice, ticketId, showToast, onClose, onS
         </p>
       ) : (
         <div className="flex flex-col gap-3">
+          {slip ? <SlipAiBlock slip={slip} /> : null}
           <label className="flex flex-col gap-1 text-sm font-bold text-text">
             {fieldLabel}
             <input type="text" maxLength={60} value={aiNumber} onChange={(e) => setAiNumber(e.target.value)} />
