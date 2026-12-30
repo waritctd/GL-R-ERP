@@ -461,6 +461,7 @@ export const API_ROUTES = {
   },
   dashboard: {
     summary: '/api/dashboard/summary',
+    ceo: '/api/dashboard/ceo',
   },
   // มีอะไรใหม่ release notice (ReleaseNoticeController). CEO/HR only, enforced by ReleaseNoticeService.
   releaseNotes: {

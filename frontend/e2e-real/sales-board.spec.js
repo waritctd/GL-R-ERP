@@ -12,7 +12,7 @@ import { cancelDeal, createDeal } from './helpers/sales.js';
 //   GET /api/sales/team-overview  sales_manager, ceo
 //   PUT /api/tickets/{id}/tracking   expectedQuarter is @Pattern ^$|^\d{4}-Q[1-4]$
 //
-// UI: งานวันนี้ (SalesOverview, hosting MyWork's call dialog) is the sales landing; ภาพรวมทีมขาย (TeamOverview) is
+// UI: งานวันนี้ (SalesOverview, hosting MyWork's call dialog) is the sales landing; ภาพรวมผู้บริหาร (CeoOverview) is
 // the ceo landing and the sales_manager's งานวันนี้ is ManagerOverview (spec 0003).
 //
 // Deterministic by construction: no assertion depends on how many deals the seed holds.
@@ -83,8 +83,8 @@ test.describe('manager งานวันนี้ @sales-board', () => {
 });
 
 for (const role of ['ceo']) {
-  test.describe(`team overview as ${role} @sales-board`, () => {
-    test(`${role} sees ภาพรวมทีมขาย with a per-rep table`, async ({ page }) => {
+  test.describe(`ทีมขาย as ${role} @sales-board`, () => {
+    test(`${role} sees ทีมขาย with a per-rep table on ภาพรวมผู้บริหาร`, async ({ page }) => {
       // Precondition: at least one open deal exists so the table has a row (a manager with zero deals would
       // legitimately show the empty copy). Created by sales, cancelled after.
       const sessions = await apiSessionsFor(['sales']);
@@ -92,13 +92,11 @@ for (const role of ['ceo']) {
       try {
         deal = await createDeal(sessions, { caseName: `board team ${role}`, entryChannel: 'DESIGNER_LED' });
         await loginAs(page, role);
-        await expect(page.getByRole('region', { name: 'ภาพรวมทีมขาย' })).toBeVisible();
-        await expect(page.getByTestId('tile-held')).toBeVisible();
-        await expect(page.getByTestId('tile-quiet')).toBeVisible();
-        // By name: once any visit exists this week, the ตารางเข้าพบ week grid draws a second table in this region.
-        const table = page.getByRole('region', { name: 'ภาพรวมทีมขาย' }).getByRole('table', { name: 'รายคน', exact: true });
+        await expect(page.getByTestId('kpi-pipeline')).toBeVisible();
+        await expect(page.getByTestId('kpi-outstanding')).toBeVisible();
+        const table = page.getByRole('region', { name: 'ทีมขาย', exact: true }).getByRole('table');
         await expect(table).toBeVisible();
-        for (const header of ['พนักงานขาย', 'งาน', 'มูลค่า', 'งานเงียบ', 'อัปเดตล่าสุด']) {
+        for (const header of ['พนักงานขาย', 'งานในมือ', 'งานเงียบ', 'บันทึกล่าสุด']) {
           await expect(table.getByRole('columnheader', { name: header, exact: true })).toBeVisible();
         }
         expect(await table.locator('tbody tr').count()).toBeGreaterThan(0);

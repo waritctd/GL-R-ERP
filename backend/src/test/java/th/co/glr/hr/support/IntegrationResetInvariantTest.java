@@ -12,8 +12,8 @@ class IntegrationResetInvariantTest extends AbstractPostgresIntegrationTest {
 
     @Test
     void migrationsAreAppliedOncePerJvmNotPerTest() {
-        assumeTrue(PostgresTestSupport.usesContainer(),
-            "Clone-reset invariant applies to the Testcontainers path; skipped for TEST_DB_URL");
+        assumeTrue(PostgresTestSupport.usesTemplateClone(),
+            "Clone-reset invariant applies to the template-clone path; skipped on the clean + migrate fallback");
         // This class alone triggered two @BeforeEach resets (one per test method), and every other integration class
         // in the JVM reset too — yet the migration set is replayed exactly once.
         assertThat(PostgresTestSupport.goldenMigrateCount())

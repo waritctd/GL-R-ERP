@@ -17,7 +17,7 @@ import org.springframework.stereotype.Repository;
 /**
  * The วิเคราะห์ยอดขาย figures computed LIVE from the sales tables on every request (spec 0020): read-only, no store, no job.
  * Money is the ex-VAT {@code analytics.stg_deal.deal_value} (V223) unless a figure says otherwise; test deals
- * ({@code stg_deal.is_test}) are left out of every figure; a rep is the deal's owner ({@code stg_deal.rep_id}); months and
+ * ({@code stg_deal.is_test}: flagged, named as one, or worth 0 to 1 baht, V315) are left out of every figure; a rep is the deal's owner ({@code stg_deal.rep_id}); months and
  * "today" are Bangkok. One query per figure, each over the whole (small) sales data set: no per-rep or per-deal queries.
  */
 @Repository
@@ -76,6 +76,14 @@ public class SalesErpRepository {
         List.of("CONTACTED", "ORDERED", "IN_TRANSIT", "AWAITING_CUSTOMS", "PICKED_UP", "RECEIVED");
 
     /**
+     * {@code " AND <ticket id>"} is not a test งาน, for queries that do not read stg_deal themselves. Uncorrelated on
+     * purpose: the view's window function would otherwise be computed again for every row.
+     */
+    public static String andNotTest(String ticketIdExpr) {
+        return " AND " + ticketIdExpr + " NOT IN (SELECT xd.ticket_id FROM analytics.stg_deal xd WHERE xd.is_test)";
+    }
+
+    /**
      * The shared definitions. An ORDER is a non-test, not-cancelled deal with a CUSTOMER_CONFIRMED event; it is ordered
      * on the Bangkok date of its FIRST such event. A QUOTED deal is a non-test deal not ordered before the portal
      * (pre_portal) with at least one quotation. Every figure that says "order" or "quoted" reads these two CTEs.
@@ -115,6 +123,18 @@ public class SalesErpRepository {
               FROM hr.employee e
         )
         """;
+
+    /** A request with no deal (stock, showroom, samples) counts; one on a test deal does not. */
+    private static final String LIVE_IMPORTS = """
+          FROM sales.import_request ir
+          LEFT JOIN analytics.stg_deal sd ON sd.ticket_id = ir.ticket_id
+         WHERE ir.status NOT IN ('SUPERSEDED', 'CANCELLED') AND ir.import_step IS NOT NULL
+           AND NOT COALESCE(sd.is_test, FALSE)
+        """;
+    /** Days since the import reached its step. */
+    private static final String STEP_DAYS = """
+        (CAST(:today AS date) - COALESCE(ir.import_step_at, (ir.issued_at AT TIME ZONE 'Asia/Bangkok')::date,
+                                         (ir.created_at AT TIME ZONE 'Asia/Bangkok')::date))""";
 
     private final NamedParameterJdbcTemplate jdbc;
 
@@ -263,18 +283,9 @@ public class SalesErpRepository {
         BigDecimal noticeTotal = notices.stream().map(ErpNotice::totalPayable).filter(v -> v != null)
             .reduce(BigDecimal.ZERO, BigDecimal::add);
 
-        // A request with no deal (stock, showroom, samples) counts; one on a test deal does not.
-        String liveImports = """
-              FROM sales.import_request ir
-              LEFT JOIN analytics.stg_deal sd ON sd.ticket_id = ir.ticket_id
-             WHERE ir.status NOT IN ('SUPERSEDED', 'CANCELLED') AND ir.import_step IS NOT NULL
-               AND NOT COALESCE(sd.is_test, FALSE)
-            """;
         Map<String, ErpImportStep> byStep = jdbc.query("""
-            SELECT ir.import_step, count(*) AS n,
-                   round(avg(CAST(:today AS date) - COALESCE(ir.import_step_at, (ir.issued_at AT TIME ZONE 'Asia/Bangkok')::date,
-                                                             (ir.created_at AT TIME ZONE 'Asia/Bangkok')::date)), 1) AS avg_days
-            """ + liveImports + " GROUP BY 1", p,
+            SELECT ir.import_step, count(*) AS n, round(avg(%s), 1) AS avg_days
+            """.formatted(STEP_DAYS) + LIVE_IMPORTS + " GROUP BY 1", p,
             (rs, i) -> new ErpImportStep(rs.getString("import_step"), rs.getLong("n"),
                 "RECEIVED".equals(rs.getString("import_step")) ? null : dbl(rs, "avg_days")))
             .stream().collect(Collectors.toMap(ErpImportStep::step, Function.identity()));
@@ -283,7 +294,7 @@ public class SalesErpRepository {
         List<ErpWaitingBrand> waitingBrands = jdbc.query("""
             SELECT analytics.norm_brand(ir.brand) AS brand, count(*) AS n,
                    max(CAST(:today AS date) - COALESCE(ir.first_issued_date, ir.issue_date)) AS oldest
-            """ + liveImports + """
+            """ + LIVE_IMPORTS + """
                AND ir.import_step IN ('CONTACTED', 'ORDERED')
              GROUP BY 1 ORDER BY oldest DESC NULLS LAST, brand LIMIT 5
             """, p, (rs, i) -> new ErpWaitingBrand(rs.getString("brand"), rs.getLong("n"), (Integer) rs.getObject("oldest")));
@@ -291,6 +302,23 @@ public class SalesErpRepository {
         return new ErpInsightDto(now, ordersByMonth, conversion, reps, stages, brands, lost, cancelled, topDeals, designers,
             ((Number) open.get("open_deals")).longValue(), ((Number) open.get("with_designer")).longValue(), money,
             notices.stream().limit(5).toList(), notices.size(), noticeTotal, imports, waitingBrands);
+    }
+
+    /** Orders ({@code orders} above) confirmed on Bangkok days [from, toInclusive]. */
+    public ErpCount ordersBetween(LocalDate from, LocalDate toInclusive) {
+        return jdbc.queryForObject(BASE + """
+            SELECT count(*) AS n, COALESCE(sum(deal_value), 0) AS value FROM orders WHERE ordered_on BETWEEN :from AND :to
+            """, new MapSqlParameterSource().addValue("from", from).addValue("to", toInclusive), (rs, i) -> count(rs, "n", "value"));
+    }
+
+    public record LateImports(long n, Integer oldestDays) {}
+
+    /** Imports still at ORDERED (waiting for the factory) more than {@code days} days after reaching it. */
+    public LateImports lateImports(LocalDate today, int days) {
+        return jdbc.queryForObject("SELECT count(*) AS n, max(" + STEP_DAYS + ") AS oldest " + LIVE_IMPORTS
+            + " AND ir.import_step = 'ORDERED' AND " + STEP_DAYS + " > :days",
+            new MapSqlParameterSource().addValue("today", today).addValue("days", days),
+            (rs, i) -> new LateImports(rs.getLong("n"), (Integer) rs.getObject("oldest")));
     }
 
     private static ErpReason reason(ResultSet rs, int i) throws SQLException {

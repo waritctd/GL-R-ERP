@@ -37,7 +37,7 @@ SPRING_PROFILES_ACTIVE=demo SERVER_SESSION_COOKIE_SECURE=false APP_MAIL_PROVIDER
 ./mvnw -Dtest=StatusCatalogContractTest -Dstatus.catalog.update=true test
 ```
 
-Tests that need a database use `TEST_DB_URL`, `TEST_DB_USERNAME` and `TEST_DB_PASSWORD` when set, else a Testcontainers `postgres:16-alpine` when Docker runs, else they skip.
+Tests that need a database use `TEST_DB_URL`, `TEST_DB_USERNAME` and `TEST_DB_PASSWORD` when set, else a Testcontainers `postgres:16-alpine` when Docker runs, else they skip. Either way the migrations run once per test JVM into a template database, and each test gets a clone of it. With `TEST_DB_URL` the template and the clone are `<database>_golden` and `<database>_wrk` on the same server, so the role needs the right to create databases. Without that right, every test replays all migrations.
 
 ## Conventions
 
