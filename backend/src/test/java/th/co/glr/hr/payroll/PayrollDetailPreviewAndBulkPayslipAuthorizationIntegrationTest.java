@@ -1,10 +1,16 @@
 package th.co.glr.hr.payroll;
 
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.containsString;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import jakarta.servlet.Filter;
+import java.math.BigDecimal;
+import java.nio.charset.Charset;
 import java.time.LocalDate;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
@@ -40,17 +46,21 @@ class PayrollDetailPreviewAndBulkPayslipAuthorizationIntegrationTest {
         registry.add("spring.datasource.url", PostgresTestSupport::jdbcUrl);
         registry.add("spring.datasource.username", PostgresTestSupport::username);
         registry.add("spring.datasource.password", PostgresTestSupport::password);
+        registry.add("app.payroll.employer.company-tax-id", () -> "0000000000000");
     }
 
     private final MockMvc mvc;
     private final NamedParameterJdbcTemplate jdbc;
+    private final PayrollRepository repository;
 
     @Autowired
     PayrollDetailPreviewAndBulkPayslipAuthorizationIntegrationTest(
         WebApplicationContext context,
         @Qualifier("springSecurityFilterChain") Filter securityFilterChain,
-        NamedParameterJdbcTemplate jdbc
+        NamedParameterJdbcTemplate jdbc,
+        PayrollRepository repository
     ) {
+        this.repository = repository;
         this.mvc = MockMvcBuilders.webAppContextSetup(context)
             .addFilters(securityFilterChain)
             .build();
@@ -97,6 +107,78 @@ class PayrollDetailPreviewAndBulkPayslipAuthorizationIntegrationTest {
         // throw.
         mvc.perform(get("/api/payroll/999999/payslips.zip").session(sessionFor("employee")))
             .andExpect(status().isForbidden());
+    }
+
+    // ---- GET /api/payroll/years/{year}/export/pnd1a ----
+
+    @Test
+    void aPlainEmployeeCannotReachTheAnnualPnd1() throws Exception {
+        mvc.perform(get("/api/payroll/years/2031/export/pnd1a").session(sessionFor("employee")))
+            .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void annualPnd1SumsPaidMonthsSkipsVoidAndNamesIncompleteEmployees() throws Exception {
+        long complete = insertEmployee("P1A-1");
+        long director = insertEmployee("P1A-2");
+        jdbc.update("""
+            WITH t AS (INSERT INTO hr.title (name_th) VALUES ('คำนำหน้าทดสอบ') RETURNING title_id)
+            UPDATE hr.employee SET title_id = (SELECT title_id FROM t) WHERE employee_id = :id
+            """, Map.of("id", complete));
+        jdbc.update("INSERT INTO hr_restricted.employee_pii (employee_id, national_id) VALUES (:id, '0000000000001')",
+            Map.of("id", complete));
+        jdbc.update("""
+            INSERT INTO hr.employee_address (employee_id, address_type, house_no, province, postal_code)
+            VALUES (:id, 'CURRENT', '1', 'จังหวัดสมมติ', '10000')
+            """, Map.of("id", complete));
+        for (int month = 1; month <= 12; month++) {
+            long periodId = insertProcessedPeriod(LocalDate.of(2031, month, 1));
+            insertLine(periodId, complete, "1000.00", "0.00", "1000.00", "10.00");
+            insertLine(periodId, director, "0.00", "2000.00", "2500.00", "20.00");
+        }
+        setStatus(LocalDate.of(2031, 1, 1), "HISTORICAL");
+        setStatus(LocalDate.of(2031, 12, 1), "VOID");
+
+        mvc.perform(get("/api/payroll/years/2031/export/pnd1a").session(sessionFor("ceo")))
+            .andExpect(status().isConflict())
+            .andExpect(jsonPath("$.message").value(containsString("ธันวาคม")));
+        assertThat(repository.findAnnualExportRows(2031))
+            .extracting(row -> row.grossTaxableIncome().toPlainString())
+            .containsExactly("11000.00", "27500.00");
+
+        setStatus(LocalDate.of(2031, 12, 1), "PROCESSED");
+        byte[] file = mvc.perform(get("/api/payroll/years/2031/export/pnd1a").session(sessionFor("hr")))
+            .andExpect(status().isOk())
+            .andExpect(header().string("Content-Disposition", containsString("PND1A_2574.txt")))
+            .andExpect(header().string("X-Incomplete-Employee-Codes", "P1A-2"))
+            .andReturn().getResponse().getContentAsByteArray();
+        assertThat(new String(file, Charset.forName("x-windows-874")).lines()
+                .map(line -> line.split("\\|", -1))
+                .map(t -> String.join(" ", t[15], t[18], t[19])))
+            .containsExactly("1 12000.00 120.00", "4 30000.00 240.00");
+    }
+
+    private long insertEmployee(String code) {
+        return jdbc.queryForObject("""
+            INSERT INTO hr.employee (employee_code, first_name_th, last_name_th, is_active)
+            VALUES (:code, 'ทดสอบ', 'ระบบ', TRUE)
+            RETURNING employee_id
+            """, Map.of("code", code), Long.class);
+    }
+
+    private void insertLine(long periodId, long employeeId, String salary, String directorPay, String gross,
+                            String tax) {
+        jdbc.update("""
+            INSERT INTO hr.payroll_line
+                (period_id, employee_id, base_salary, director_remuneration, gross_taxable_income, withholding_tax)
+            VALUES (:periodId, :employeeId, :salary, :directorPay, :gross, :tax)
+            """, Map.of("periodId", periodId, "employeeId", employeeId, "salary", new BigDecimal(salary),
+                "directorPay", new BigDecimal(directorPay), "gross", new BigDecimal(gross), "tax", new BigDecimal(tax)));
+    }
+
+    private void setStatus(LocalDate month, String status) {
+        jdbc.update("UPDATE hr.payroll_period SET status = :status WHERE payroll_month = :month",
+            Map.of("status", status, "month", month));
     }
 
     private MockHttpSession sessionFor(String role) {

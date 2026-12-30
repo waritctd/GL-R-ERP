@@ -23,13 +23,17 @@ async function sendSlipForm(path, method, fields) {
 
 // A payslip or salary certificate PDF. The server says why it refused (no signer set up, no English name,
 // period not processed), and the employee needs to read that.
-async function fetchSalaryDocument(path) {
+async function fetchDownload(path) {
   const res = await apiFetch(path, { credentials: 'include' });
   if (!res.ok) {
     const payload = await res.json().catch(() => null);
     throw new Error(payload?.message || 'ดาวน์โหลดไม่สำเร็จ');
   }
-  return res.blob();
+  return res;
+}
+
+async function fetchSalaryDocument(path) {
+  return (await fetchDownload(path)).blob();
 }
 
 /** The H1 confirm flag as a query object: present only when true, so a normal call's URL is unchanged. */
@@ -1515,6 +1519,13 @@ export const api = {
       const res = await apiFetch(API_ROUTES.payroll.export(periodId, kind, effectiveDate), { credentials: 'include' });
       if (!res.ok) throw new Error('Download failed');
       return res.blob();
+    },
+    // The server's refusal message matters here (missing months). Employee codes with missing data ride on the blob.
+    exportPnd1a: async (year) => {
+      const res = await fetchDownload(API_ROUTES.payroll.exportPnd1a(year));
+      const blob = await res.blob();
+      blob.incompleteCodes = res.headers?.get?.('X-Incomplete-Employee-Codes') ?? '';
+      return blob;
     },
     // Same idea as exportFile, but POSTs the payrollMonth/inputs payload (no periodId exists yet for
     // an unprocessed month) and reads the response as a binary blob so the xlsx bytes survive.

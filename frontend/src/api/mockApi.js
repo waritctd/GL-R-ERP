@@ -17000,6 +17000,10 @@ export const api = {
       hasRole('hr', 'ceo');
       throw new Error('ดาวน์โหลดไฟล์เงินเดือนไม่รองรับในโหมดทดลองใช้งาน (mock mode)');
     },
+    async exportPnd1a() {
+      hasRole('hr', 'ceo');
+      throw new Error('ดาวน์โหลดไฟล์เงินเดือนไม่รองรับในโหมดทดลองใช้งาน (mock mode)');
+    },
     // Preview-time detail xlsx export -- same "not supported in mock mode" spirit as exportFile
     // above (real tax/SSO figures, not worth fabricating).
     async exportPreviewFile() {

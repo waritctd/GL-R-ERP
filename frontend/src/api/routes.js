@@ -645,6 +645,8 @@ export const API_ROUTES = {
     process: '/api/payroll/process',
     export: (periodId, kind, effectiveDate) =>
       `/api/payroll/${periodId}/export/${kind}${effectiveDate ? `?effectiveDate=${effectiveDate}` : ''}`,
+    // Annual ภ.ง.ด.1ก, year is Gregorian. Mirrors PayrollController#exportPnd1a.
+    exportPnd1a: (year) => `/api/payroll/years/${year}/export/pnd1a`,
     // Preview-time detail xlsx export: HR reviews a month's full detail BEFORE processing it. There
     // is no periodId yet, so this POSTs the same payload /preview does. Only payroll-detail supports
     // this. Mirrors PayrollController#exportPreview.

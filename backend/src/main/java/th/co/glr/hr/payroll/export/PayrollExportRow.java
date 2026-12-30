@@ -26,5 +26,6 @@ public record PayrollExportRow(
     BigDecimal ssoWageGross,       // payroll_line.sso_wage_gross — uncapped wage actually paid, PayrollCalculator's ssoWageBaseRaw; NULL on rows
     // processed before V123 (fall back to ssoWageBase — see SsoExporter)
     BigDecimal socialSecurity,     // employee SSO contribution (0 for directors)
-    String ssoBranchCode           // employee.sso_branch_code (ลำดับที่สาขา) — null = employer default
+    String ssoBranchCode,          // employee.sso_branch_code (ลำดับที่สาขา) — null = employer default
+    BigDecimal directorIncome      // part of grossTaxableIncome filed as ภ.ง.ด. income type 4
 ) {}
