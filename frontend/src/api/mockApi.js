@@ -21874,6 +21874,14 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       // AttachmentController#upload: accounting may add only the AI file, on any deal.
       const aiFile = requireSession().role === 'account' && String(attachType).toUpperCase() === 'AI_DOCUMENT';
       const user = aiFile ? requireSession() : requireAttachmentTicketAccess(ticketId, { write: true }).user;
+      // AttachmentController#UPLOAD_TYPES: every other type is written by its own flow.
+      if (!['PO', 'OTHER', 'AI_DOCUMENT'].includes(String(attachType ?? 'OTHER').toUpperCase())) {
+        fail('แนบไฟล์ประเภทนี้จากหน้านี้ไม่ได้', 400);
+      }
+      if (quotationId) {
+        const onThisDeal = findTicketRaw(Number(ticketId))?.quotations?.some((q) => q.id === Number(quotationId));
+        if (!onThisDeal) fail('ใบเสนอราคานี้ไม่ใช่ของงานนี้', 400);
+      }
       const attachment = {
         id: mockAttachSeq++, ticketId: Number(ticketId),
         quotationId: quotationId ? Number(quotationId) : null,
