@@ -35,6 +35,10 @@ import th.co.glr.hr.ticket.TicketSummaryDto;
 @RestController
 @RequestMapping("/api")
 public class AttachmentController {
+    /** What a person may attach to a deal here. Every other type is written by its own service, and INVOICE above all:
+     * it passes the close gate, so it may only arrive through CommissionService#createFromDeal. */
+    private static final Set<String> UPLOAD_TYPES = Set.of(AttachType.PO, AttachType.OTHER, AttachType.AI_DOCUMENT);
+
     private final AttachmentRepository attachments;
     private final SessionContext sessions;
     private final TicketRepository tickets;
@@ -78,10 +82,17 @@ public class AttachmentController {
             requireTicketWriteAccess(ticketId, user);
         }
         if (file.isEmpty()) throw new ApiException(HttpStatus.BAD_REQUEST, "ไฟล์ว่างเปล่า");
+        String type = attachType.toUpperCase();
+        if (!UPLOAD_TYPES.contains(type)) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "แนบไฟล์ประเภทนี้จากหน้านี้ไม่ได้");
+        }
+        if (quotationId != null && !attachments.quotationBelongsToTicket(quotationId, ticketId)) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "ใบเสนอราคานี้ไม่ใช่ของงานนี้");
+        }
 
         FileStorageService.StoredFile storedFile = fileStorage.store("tickets", ticketId, file, Set.of());
         AttachmentDto dto = attachments.save(ticketId, quotationId, storedFile.fileName(),
-            storedFile.filePath(), storedFile.mimeType(), storedFile.fileSize(), attachType.toUpperCase(), user.id());
+            storedFile.filePath(), storedFile.mimeType(), storedFile.fileSize(), type, user.id());
         return Map.of("attachment", dto);
     }
 

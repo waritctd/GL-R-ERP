@@ -97,6 +97,13 @@ public class AttachmentRepository {
         }
     }
 
+    public boolean quotationBelongsToTicket(long quotationId, long ticketId) {
+        return Boolean.TRUE.equals(jdbc.queryForObject(
+            "SELECT EXISTS (SELECT 1 FROM sales.quotation WHERE quotation_id = :quotationId AND ticket_id = :ticketId)",
+            new MapSqlParameterSource().addValue("quotationId", quotationId).addValue("ticketId", ticketId),
+            Boolean.class));
+    }
+
     public AttachmentDto save(long ticketId, Long quotationId, String fileName,
                               String filePath, String mimeType, Long fileSize,
                               String attachType, long uploadedBy) {
