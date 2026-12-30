@@ -7,7 +7,6 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
-import java.time.Year;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -507,15 +506,19 @@ public class DepositNoticeRepository {
             """, Map.of("id", docId, "t", ticketId), String.class);
     }
 
+    java.time.Clock clock = java.time.Clock.systemUTC(); // package-private: tests fix "now"
+
     @Transactional
     public Optional<String> issue(long docId, long actorId, String actorName, java.time.OffsetDateTime expectedUpdatedAt) {
-        int thaiYear = Year.now().getValue() + 543;
+        // One reading of the clock, so the number series and the issue date cannot fall in different years.
+        LocalDate today = LocalDate.now(clock.withZone(java.time.ZoneId.of("Asia/Bangkok")));
+        int thaiYear = today.getYear() + 543;
         String docNumber = nextDocNumber("DEPOSIT_NOTICE", thaiYear);
 
         int rows = jdbc.update("""
             UPDATE sales.deposit_notice SET
                 doc_number     = :num,
-                issue_date     = CURRENT_DATE,
+                issue_date     = :today,
                 status         = 'ISSUED',
                 issued_by_id   = :actorId,
                 issued_by_name = :actorName,
@@ -525,7 +528,7 @@ public class DepositNoticeRepository {
                AND (CAST(:expectedUpdatedAt AS timestamptz) IS NULL OR updated_at = :expectedUpdatedAt)
             """,
             new MapSqlParameterSource()
-                .addValue("num", docNumber).addValue("actorId", actorId).addValue("actorName", actorName)
+                .addValue("num", docNumber).addValue("today", today).addValue("actorId", actorId).addValue("actorName", actorName)
                 .addValue("id", docId).addValue("expectedUpdatedAt", expectedUpdatedAt));
 
         if (rows == 0) {

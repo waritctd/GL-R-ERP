@@ -6,6 +6,7 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.LocalDate;
 import java.time.Year;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -41,7 +42,7 @@ public class CustomerQuotationRepository {
 
     public String nextQuotationCode() {
         long seq = jdbc.queryForObject("SELECT nextval('sales.quotation_code_seq')", Map.of(), Long.class);
-        return "QT-" + Year.now() + "-" + String.format("%04d", seq);
+        return "QT-" + Year.now(ZoneId.of("Asia/Bangkok")) + "-" + String.format("%04d", seq);
     }
 
     /** Serializes every mutating quotation operation against a given pricing request,
@@ -513,9 +514,9 @@ public class CustomerQuotationRepository {
                -- exactly like every other query in this file now excludes the new origin explicitly.
                AND origin IS NULL
                AND validity_date IS NOT NULL
-               AND validity_date < CURRENT_DATE
+               AND validity_date < :today
             RETURNING quotation_id, pricing_request_id, ticket_id, number
-            """, Map.of(), (rs, rowNum) -> new ExpiredQuotationRow(
+            """, Map.of("today", LocalDate.now(ZoneId.of("Asia/Bangkok"))), (rs, rowNum) -> new ExpiredQuotationRow(
                 rs.getLong("quotation_id"), rs.getLong("pricing_request_id"),
                 rs.getLong("ticket_id"), rs.getString("number")));
     }

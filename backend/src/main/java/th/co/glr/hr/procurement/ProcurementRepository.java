@@ -5,6 +5,7 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.LocalDate;
 import java.time.Year;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -29,7 +30,7 @@ public class ProcurementRepository {
 
     public String nextPoNumber() {
         Long seq = jdbc.queryForObject("SELECT nextval('sales.factory_purchase_order_no_seq')", Map.of(), Long.class);
-        return "FPO-" + Year.now() + "-" + String.format("%04d", seq == null ? 0 : seq);
+        return "FPO-" + Year.now(ZoneId.of("Asia/Bangkok")) + "-" + String.format("%04d", seq == null ? 0 : seq);
     }
 
     // Source-of-truth read: the APPROVED decision's own costing items, grouped by factory.

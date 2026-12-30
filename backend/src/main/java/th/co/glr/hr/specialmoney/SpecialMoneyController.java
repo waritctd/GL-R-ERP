@@ -89,7 +89,7 @@ public class SpecialMoneyController {
             @RequestParam(value = "year", required = false) Integer year,
             HttpSession session) {
         UserPrincipal user = sessions.requireUser(session);
-        int effectiveYear = year != null ? year : Year.now().getValue();
+        int effectiveYear = year != null ? year : Year.now(java.time.ZoneId.of("Asia/Bangkok")).getValue();
         return new SpecialMoneyUsageResponse(specialMoneyService.usage(employeeId, effectiveYear, user));
     }
 

@@ -545,14 +545,16 @@ public class TicketRepository {
         return Boolean.TRUE.equals(result);
     }
 
+    java.time.Clock clock = java.time.Clock.systemUTC(); // package-private: tests fix "now"
+
     public String nextTicketCode() {
         long seq = jdbc.queryForObject("SELECT nextval('sales.ticket_code_seq')", Map.of(), Long.class);
-        return "DL-" + Year.now() + "-" + String.format("%04d", seq);
+        return "DL-" + Year.now(clock.withZone(BANGKOK)) + "-" + String.format("%04d", seq);
     }
 
     public String nextQuotationCode() {
         long seq = jdbc.queryForObject("SELECT nextval('sales.quotation_code_seq')", Map.of(), Long.class);
-        return "QT-" + Year.now() + "-" + String.format("%04d", seq);
+        return "QT-" + Year.now(clock.withZone(BANGKOK)) + "-" + String.format("%04d", seq);
     }
 
     /** May {@code employeeId} own a deal? Same predicate as the print-name / owner picker's option list. */

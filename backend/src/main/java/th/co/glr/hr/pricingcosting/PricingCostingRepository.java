@@ -7,6 +7,7 @@ import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.Year;
+import java.time.ZoneId;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -28,7 +29,7 @@ public class PricingCostingRepository {
 
     public String nextCostingCode() {
         Long seq = jdbc.queryForObject("SELECT nextval('sales.pricing_costing_code_seq')", Map.of(), Long.class);
-        return "PCO-" + Year.now() + "-" + String.format("%04d", seq == null ? 0 : seq);
+        return "PCO-" + Year.now(ZoneId.of("Asia/Bangkok")) + "-" + String.format("%04d", seq == null ? 0 : seq);
     }
 
     /** Creates a costing straight at SUBMITTED — there is no DRAFT/CALCULATED stage any more, since the CEO

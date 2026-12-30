@@ -612,7 +612,7 @@ public class TicketService {
         // The readiness gate has TWO halves — next_follow_up_at (collected on the request now) and "at least one
         // activity since the last stage change". A brand-new deal satisfied neither, so the rep's first forward move
         // always 400'd and the message was the first they heard of it.
-        tickets.insertDealActivity(id, LocalDate.now(), "OTHER", "สร้างงาน", actor.id());
+        tickets.insertDealActivity(id, bangkokToday(), "OTHER", "สร้างงาน", actor.id());
         if (DealStage.SPEC_APPROVED.equals(startStage)) {
             // Starting at S2 is allowed to exactly the people who may move a deal to S2 by hand: the SAME write gate
             // updateStage runs (requireStageWriteAccess, unchanged). A refusal throws inside this transaction, so the

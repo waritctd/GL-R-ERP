@@ -1,4 +1,5 @@
 import imageCompression from 'browser-image-compression';
+import { bangkokTodayIso } from '../../utils/format.js';
 
 // Shared by every caller of api.commissions.createFromDeal (CommissionPage's account flow and the finance deal
 // page's RECORD_INVOICE form), so the form state, file handling and payload keys cannot drift between the two.
@@ -6,7 +7,7 @@ import imageCompression from 'browser-image-compression';
 export function emptyInvoiceForm(grossAmount = '') {
   return {
     invoiceNumber: '',
-    invoiceDate: new Date().toISOString().slice(0, 10),
+    invoiceDate: bangkokTodayIso(),
     grossAmount,
     bankFees: '0',
     suspenseVat: '0',

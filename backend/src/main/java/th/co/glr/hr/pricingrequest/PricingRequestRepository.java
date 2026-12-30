@@ -5,6 +5,7 @@ import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.time.LocalDate;
 import java.time.Year;
+import java.time.ZoneId;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -67,7 +68,7 @@ public class PricingRequestRepository {
         if (seq == null) {
             throw new IllegalStateException("sales.pricing_request_code_seq returned no value");
         }
-        return "PCR-" + Year.now() + "-" + String.format("%04d", seq);
+        return "PCR-" + Year.now(ZoneId.of("Asia/Bangkok")) + "-" + String.format("%04d", seq);
     }
 
     public long create(Long ticketId, String requestCode, CreatePricingRequestRequest request, long actorId) {

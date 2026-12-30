@@ -29,11 +29,11 @@ public class LeavePolicyDocumentRepository {
             return Optional.ofNullable(jdbc.queryForObject("""
                 SELECT document_id, file_name, mime_type, file_size, effective_from, uploaded_at
                   FROM hr.leave_policy_document
-                 WHERE effective_from <= CURRENT_DATE
+                 WHERE effective_from <= :today
                  ORDER BY effective_from DESC, document_id DESC
                  LIMIT 1
                 """,
-                Map.of(),
+                Map.of("today", java.time.LocalDate.now(java.time.ZoneId.of("Asia/Bangkok"))),
                 (rs, i) -> new LeavePolicyDocumentDto(
                     rs.getLong("document_id"),
                     rs.getString("file_name"),
