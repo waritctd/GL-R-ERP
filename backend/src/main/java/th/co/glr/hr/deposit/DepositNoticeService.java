@@ -1340,11 +1340,16 @@ public class DepositNoticeService {
             defaultDepositReference = refs.defaultRef();
             depositReferenceOptions = refs.options();
         }
-        // An English job's balance carries no VAT (owner rule), whatever the notice it deducts was issued with.
+        // An English job's balance carries no VAT (owner rule), whatever the notice it deducts was issued with. VAT such
+        // a notice did charge is money already paid off the quotation, so it is deducted too, never past the goods.
+        boolean vatFree = tickets.payableIsVatFree(ticketId);
+        if (vatFree && latestIssued != null && latestIssued.totalPayable() != null) {
+            depositAmount = latestIssued.totalPayable().min(itemsTotal).max(depositAmount);
+        }
         return new ResolvedRemainingInvoice(items, depositAmount, legacyReference(latestIssued), List.of(),
             defaultDepositReference, depositReferenceOptions, List.of(), null, null,
             latestIssued != null ? latestIssued.id() : null,
-            tickets.payableIsVatFree(ticketId) ? BigDecimal.ZERO : null, null);
+            vatFree ? BigDecimal.ZERO : null, null);
     }
 
     /** Legacy path (no accepted quotation): the reference defaults to the latest ISSUED deposit notice's own. */
