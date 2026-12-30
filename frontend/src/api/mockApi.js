@@ -5965,6 +5965,43 @@ function mockReceiptsThisMonth() {
 
 // Mirrors DashboardRepository#cashReceivedByRep: this month's receipts grouped by the deal creator's id,
 // labelled with the creator's name (blank -> ไม่ระบุผู้ขาย).
+/**
+ * Shape of CeoDashboardDto (GET /api/dashboard/ceo) with made-up figures: the ages split the mock's own outstanding
+ * total and this month's cash is the mock's own, so the page agrees with the summary. CeoDashboardIntegrationTest is
+ * the evidence for the real figures.
+ */
+function mockCeoDashboard() {
+  const today = mockTodayIso();
+  const monday = mockWeekStartIso(today);
+  const monthsBack = (i) => new Date(Date.UTC(Number(today.slice(0, 4)), Number(today.slice(5, 7)) - 1 - i, 1)).toISOString().slice(0, 7);
+  const owed = Number(mockFinanceOutstanding() ?? 0);
+  const [a, b, c] = [0.08, 0.055, 0.045].map((share) => round2(owed * share));
+  const received = moneyValue(mockCashReceivedByRep().reduce((sum, row) => sum + row.amount, 0));
+  return {
+    asOf: new Date().toISOString(),
+    today,
+    cash: {
+      months: [...[5100000, 6400000, 6900000, 5800000, 7600000].map((value, i) => ({ month: monthsBack(5 - i), received: value })),
+        { month: today.slice(0, 7), received }],
+      lastMonthToDate: 2950000,
+    },
+    ordersLastMonthToDate: { n: 31, value: 3240000 },
+    receivables: {
+      notDue: { n: 21, value: round2(owed - a - b - c) }, days1to30: { n: 3, value: a }, days31to60: { n: 1, value: b }, over60: { n: 2, value: c },
+      newlyOverdue: { n: 1, value: round2(a / 2) },
+      oldest: { ticketId: 21, customerName: 'ร้านตัวอย่าง ดีไซน์', days: 74, value: round2(c / 2) },
+    },
+    expected: {
+      weeks: [[4, 1096000], [5, 1480000], [3, 1104000], [6, 2240000]].map(([n, value], i) => ({ weekStart: mockAddDaysIso(monday, i * 7), n, value })),
+      late: { n: 1, value: 65000 }, noDate: { n: 4, value: 612000 },
+    },
+    operations: {
+      lateImports: 2, oldestImportDays: 58, lateImportDays: 45, deliveriesPlannedThisWeek: 6, deliveriesDoneThisWeek: 2,
+      taxInvoicesWaiting: 3, oldestTaxInvoiceDays: 2, onLeaveToday: 3,
+    },
+  };
+}
+
 function mockCashReceivedByRep() {
   const byCreator = new Map();
   mockReceiptsThisMonth().forEach((r) => {
@@ -17808,6 +17845,11 @@ export const api = {
         },
       });
     },
+    async ceo() {
+      const user = requireSession();
+      if (user.role !== 'ceo') fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
+      return delay(mockCeoDashboard());
+    },
   },
 
   // Mirrors NotificationController + NotificationService (notification/).
@@ -19455,7 +19497,10 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
     async erp() {
       const user = requireSession();
       if (!['ceo', 'sales_manager'].includes(user.role)) fail('ไม่มีสิทธิ์เข้าถึงรายการนี้', 403);
-      return delay({ ...ERP_INSIGHT, asOf: new Date().toISOString() });
+      // The first reps are the mock's own sales people, so a page that joins this to the team overview finds them.
+      const people = db.users.filter((u) => ['sales', 'sales_manager'].includes(u.role));
+      const reps = ERP_INSIGHT.reps.map((r, i) => (people[i] ? { ...r, repId: people[i].id, repName: people[i].name } : r));
+      return delay({ ...ERP_INSIGHT, reps, asOf: new Date().toISOString() });
     },
   },
 

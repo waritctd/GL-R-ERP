@@ -1367,6 +1367,7 @@ export const api = {
   },
   dashboard: {
     summary: () => apiRequest(API_ROUTES.dashboard.summary),
+    ceo: () => apiRequest(API_ROUTES.dashboard.ceo),
   },
   notifications: {
     list: async () => {

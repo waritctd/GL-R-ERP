@@ -253,12 +253,32 @@ public class DashboardRepository {
 
     /** /finance's คงค้างรวม: outstanding on every deal in account's list scope that has an account to-do. */
     public java.math.BigDecimal financeOutstanding() {
+        return jdbc.queryForObject("SELECT COALESCE(SUM(" + OWED + "), 0)" + FINANCE_DEALS, financeParams(), java.math.BigDecimal.class);
+    }
+
+    private static final String OWED = "GREATEST((" + TicketRepository.payableAmountSelect("t.ticket_id")
+        + ") - (" + TicketRepository.paidAmountSelect("t.ticket_id") + "), 0)";
+    private static final String FINANCE_DEALS = " FROM sales.ticket t WHERE " + TicketRepository.accountScopePredicate()
+        + " AND " + ACCOUNT_HAS_TODO;
+
+    private static MapSqlParameterSource financeParams() {
         MapSqlParameterSource params = new MapSqlParameterSource()
             .addValue("bypassPolicies", th.co.glr.hr.ticket.DepositPolicy.NON_REQUIRED);
         TicketRepository.addAccountScopeParams(params);
-        return jdbc.queryForObject("SELECT COALESCE(SUM(GREATEST((" + TicketRepository.payableAmountSelect("t.ticket_id")
-            + ") - (" + TicketRepository.paidAmountSelect("t.ticket_id") + "), 0)), 0) FROM sales.ticket t WHERE "
-            + TicketRepository.accountScopePredicate() + " AND " + ACCOUNT_HAS_TODO, params, java.math.BigDecimal.class);
+        return params;
+    }
+
+    /** One deal of {@link #financeOutstanding}; {@code daysOverdue} is 0 when nothing is past due. */
+    public record OutstandingRow(long ticketId, String customerName, java.math.BigDecimal owed, int daysOverdue) {}
+
+    /** The deals {@link #financeOutstanding} sums, less the test ones, each with its days past due by the one overdue rule. */
+    public java.util.List<OutstandingRow> outstandingRows(LocalDate today) {
+        return jdbc.query("SELECT * FROM (SELECT t.ticket_id, t.customer_name, " + OWED + " AS owed, CASE WHEN "
+            + TicketRepository.paymentOverduePredicate("t.ticket_id") + " THEN GREATEST(:today - "
+            + TicketRepository.paymentDueDateScalarSql("t.ticket_id") + ", 0) ELSE 0 END AS days_overdue"
+            + FINANCE_DEALS + th.co.glr.hr.salesanalytics.SalesErpRepository.andNotTest("t.ticket_id") + ") x WHERE x.owed > 0",
+            financeParams().addValue("today", today), (rs, n) -> new OutstandingRow(rs.getLong("ticket_id"),
+                rs.getString("customer_name"), rs.getBigDecimal("owed"), rs.getInt("days_overdue")));
     }
 
     /** เกินกำหนดชำระ: unpaid balance of every deal the ticket list flags {@code overdue} (same predicate, no page cap). */

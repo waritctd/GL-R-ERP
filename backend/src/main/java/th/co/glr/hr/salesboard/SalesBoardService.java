@@ -231,13 +231,15 @@ public class SalesBoardService {
         }
         th.co.glr.hr.ticket.FinishedRule.Period slice = quarterOf(quarter);
         List<BoardDeal> deals = inQuarter(repository.activeDealsAllReps(), slice);
+        // A test งาน (analytics.stg_deal.is_test) is nobody's quiet งาน to follow up.
+        Set<Long> tests = repository.testTicketIds();
         // Returning paused deals (V220) count in the quiet figures — each rep's quietDeals and the stale list — the
         // way a quiet deal does, and nowhere else: they are not open deals and add no open value.
-        List<BoardDeal> returning = repository.returningPausedDealsAllReps();
+        List<BoardDeal> returning = repository.returningPausedDealsAllReps().stream().filter(d -> !tests.contains(d.ticketId())).toList();
         List<VisitDtos.VisitDto> weekVisits = visits.teamThisWeek(actor);
         YearMonth month = thisMonth();
-        return new TeamOverview(repRows(deals, returning, weekVisits, cashByOwner(month)),
-            rankFollowUp(deals, returning, STALE_LIMIT), quietRule.quietDays(), weekVisits, cashForMonth(null, month),
+        return new TeamOverview(repRows(deals, returning, tests, weekVisits, cashByOwner(month)),
+            rankFollowUp(deals.stream().filter(d -> !tests.contains(d.ticketId())).toList(), returning, STALE_LIMIT), quietRule.quietDays(), weekVisits, cashForMonth(null, month),
             slice == null ? null : quarterStats(slice));
     }
 
@@ -316,7 +318,7 @@ public class SalesBoardService {
      * login uses (DivisionAccessPolicy#roleFor), so a manager's or the CEO's own deals are labelled, not dropped.
      * An owner with visits this week but no open deal still gets a row (0 deals), so the week grid has their name.
      */
-    private List<RepRow> repRows(List<BoardDeal> deals, List<BoardDeal> returning,
+    private List<RepRow> repRows(List<BoardDeal> deals, List<BoardDeal> returning, Set<Long> tests,
                                  List<VisitDtos.VisitDto> weekVisits, Map<Long, CashMonth> cashByOwner) {
         Map<Long, List<BoardDeal>> byOwner = new LinkedHashMap<>();
         Map<Long, String> names = new LinkedHashMap<>();
@@ -358,7 +360,7 @@ public class SalesBoardService {
                         other.merge(currency, d.value(), BigDecimal::add);
                     }
                 }
-                if (d.quiet()) {
+                if (d.quiet() && !tests.contains(d.ticketId())) {
                     quiet++;
                 }
                 if (d.lastTouchedAt() != null && (last == null || d.lastTouchedAt().isAfter(last))) {

@@ -11,10 +11,12 @@ import th.co.glr.hr.auth.UserPrincipal;
 @RequestMapping("/api/dashboard")
 public class DashboardController {
     private final DashboardService dashboardService;
+    private final CeoDashboardService ceoDashboardService;
     private final SessionContext sessions;
 
-    public DashboardController(DashboardService dashboardService, SessionContext sessions) {
+    public DashboardController(DashboardService dashboardService, CeoDashboardService ceoDashboardService, SessionContext sessions) {
         this.dashboardService = dashboardService;
+        this.ceoDashboardService = ceoDashboardService;
         this.sessions = sessions;
     }
 
@@ -22,5 +24,12 @@ public class DashboardController {
     DashboardSummaryDto summary(HttpSession session) {
         UserPrincipal user = sessions.requireUser(session);
         return dashboardService.summary(user);
+    }
+
+    @GetMapping("/ceo")
+    CeoDashboardDto ceo(HttpSession session) {
+        UserPrincipal user = sessions.requireUser(session);
+        sessions.requireAnyRole(user, "ceo");
+        return ceoDashboardService.overview();
     }
 }
