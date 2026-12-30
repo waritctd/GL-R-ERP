@@ -27,11 +27,14 @@ public class PaymentSlipRepository {
                CASE WHEN rc.receipt_id IS NULL THEN 0 ELSE 1 + (SELECT COUNT(*) FROM sales.payment_receipt sp
                                       WHERE sp.split_from_receipt_id = rc.receipt_id) END AS receipt_count,
                -- what PaymentSlipService#submit accepts
-               (t.lifecycle IS NOT DISTINCT FROM 'ACTIVE' AND t.status IS DISTINCT FROM 'cancelled') AS deal_open
+               (t.lifecycle IS NOT DISTINCT FROM 'ACTIVE' AND t.status IS DISTINCT FROM 'cancelled') AS deal_open,
+               s.money_kind, s.ai_customer_id, s.ai_customer_source, s.ai_name, s.ai_tax_id, s.ai_branch, s.ai_address,
+               s.ai_address_attachment_id, aa.file_name AS ai_file_name, aa.mime_type AS ai_mime_type
           FROM sales.payment_slip s
           LEFT JOIN sales.payment_receipt rc ON rc.receipt_id = s.receipt_id
           JOIN sales.ticket t ON t.ticket_id = s.ticket_id
           JOIN sales.attachment a ON a.attachment_id = s.attachment_id
+          LEFT JOIN sales.attachment aa ON aa.attachment_id = s.ai_address_attachment_id
           JOIN hr.employee e ON e.employee_id = s.submitted_by
           LEFT JOIN customers.project p ON p.project_id = t.project_id
         """;
@@ -45,15 +48,46 @@ public class PaymentSlipRepository {
     }
 
     public long insert(long ticketId, long attachmentId, BigDecimal amount, LocalDate transferDate, String note,
-                       long submittedBy, String sourceInvoiceNumber) {
+                       long submittedBy, String sourceInvoiceNumber, String moneyKind, PaymentSlipDto.AiName ai) {
         GeneratedKeyHolder key = new GeneratedKeyHolder();
         jdbc.update("""
-            INSERT INTO sales.payment_slip (ticket_id, attachment_id, amount, transfer_date, note, submitted_by, source_invoice_number)
-            VALUES (:t, :a, :amount, :date, :note, :by, :inv)
-            """, new MapSqlParameterSource().addValue("t", ticketId).addValue("a", attachmentId)
+            INSERT INTO sales.payment_slip (ticket_id, attachment_id, amount, transfer_date, note, submitted_by, source_invoice_number,
+                money_kind, ai_customer_id, ai_customer_source, ai_name, ai_tax_id, ai_branch, ai_address, ai_address_attachment_id)
+            VALUES (:t, :a, :amount, :date, :note, :by, :inv,
+                :kind, :aiId, :aiSource, :aiName, :aiTax, :aiBranch, :aiAddress, :aiFile)
+            """, kindParams(moneyKind, ai).addValue("t", ticketId).addValue("a", attachmentId)
             .addValue("amount", amount).addValue("date", Date.valueOf(transferDate)).addValue("note", note)
             .addValue("by", submittedBy).addValue("inv", sourceInvoiceNumber), key, new String[]{"slip_id"});
         return key.getKey().longValue();
+    }
+
+    private static MapSqlParameterSource kindParams(String moneyKind, PaymentSlipDto.AiName ai) {
+        return new MapSqlParameterSource().addValue("kind", moneyKind)
+            .addValue("aiId", ai == null ? null : ai.customerId()).addValue("aiSource", ai == null ? null : ai.source())
+            .addValue("aiName", ai == null ? null : ai.name()).addValue("aiTax", ai == null ? null : ai.taxId())
+            .addValue("aiBranch", ai == null ? null : ai.branch()).addValue("aiAddress", ai == null ? null : ai.address())
+            .addValue("aiFile", ai == null ? null : ai.addressAttachmentId());
+    }
+
+    /** Spec 0038 correction; {@code invoiceNumber} links the slip to an invoice, null keeps its link. 0 rows: it was returned or withdrawn meanwhile. */
+    public int changeKind(long id, String moneyKind, PaymentSlipDto.AiName ai, String invoiceNumber) {
+        return jdbc.update("""
+            UPDATE sales.payment_slip
+               SET money_kind = :kind, ai_customer_id = :aiId, ai_customer_source = :aiSource, ai_name = :aiName,
+                   ai_tax_id = :aiTax, ai_branch = :aiBranch, ai_address = :aiAddress, ai_address_attachment_id = :aiFile,
+                   source_invoice_number = COALESCE(:inv, source_invoice_number)
+             WHERE slip_id = :id AND status IN ('PENDING', 'CONFIRMED')
+            """, kindParams(moneyKind, ai).addValue("id", id).addValue("inv", invoiceNumber));
+    }
+
+    /** The newest sent-back slip no later live slip has replaced. */
+    public Optional<PaymentSlipDto> latestReturned(long ticketId) {
+        return jdbc.query(SELECT + """
+             WHERE s.ticket_id = :t AND s.status = 'RETURNED'
+               AND NOT EXISTS (SELECT 1 FROM sales.payment_slip n WHERE n.ticket_id = :t AND n.slip_id > s.slip_id
+                                  AND n.status NOT IN ('WITHDRAWN', 'RETURNED'))
+             ORDER BY s.slip_id DESC LIMIT 1
+            """, new MapSqlParameterSource("t", ticketId), this::map).stream().findFirst();
     }
 
     public Optional<PaymentSlipDto> find(long id) {
@@ -159,16 +193,20 @@ public class PaymentSlipRepository {
             new MapSqlParameterSource("t", ticketId).addValue("n", invoiceNumber), Boolean.class));
     }
 
-    /** The invoice a sent-back slip stood for, when no newer live slip has replaced it: the next slip takes its place. */
-    public String returnedInvoiceNumber(long ticketId) {
+    /**
+     * The invoice a sent-back slip stood for, when no newer live slip has replaced it: the next slip takes its place.
+     * {@code forSlipId}: the slip taking it (only an older sent-back slip counts, and it does not block itself).
+     */
+    public String returnedInvoiceNumber(long ticketId, long forSlipId) {
         return jdbc.query("""
             SELECT source_invoice_number FROM sales.payment_slip r
-             WHERE r.ticket_id = :t AND r.status = 'RETURNED' AND r.source_invoice_number IS NOT NULL
+             WHERE r.ticket_id = :t AND r.status = 'RETURNED' AND r.source_invoice_number IS NOT NULL AND r.slip_id < :self
                AND EXISTS (SELECT 1 FROM sales.delivery_request d WHERE d.ticket_id = :t AND d.invoice_number = r.source_invoice_number)
                AND NOT EXISTS (SELECT 1 FROM sales.payment_slip n WHERE n.ticket_id = :t AND n.slip_id > r.slip_id
-                                  AND n.status NOT IN ('WITHDRAWN', 'RETURNED'))
+                                  AND n.slip_id <> :self AND n.status NOT IN ('WITHDRAWN', 'RETURNED')
+                                  AND n.money_kind IS DISTINCT FROM 'DEPOSIT') -- a deposit slip never stands for an invoice
              ORDER BY r.slip_id DESC LIMIT 1
-            """, new MapSqlParameterSource("t", ticketId), rs -> rs.next() ? rs.getString(1) : null);
+            """, new MapSqlParameterSource("t", ticketId).addValue("self", forSlipId), rs -> rs.next() ? rs.getString(1) : null);
     }
 
     /** Withdraws the deal's waiting slips made from this invoice, decided by the actor like {@link #decide}. */
@@ -232,6 +270,13 @@ public class PaymentSlipRepository {
             rs.getString("return_reason"), rs.getObject("receipt_id", Long.class), rs.getLong("attachment_id"),
             rs.getString("file_name"), rs.getString("mime_type"), rs.getString("source_invoice_number"),
             rs.getBigDecimal("submitted_amount"), rs.getBigDecimal("receipt_amount"), rs.getInt("receipt_count"),
-            List.of(), rs.getBoolean("deal_open"));
+            List.of(), rs.getBoolean("deal_open"), rs.getString("money_kind"), aiName(rs));
+    }
+
+    private static PaymentSlipDto.AiName aiName(ResultSet rs) throws SQLException {
+        Long customerId = rs.getObject("ai_customer_id", Long.class);
+        return customerId == null ? null : new PaymentSlipDto.AiName(customerId, rs.getString("ai_customer_source"),
+            rs.getString("ai_name"), rs.getString("ai_tax_id"), rs.getString("ai_branch"), rs.getString("ai_address"),
+            rs.getObject("ai_address_attachment_id", Long.class), rs.getString("ai_file_name"), rs.getString("ai_mime_type"));
     }
 }

@@ -11,6 +11,7 @@ import { canRecordMoney } from '../../app/permissions.js';
 import { StatusBadge } from '../../components/common/StatusBadge.jsx';
 import { ThaiDateInput } from '../../components/common/ThaiDateInput.jsx';
 import { bangkokTodayIso, formatMoney, formatThaiDate } from '../../utils/format.js';
+import { MoneyKindFields, SlipAiBlock, SlipKindChip, useMoneyKind } from './MoneyKind.jsx';
 
 // Spec 0006: the sales side sends the customer's slip, account confirms money only from it. The server decides who may.
 
@@ -65,6 +66,14 @@ export function canEditSlipAmount(slip, user) {
   if (!slip) return false;
   const own = slip.submittedById === (user?.employeeId ?? user?.id);
   if (own) return ['PENDING', 'RETURNED', 'CONFIRMED'].includes(slip.status);
+  return slip.status === 'CONFIRMED' && canRecordMoney(user);
+}
+
+/** Who may correct what a slip's money is (spec 0038): the sender while it waits, a money recorder also once confirmed. A
+ * slip from a tax invoice is IV for good. */
+function canEditSlipKind(slip, user) {
+  if (!slip || slip.sourceInvoiceNumber) return false;
+  if (slip.status === 'PENDING') return slip.submittedById === (user?.employeeId ?? user?.id) || canRecordMoney(user);
   return slip.status === 'CONFIRMED' && canRecordMoney(user);
 }
 
@@ -128,24 +137,49 @@ function SlipAmountNotes({ slip }) {
   );
 }
 
-/** The file, amount and transfer date. `amountDue` only prefills; the sender types what the slip says. */
+/** Corrects the type and AI customer of a sent slip (spec 0038 AC-8). */
+function KindModal({ slip, onClose }) {
+  const money = useMoneyKind(slip.ticketId, { current: slip });
+  const [error, setError] = useState('');
+  const invalidate = useInvalidateSlips();
+  const save = useMutation({
+    mutationFn: () => api.paymentSlips.changeKind(slip.id, money.payload()),
+    onSuccess: () => { invalidate(); onClose(); },
+    onError: (e) => setError(e.message || 'แก้ประเภทสลิปไม่สำเร็จ'),
+  });
+  return (
+    <Modal title="แก้ประเภท / ชื่อที่ออก AI" onClose={onClose}>
+      <div className="grid gap-3">
+        <MoneyKindFields idPrefix={`slip-kind-${slip.id}`} state={money} />
+        <ErrorLine error={(money.kind ? money.error : '') || error} />
+        <Button type="button" className="min-h-11" loading={save.isPending}
+          onClick={() => { setError(''); if (!money.check()) save.mutate(); }}>บันทึก</Button>
+      </div>
+    </Modal>
+  );
+}
+
+/** The type, file, amount and transfer date. `amountDue` only prefills; the sender types what the slip says. */
 export function SlipFields({ ticketId, amountDue, submitLabel = 'แนบสลิป', defaultNote = '', invoiceNumber, onSent }) {
   const [file, setFile] = useState(null);
   const [typed, setTyped] = useState(null);
   const [date, setDate] = useState(() => bangkokTodayIso());
   const [note, setNote] = useState(defaultNote);
   const [error, setError] = useState('');
+  const money = useMoneyKind(ticketId, { forced: invoiceNumber ? 'BALANCE' : null });
   const invalidate = useInvalidateSlips();
   const sending = useRef(false);
   const amount = typed ?? (amountDue != null && amountDue > 0 ? Number(amountDue).toFixed(2) : '');
   const send = useMutation({
-    mutationFn: () => api.paymentSlips.submit({ ticketId, file, amount, transferDate: date, note: note.trim(), invoiceNumber }),
+    mutationFn: () => api.paymentSlips.submit({ ticketId, file, amount, transferDate: date, note: note.trim(), invoiceNumber, ...money.payload() }),
     onSuccess: (r) => { invalidate(); onSent?.(r.slip); },
     onError: (e) => setError(e.message || 'แนบสลิปไม่สำเร็จ'),
     onSettled: () => { sending.current = false; },
   });
   function submit() {
     if (sending.current) return;
+    setError('');
+    if (money.check()) return;
     if (!file) { setError('เลือกรูปหรือไฟล์สลิปก่อน'); return; }
     if (!(Number(amount) > 0)) { setError('กรอกยอดเงินในสลิป'); return; }
     if (!date) { setError('เลือกวันที่โอน'); return; }
@@ -155,6 +189,7 @@ export function SlipFields({ ticketId, amountDue, submitLabel = 'แนบสล
   }
   return (
     <div className="grid gap-3">
+      <MoneyKindFields idPrefix={`slip-${ticketId}`} state={money} />
       <FormField label="สลิปของลูกค้า" htmlFor={`slip-file-${ticketId}`} hint="รูป JPG, PNG หรือ PDF ไม่ใช้ภาพยอดเงินในบัญชีธนาคาร">
         <FileUploadField id={`slip-file-${ticketId}`} accept="image/jpeg,image/png,application/pdf" buttonLabel="เลือกสลิป"
           onChange={(e) => { setFile(e.target.files?.[0] ?? null); setError(''); }} />
@@ -174,7 +209,7 @@ export function SlipFields({ ticketId, amountDue, submitLabel = 'แนบสล
       <FormField label="หมายเหตุ (ไม่บังคับ)" htmlFor={`slip-note-${ticketId}`}>
         <input id={`slip-note-${ticketId}`} value={note} maxLength={500} readOnly={Boolean(defaultNote)} onChange={(e) => setNote(e.target.value)} />
       </FormField>
-      <ErrorLine error={error} />
+      <ErrorLine error={(money.kind ? money.error : '') || error} />
       <Button type="button" className="min-h-11" loading={send.isPending} onClick={submit}>{submitLabel}</Button>
     </div>
   );
@@ -238,7 +273,7 @@ function LinkModal({ slip, receipts, onClose }) {
 }
 
 /** One slip: what it says, its state, view and download, plus whatever the viewer may do with it. */
-export function SlipRow({ slip, user, receipts, showDeal = false }) {
+export function SlipRow({ slip, user, receipts, showDeal = false, extra = null }) {
   const [modal, setModal] = useState(null);
   const [error, setError] = useState('');
   const invalidate = useInvalidateSlips();
@@ -253,7 +288,10 @@ export function SlipRow({ slip, user, receipts, showDeal = false }) {
     <li className="grid gap-1 py-3" data-testid="payment-slip">
       {showDeal ? <strong className="text-sm [overflow-wrap:anywhere]">{`${slip.ticketCode} · ${slip.customerName ?? ''}`}</strong> : null}
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="text-md font-bold tabular-nums">{formatMoney(slip.amount)}</span>
+        <span className="flex flex-wrap items-center gap-2">
+          <span className="text-md font-bold tabular-nums">{formatMoney(slip.amount)}</span>
+          <SlipKindChip slip={slip} />
+        </span>
         <span className="flex flex-wrap items-center gap-x-1">
           <StatusBadge tone={status.tone}>{status.label}</StatusBadge>
           {slip.status === 'CONFIRMED' && slip.receiptCount > 1
@@ -264,6 +302,7 @@ export function SlipRow({ slip, user, receipts, showDeal = false }) {
       <SlipAmountNotes slip={slip} />
       {slip.note ? <span className="text-sm text-text-muted [overflow-wrap:anywhere]">{slip.note}</span> : null}
       {slip.status === 'RETURNED' ? <span className="text-sm font-bold text-danger [overflow-wrap:anywhere]">{`เหตุผล: ${slip.returnReason}`}</span> : null}
+      <SlipAiBlock slip={slip} />
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
         <a className={LINK} href={api.paymentSlips.fileUrl(slip.id, true)} target="_blank" rel="noreferrer">ดูสลิป</a>
         <a className={LINK} href={api.paymentSlips.fileUrl(slip.id)} download>ดาวน์โหลด</a>
@@ -277,8 +316,11 @@ export function SlipRow({ slip, user, receipts, showDeal = false }) {
           <Button type="button" variant="text" className="min-h-11" loading={withdraw.isPending} onClick={() => withdraw.mutate()}>ถอน</Button>
         ) : null}
         {canEditSlipAmount(slip, user) ? <Button type="button" variant="text" className="min-h-11" onClick={() => setModal('amount')}>แก้ยอดในสลิป</Button> : null}
+        {canEditSlipKind(slip, user) ? <Button type="button" variant="text" className="min-h-11" onClick={() => setModal('kind')}>แก้ประเภท / ชื่อที่ออก AI</Button> : null}
+        {extra}
       </div>
       <ErrorLine error={error} />
+      {modal === 'kind' ? <KindModal slip={slip} onClose={() => setModal(null)} /> : null}
       {modal === 'amount' ? <AmountModal slip={slip} onClose={() => setModal(null)} /> : null}
       {modal === 'return' ? <ReturnModal slip={slip} onClose={() => setModal(null)} /> : null}
       {modal === 'link' ? <LinkModal slip={slip} receipts={receipts} onClose={() => setModal(null)} /> : null}
@@ -306,7 +348,9 @@ export function SlipActions({ slip, user, ticketId, amountDue, defaultNote, invo
   const linkable = receipts.filter((r) => ['DEPOSIT', 'BALANCE'].includes(r.kind));
   return (
     <div className="flex flex-wrap items-center justify-end gap-x-3 gap-y-1 mobile:justify-end">
+      {slip ? <SlipKindChip slip={slip} /> : null}
       {slip ? <a className={LINK} href={api.paymentSlips.fileUrl(slip.id, true)} target="_blank" rel="noreferrer">ดูสลิป</a> : null}
+      {canEditSlipKind(slip, user) ? <Button type="button" variant="text" className="mobile:min-h-11" onClick={() => setModal('kind')}>แก้ประเภท / ชื่อที่ออก AI</Button> : null}
       {pending && own ? <Button type="button" variant="text" className="mobile:min-h-11" loading={withdraw.isPending} onClick={() => withdraw.mutate()}>ถอน</Button> : null}
       {canEditSlipAmount(slip, user) ? <Button type="button" variant="text" className="mobile:min-h-11" onClick={() => setModal('amount')}>แก้ยอดในสลิป</Button> : null}
       {pending && canRecordMoney(user) ? (
@@ -326,6 +370,7 @@ export function SlipActions({ slip, user, ticketId, amountDue, defaultNote, invo
       {modal === 'amount' ? <AmountModal slip={slip} onClose={() => setModal(null)} /> : null}
       {modal === 'return' ? <ReturnModal slip={slip} onClose={() => setModal(null)} /> : null}
       {modal === 'link' ? <LinkModal slip={slip} receipts={linkable} onClose={() => setModal(null)} /> : null}
+      {modal === 'kind' ? <KindModal slip={slip} onClose={() => setModal(null)} /> : null}
     </div>
   );
 }
@@ -413,6 +458,7 @@ export function SlipPicker({ ticketId, value, onChange, amountDue }) {
       <legend className="mb-1 p-0 text-sm font-bold">สลิปที่ใช้ยืนยันรับเงิน</legend>
       {pending.map((s) => (
         <div key={s.id} className="flex flex-wrap items-center gap-x-3 rounded-md border border-border px-3">
+          <span className="w-full pt-2"><SlipKindChip slip={s} /></span>
           <label className="flex min-h-11 flex-1 items-center gap-2 text-sm">
             <input type="radio" name={`slip-${ticketId}`} checked={value === s.id} onChange={() => onChange(s)} />
             <span className="grid min-w-0">
@@ -421,6 +467,7 @@ export function SlipPicker({ ticketId, value, onChange, amountDue }) {
             </span>
           </label>
           <a className={LINK} href={api.paymentSlips.fileUrl(s.id, true)} target="_blank" rel="noreferrer">ดู</a>
+          {s.moneyKind === 'DEPOSIT' && s.ai ? <div className="w-full pb-2"><SlipAiBlock slip={s} /></div> : null}
         </div>
       ))}
       {!pending.length && !slips.isLoading ? <p className="m-0 text-sm text-text-muted">ยังไม่มีสลิปรอยืนยัน ฝ่ายขายแนบให้ หรือแนบเองด้านล่าง</p> : null}
@@ -448,6 +495,7 @@ export function SlipQueue({ user }) {
                 <span className="font-bold tabular-nums">{formatMoney(s.amount)}</span>
               </span>
               <span className="text-sm text-text-muted">{`โอน ${formatThaiDate(s.transferDate)} · ส่งโดย ${s.submittedByName ?? '—'}`}</span>
+              <span className="justify-self-start"><SlipKindChip slip={s} /></span>
               {s.note ? <span className="text-sm text-text-muted [overflow-wrap:anywhere]">{s.note}</span> : null}
             </Link>
           </li>

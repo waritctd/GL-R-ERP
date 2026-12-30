@@ -90,6 +90,11 @@ function statusInfo(r) {
 }
 
 function sourceLabel(r) {
+  // A payment with no notice (spec 0037) says so, whether or not it holds a number yet.
+  if (r.rowType === 'RECEIPT' && r.noticeId == null && r.docType !== 'IV') {
+    const part = r.receiptKind === 'BALANCE' ? 'ส่วนที่เหลือ' : r.docType === 'AI' ? DOC_LABEL.AI : null;
+    return [part, 'ไม่มีใบแจ้งยอด'].filter(Boolean).join(' · ');
+  }
   if (r.docType === 'QT') return `${DOC_LABEL.QT}${r.receiptKind === 'BALANCE' ? ' · ส่วนที่เหลือ' : ''}`;
   return r.docType === 'AI' && (r.noticeKind === 'remaining' || r.receiptKind === 'BALANCE') ? 'ส่วนที่เหลือ' : DOC_LABEL[r.docType];
 }
@@ -209,7 +214,7 @@ export function MoneyList({ user, showToast }) {
   // Q4: the primary button records the number; the ⋯ menu holds the rest (edit the number, Express documents, open the job, the tick).
   const menu = (r) => {
     const items = [];
-    if (canAct && r.noticeId != null && r.docType !== 'IV') {
+    if (canAct && r.noticeKind != null && r.docType !== 'IV') {
       items.push({ key: 'record', label: r.aiNumber ? 'แก้เลข AI / IV' : 'บันทึกเลข AI / IV', onSelect: () => setRecording(r) });
     }
     items.push({ key: 'docs', label: 'เอกสารสำหรับ Express', onSelect: () => setOpen(r) });
@@ -223,7 +228,7 @@ export function MoneyList({ user, showToast }) {
   };
   const action = (r) => (r.rowType === 'RECEIPT' ? (
     <div className="flex items-center justify-end gap-2">
-      {canAct && r.noticeId != null && !hasNumber(r)
+      {canAct && r.noticeKind != null && !hasNumber(r) && !r.outsidePortal
         ? <Button type="button" variant="primary" className="min-h-11" onClick={() => setRecording(r)}>บันทึกเลข AI / IV</Button> : null}
       {menu(r)}
     </div>
@@ -361,9 +366,9 @@ export function MoneyList({ user, showToast }) {
         emptyState={{ icon: 'fileText', title: EMPTY[status] }} />
       {open ? <ExpressDocsModal row={open} onClose={() => setOpen(null)} /> : null}
       {recording ? (
-        <NoticeAiDialog kind={recording.noticeKind} ticketId={recording.ticketId} showToast={showToast} onClose={() => setRecording(null)} onSaved={refresh}
+        <NoticeAiDialog kind={recording.noticeKind} ticketId={recording.ticketId} receiptId={recording.receiptId} showToast={showToast} onClose={() => setRecording(null)} onSaved={refresh}
           title="บันทึกเลข AI / IV" fieldLabel="เลขที่เอกสารจาก Express"
-          notice={{ id: recording.noticeId, aiNumber: recording.aiNumber, aiDate: recording.aiDate, aiAttachmentId: recording.aiAttachmentId }} />
+          notice={{ id: recording.noticeKind === 'receipt' ? recording.receiptId : recording.noticeId, aiNumber: recording.aiNumber, aiDate: recording.aiDate, aiAttachmentId: recording.aiAttachmentId }} />
       ) : null}
     </div>
   );

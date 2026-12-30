@@ -1079,7 +1079,7 @@ export function DepositNoticePage({ user, ticketId, onBack, backTo, backLabel = 
                   </p>
                 ) : null}
                 {customerFromQuotation ? (
-                  <AddresseeSection idPrefix="doc" showToast={showToast}
+                  <AddresseeSection idPrefix="doc"
                     addressee={{
                       name: form.addresseeName ?? form.customerName,
                       detail: form.addresseeName ? null : [form.customerTaxId && `เลขประจำตัวผู้เสียภาษี ${form.customerTaxId}`,

@@ -201,6 +201,7 @@ export const API_ROUTES = {
     detail: (id) => `/api/tickets/${id}`,
     payments: (id) => `/api/tickets/${id}/payments`,
     receiptExpressDone: (receiptId) => `/api/payment-receipts/${receiptId}/express-done`,
+    receiptAi: (receiptId) => `/api/payment-receipts/${receiptId}/ai`,
     billing: (id) => `/api/tickets/${id}/billing`,
     deliveries: (id) => `/api/tickets/${id}/deliveries`,
     path: (id) => `/api/tickets/${id}/path`,
@@ -509,6 +510,8 @@ export const API_ROUTES = {
     openDeals: '/api/payment-slips/open-deals',
     missing: '/api/payment-slips/missing',
     file: (id) => `/api/payment-slips/${id}/file`,
+    aiCustomers: (ticketId) => `/api/payment-slips/ai-customers?ticketId=${ticketId}`,
+    addressFile: (id) => `/api/payment-slips/${id}/address-file`,
     action: (id, action) => `/api/payment-slips/${id}/${action}`,
   },
   salesDocuments: {

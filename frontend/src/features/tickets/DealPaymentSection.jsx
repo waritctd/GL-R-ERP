@@ -29,7 +29,7 @@ import { ReceiptSourceChip } from '../finance/ReceiptSourceChip.jsx';
 import { deliveryRoundsQueryOptions } from './delivery/deliveryRoundsQuery.js';
 import { SlipActions, unreplacedReturns, useSlips } from '../paymentSlips/PaymentSlips.jsx';
 import { depositOutsidePortalOf, hasNoDeposit, paymentKindLabel } from '../finance/moneyMilestone.js';
-import { ExpressDoneTick, NoticeAiLine } from './NoticeAi.jsx';
+import { NoticeAiLine, ReceiptExpress } from './NoticeAi.jsx';
 
 /** `Date.parse`-safe timestamp, or `null`: an unparseable row sorts last rather than floating to the top as `NaN` would. */
 function toTimestamp(value) {
@@ -328,7 +328,7 @@ export function DealPaymentSection({
         extra={(
           <>
             {doc && !depositLoading && !depositError ? <NoticeAiLine kind="deposit" notice={doc} ticketId={ticketId} user={user} showToast={showToast} /> : null}
-            {depositReceipt ? <ExpressDoneTick receipt={depositReceipt} ticketId={ticketId} user={user} showToast={showToast} /> : null}
+            {depositReceipt ? <ReceiptExpress receipt={depositReceipt} ticketId={ticketId} user={user} showToast={showToast} /> : null}
             {previewHtml ? (
               <div className="flex flex-col gap-1">
                 <div className="flex items-center justify-between">
@@ -396,7 +396,7 @@ export function DealPaymentSection({
               recorded ? invoiceFigures(r.invoice) : null,
               state === 'RETURNED' ? { bad: `เหตุผล: ${slip.returnReason}` } : null,
             ]}
-            extra={receipt ? <ExpressDoneTick receipt={receipt} ticketId={ticketId} user={user} showToast={showToast} /> : null}
+            extra={receipt ? <ReceiptExpress receipt={receipt} ticketId={ticketId} user={user} showToast={showToast} /> : null}
           >
             {slipRoles ? slipActions(slip, { defaultNote: roundNote(r), invoiceNumber: r.invoice.number, amountDue: r.invoice.total }) : null}
           </MoneyRow>
@@ -474,7 +474,7 @@ export function DealPaymentSection({
             <>
               <ReceiptSourceChip source={rc.source} />
               {rc.splitFromReceiptId != null ? <StatusBadge tone="info">แบ่งจากมัดจำ</StatusBadge> : null}
-              <ExpressDoneTick receipt={rc} ticketId={ticketId} user={user} showToast={showToast} />
+              <ReceiptExpress receipt={rc} ticketId={ticketId} user={user} showToast={showToast} />
             </>
           )}
         >

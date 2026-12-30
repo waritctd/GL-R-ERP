@@ -21,6 +21,9 @@ import th.co.glr.hr.deposit.DepositNoticeDto;
 import th.co.glr.hr.deposit.DepositNoticeRepository;
 import th.co.glr.hr.deposit.RemainingInvoiceDocumentDto;
 import th.co.glr.hr.deposit.RemainingInvoiceRepository;
+import th.co.glr.hr.paymentreversal.PaymentReversalDtos;
+import th.co.glr.hr.paymentreversal.PaymentReversalRepository;
+import th.co.glr.hr.paymentreversal.PaymentReversalService;
 import th.co.glr.hr.paymentslip.PaymentSlipDto;
 import th.co.glr.hr.paymentslip.PaymentSlipRepository;
 import th.co.glr.hr.ticket.AttachType;
@@ -53,11 +56,14 @@ public class FinanceDealService {
     private final AuditService audit;
     private final PaymentSlipRepository slips;
     private final DeliveryRequestService deliveryRequests;
+    private final PaymentReversalService reversals;
+    private final PaymentReversalRepository reversalRows;
 
     public FinanceDealService(TicketRepository tickets, FinanceDealRepository finance,
                               DepositNoticeRepository depositNotices, RemainingInvoiceRepository remainingInvoices,
                               AttachmentRepository attachments, TicketService ticketService, AuditService audit,
-                              PaymentSlipRepository slips, DeliveryRequestService deliveryRequests) {
+                              PaymentSlipRepository slips, DeliveryRequestService deliveryRequests,
+                              PaymentReversalService reversals, PaymentReversalRepository reversalRows) {
         this.tickets = tickets;
         this.finance = finance;
         this.depositNotices = depositNotices;
@@ -67,6 +73,8 @@ public class FinanceDealService {
         this.audit = audit;
         this.slips = slips;
         this.deliveryRequests = deliveryRequests;
+        this.reversals = reversals;
+        this.reversalRows = reversalRows;
     }
 
     // ── read ────────────────────────────────────────────────────────────────────────────────
@@ -183,6 +191,20 @@ public class FinanceDealService {
                 request.depositNoticeId(), request.receiptRef(), request.allowOverpayment(), request.slipId());
         ticketService.recordPayment(ticketId, dated, actor, confirmPossibleDuplicate);
         settleSlip(slip, actor);
+        return build(ticketId, actor);
+    }
+
+    /** What reversing one payment would do, and what stands in the way (drawing UP1). */
+    public PaymentReversalDtos.ReversalPreview reversalPreview(long ticketId, long receiptId, UserPrincipal actor) {
+        requireFinanceAccess(ticketId, actor);
+        return reversals.preview(ticketId, receiptId, actor);
+    }
+
+    @Transactional
+    public FinanceDealDto reversePayment(long ticketId, long receiptId, PaymentReversalDtos.ReverseRequest request,
+                                         UserPrincipal actor) {
+        requireFinanceAccess(ticketId, actor);
+        reversals.reverse(ticketId, receiptId, request.reason(), request.note(), actor);
         return build(ticketId, actor);
     }
 
@@ -323,16 +345,15 @@ public class FinanceDealService {
             .filter(list -> !list.isEmpty())
             .orElseGet(() -> finance.findTicketItemsAtApprovedPrice(ticketId));
 
-        var payments = tickets.findReceiptsByTicket(ticketId).stream()
-            .map(r -> new FinanceDealDto.Payment(r.receiptId(), r.kind(), r.amount(), r.currency(), r.receivedAt(),
-                r.receiptRef(), r.note(), r.depositNoticeId(), r.recordedByName(), r.source(),
-                r.splitFromReceiptId()))
-            .toList();
+        var receipts = reversalRows.rows(ticketId);
+        var payments = receipts.stream().filter(p -> p.reversedAt() == null).toList();
         var money = new FinanceDealDto.Money(s.amountPayable(), tickets.payableAmountExVat(ticketId), s.amountPaid(), s.amountOutstanding(),
             s.depositPolicy(), s.paymentStatus(), s.paymentStage(), s.fulfillmentStatus(),
             s.paymentDueDate(), s.paymentDueBasis(), s.paymentDueCreditDays(), s.overdue(),
             s.closeConfirmedAt(), s.invoiceOnFile(), s.commissionRecorded(), FinanceDealDto.INCLUDING_VAT,
-            tickets.depositTakenOutsidePortal(ticketId), payments);
+            tickets.depositTakenOutsidePortal(ticketId), payments,
+            receipts.stream().filter(p -> p.reversedAt() != null).toList(),
+            !readOnlyViewer && reversals.mayReverse(ticketId, actor));
 
         var notices = depositNotices.findByTicket(ticketId);
         var invoices = remainingInvoices.findByTicket(ticketId);

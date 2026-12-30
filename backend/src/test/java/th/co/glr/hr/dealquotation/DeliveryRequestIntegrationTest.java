@@ -69,7 +69,8 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
             mock(RemainingInvoiceService.class), mock(ImportRequestService.class),
             new th.co.glr.hr.deliveryrequest.PrePortal(tickets, new DeliveryRequestRepository(jdbc), quotationService, ticketService),
             new th.co.glr.hr.paymentslip.PaymentSlipService(new th.co.glr.hr.paymentslip.PaymentSlipRepository(jdbc), tickets,
-                new th.co.glr.hr.deposit.DepositNoticeRepository(jdbc), new AttachmentRepository(jdbc), storage,
+                depositNotices, new DeliveryRequestRepository(jdbc), new th.co.glr.hr.customer.CustomerRepository(jdbc),
+                new AttachmentRepository(jdbc), storage,
                 new NotificationRepository(jdbc, SalesNotificationMailer.NO_OP), new th.co.glr.hr.auth.EmployeeAuthRepository(jdbc),
                 new th.co.glr.hr.audit.AuditService(new th.co.glr.hr.audit.AuditLogRepository(jdbc), new com.fasterxml.jackson.databind.ObjectMapper())),
             new th.co.glr.hr.audit.AuditService(new th.co.glr.hr.audit.AuditLogRepository(jdbc), new com.fasterxml.jackson.databind.ObjectMapper()));
@@ -401,8 +402,8 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM sales.payment_receipt WHERE source = 'TAX_INVOICE' AND ticket_id = :t",
             Map.of("t", ticketId), Integer.class)).isZero();
         assertThat(tickets.payableAmount(ticketId).subtract(tickets.sumPaid(ticketId))).isEqualByComparingTo("14177.50");
-        assertThat(jdbc.queryForMap("SELECT status, amount, transfer_date::text AS d, submitted_by FROM sales.payment_slip WHERE ticket_id = :t",
-            Map.of("t", ticketId))).containsEntry("status", "PENDING").containsEntry("amount", new BigDecimal("14177.50"))
+        assertThat(jdbc.queryForMap("SELECT status, money_kind, amount, transfer_date::text AS d, submitted_by FROM sales.payment_slip WHERE ticket_id = :t",
+            Map.of("t", ticketId))).containsEntry("status", "PENDING").containsEntry("money_kind", "BALANCE").containsEntry("amount", new BigDecimal("14177.50"))
             .containsEntry("d", "2026-11-19").containsEntry("submitted_by", issuerId);
         assertThat(tickets.hasInvoiceAttachment(ticketId)).isTrue();
         assertThat(eventKinds(ticketId)).contains("TAX_INVOICE_CONFIRMED");
@@ -2685,7 +2686,10 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         var tickets = new TicketRepository(jdbc);
         var finance = new th.co.glr.hr.finance.FinanceDealService(tickets, new th.co.glr.hr.finance.FinanceDealRepository(jdbc),
             new th.co.glr.hr.deposit.DepositNoticeRepository(jdbc), new th.co.glr.hr.deposit.RemainingInvoiceRepository(jdbc),
-            new AttachmentRepository(jdbc), ticketService, null, null, rounds);
+            new AttachmentRepository(jdbc), ticketService, null, null, rounds,
+            new th.co.glr.hr.paymentreversal.PaymentReversalService(
+                new th.co.glr.hr.paymentreversal.PaymentReversalRepository(jdbc), tickets, null, null),
+            new th.co.glr.hr.paymentreversal.PaymentReversalRepository(jdbc));
         UserPrincipal ceo = actor(salesActor.id(), "ceo");
         long deal = dealCustomerId(ticketId);
         String dealName = tickets.findSummaryById(ticketId).orElseThrow().customerName();

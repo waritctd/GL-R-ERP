@@ -5761,9 +5761,55 @@ function mockSaveNoticeAi(kind, doc, body) {
     aiNumber: number, aiDate: body.aiDate ?? new Date().toISOString().slice(0, 10),
     aiAttachmentId: body.attachmentId ?? null, aiAwaitingMoney: !paid,
   });
-  return [...mockDepositNotices, ...mockRemainingInvoices]
-    .filter((d) => d !== doc && d.aiNumber === number && d.ticketId !== doc.ticketId)
-    .map((d) => ({ ticketId: d.ticketId, displayCode: findTicketRaw(d.ticketId)?.code ?? String(d.ticketId) }));
+  return mockAiOtherJobs(number, doc.ticketId);
+}
+
+// SalesDocumentsRepository.RECEIPT_COVER_JOINS: the round whose invoice a payment paid, and the ISSUED notice covering it.
+function mockReceiptCover(r) {
+  const round = r.kind === 'BALANCE' ? mockDeliveryRequests.find((d) => d.invoice?.receiptId === r.receiptId
+    || mockSlips.some((s) => s.receiptId === r.receiptId && s.status === 'CONFIRMED' && s.ticketId === d.ticketId && s.sourceInvoiceNumber === d.invoice?.number)) : null;
+  const notice = r.kind === 'DEPOSIT'
+    ? [...mockDepositNotices].filter((d) => d.ticketId === r.ticketId && d.status === 'ISSUED')
+      .sort((a, b) => (b.id === r.depositNoticeId) - (a.id === r.depositNoticeId) || (b.version ?? 0) - (a.version ?? 0) || b.id - a.id)[0]
+    : r.kind === 'BALANCE'
+      ? [...mockRemainingInvoices].reverse().find((d) => d.ticketId === r.ticketId && d.status === 'ISSUED' && (d.deliveryRequestId ?? null) === (round?.id ?? null))
+      : null;
+  return { iv: round?.invoice?.number ? round.invoice : null, notice: notice ?? null };
+}
+
+// NoticeAiService#otherJobs
+function mockAiOtherJobs(number, ticketId) {
+  const ids = [...mockDepositNotices, ...mockRemainingInvoices, ...(db.paymentReceipts ?? [])]
+    .filter((d) => d.aiNumber === number && d.ticketId !== ticketId).map((d) => d.ticketId);
+  return [...new Set(ids)].map((id) => ({ ticketId: id, displayCode: findTicketRaw(id)?.code ?? String(id) }));
+}
+
+// NoticeAiService#setReceiptAi (spec 0037): a payment with no issued notice and no tax invoice holds the number itself.
+function mockSaveReceiptAi(receiptId, body) {
+  requireAiActor();
+  const r = (db.paymentReceipts ?? []).find((x) => x.receiptId === Number(receiptId));
+  if (!r) fail('ไม่พบรายการรับเงินนี้', 404);
+  const number = (body?.aiNumber ?? '').trim();
+  if (number) {
+    if (!['DEPOSIT', 'BALANCE'].includes(r.kind)) fail('ใส่เลข AI ได้เฉพาะรายการรับเงินมัดจำหรือค่าสินค้า', 409);
+    const { iv, notice } = r.aiNumber ? {} : mockReceiptCover(r);
+    if (iv) fail(`รายการนี้มีใบกำกับภาษี ${iv.number} แล้ว ใส่เลข AI ไม่ได้`, 409);
+    if (notice) fail(r.kind === 'DEPOSIT' ? `รายการนี้มีใบแจ้งยอดเงินรับมัดจำ ${notice.docNumber} แล้ว ใส่เลข AI ที่ใบแจ้งยอดนั้น`
+      : `รายการนี้มีใบแจ้งหนี้ส่วนที่เหลือ ${notice.docNumber} แล้ว ใส่เลข AI ที่ใบแจ้งหนี้นั้น`, 409);
+    if (number.length > 60) fail('เลข AI ยาวเกินไป', 400);
+  }
+  Object.assign(r, number
+    ? { aiNumber: number, aiDate: body.aiDate ?? new Date().toISOString().slice(0, 10), aiAttachmentId: body.attachmentId ?? null }
+    : { aiNumber: null, aiDate: null, aiAttachmentId: null });
+  return { paymentReceipt: mockReceiptDto(r), otherJobs: number ? mockAiOtherJobs(number, r.ticketId) : [] };
+}
+
+function mockReceiptDto(r) {
+  const { iv, notice } = mockReceiptCover(r);
+  return {
+    source: 'MANUAL', customerName: null, aiNumber: null, aiDate: null, aiAttachmentId: null, ...r,
+    aiOpen: ['DEPOSIT', 'BALANCE'].includes(r.kind) && !iv && !notice, aiSuperseded: Boolean(iv || notice?.aiNumber),
+  };
 }
 
 function mockSetExpressDone(receiptId, done) {
@@ -5773,14 +5819,14 @@ function mockSetExpressDone(receiptId, done) {
   Object.assign(r, done
     ? { expressDoneAt: new Date().toISOString(), expressDoneById: user.id, expressDoneByName: user.name }
     : { expressDoneAt: null, expressDoneById: null, expressDoneByName: null });
-  return { source: 'MANUAL', customerName: null, ...r };
+  return mockReceiptDto(r);
 }
 
 function receiptsForTicket(ticketId) {
   return (db.paymentReceipts ?? [])
     .filter((r) => r.ticketId === Number(ticketId))
     // PaymentReceiptDto.source / customerName (V213): every seeded / hand-typed receipt is MANUAL.
-    .map((r) => ({ source: 'MANUAL', customerName: null, ...r }))
+    .map(mockReceiptDto)
     .sort((a, b) => new Date(a.receivedAt) - new Date(b.receivedAt) || a.receiptId - b.receiptId);
 }
 
@@ -11443,13 +11489,29 @@ function mockSalesDocumentRows(rows, { from, to, q }, dateKey, numberKey) {
     .slice(0, 500);
 }
 
+// PaymentSlipService#resolveAi: the slip's own copy; a typed address also fills an empty customer record.
+function mockSlipKind({ moneyKind, aiCustomerId, aiCustomerSource, aiAddress, aiBranch, addressFile }, current = null) {
+  if (!['DEPOSIT', 'BALANCE'].includes(moneyKind)) fail('เลือกประเภทการรับเงินก่อน', 400);
+  if (moneyKind === 'BALANCE') return { moneyKind, ai: null };
+  const c = mockCustomers.find((x) => x.id === Number(aiCustomerId));
+  if (!c) fail('เลือกลูกค้าที่จะออก AI', 400);
+  const same = current?.customerId === c.id;
+  if (!c.address && !aiAddress && !addressFile && !(same && current.addressAttachmentId != null)) fail('ลูกค้านี้ยังไม่มีที่อยู่ พิมพ์ที่อยู่หรือแนบไฟล์ที่อยู่', 400);
+  if (!c.address && aiAddress) Object.assign(c, { address: aiAddress, branch: aiBranch || 'สำนักงานใหญ่' });
+  return { moneyKind, ai: {
+    customerId: c.id, source: aiCustomerSource, name: c.name, taxId: c.taxId || null, branch: c.taxId || c.branch !== 'สำนักงานใหญ่' ? c.branch : null,
+    address: c.address || null, addressAttachmentId: addressFile ? 1 : same && !aiAddress ? current.addressAttachmentId : null,
+    addressFileName: addressFile?.name ?? (same && !aiAddress ? current.addressFileName : null), addressMimeType: addressFile?.type ?? null,
+  } };
+}
+
 function mockPushSlip(ticket, user, { amount, transferDate, note, fileName, mimeType, sourceInvoiceNumber = null }) {
   const slip = {
     id: mockSlips.length + 1, ticketId: ticket.id, ticketCode: ticket.code, customerName: ticket.customerName ?? null,
     projectName: ticket.projectName ?? null, amount, transferDate, note: note || null, status: 'PENDING',
     submittedById: user.employeeId ?? user.id, submittedByName: user.name ?? null, submittedAt: new Date().toISOString(),
     returnReason: null, receiptId: null, attachmentId: 0, fileName, mimeType,
-    sourceInvoiceNumber, submittedAmount: null, receiptAmount: null, edits: [],
+    sourceInvoiceNumber, submittedAmount: null, receiptAmount: null, edits: [], moneyKind: sourceInvoiceNumber ? 'BALANCE' : null, ai: null,
   };
   mockSlips.push(slip);
   return slip;
@@ -11580,6 +11642,45 @@ function mockFinanceDocumentNames(ticket, quotation) {
   return names;
 }
 
+// Mirrors PaymentReversalService (the blockers the mock can see): a reversed receipt moves aside, so every sum skips it.
+const mockReceiptRow = (r) => ({
+  id: r.receiptId, kind: r.kind, amount: r.amount, currency: r.currency ?? 'THB', receivedAt: r.receivedAt,
+  receiptRef: r.receiptRef ?? null, note: r.note ?? null, depositNoticeId: r.depositNoticeId ?? null,
+  recordedByName: r.recordedByName ?? null, source: r.source ?? 'MANUAL', splitFromReceiptId: r.splitFromReceiptId ?? null,
+  fromSlip: mockSlips.some((s) => s.receiptId === r.receiptId),
+  reversedAt: r.reversedAt ?? null, reversedByName: r.reversedByName ?? null,
+  reversalReason: r.reversalReason ?? null, reversalNote: r.reversalNote ?? null,
+});
+
+function mockReversalPlan(id, receiptId) {
+  const user = hasMoneyRecorder();
+  const ticket = findTicketRaw(Number(id));
+  requireMockMoneyScope(user, ticket);
+  const receipt = receiptsForTicket(ticket.id).find((r) => r.receiptId === Number(receiptId));
+  if (!receipt) fail('รายการนี้ถูกยกเลิกไปแล้ว กรุณาโหลดใหม่', 409);
+  const payable = mockPayableInclVat(ticket);
+  const paidBefore = sumPaid(ticket.id);
+  const paidAfter = moneyValue(paidBefore - Number(receipt.amount));
+  const before = ticket.paymentStatus ?? null;
+  let after = before;
+  if (['FULLY_PAID', 'DEPOSIT_PAID', 'AWAITING_FINAL_PAYMENT'].includes(before) && paidAfter < payable) {
+    if (paidAfter <= 0) after = 'CUSTOMER_CONFIRMED';
+    else if (before === 'FULLY_PAID') after = 'DEPOSIT_PAID';
+  }
+  const blockers = [];
+  const block = (code, title, detail) => blockers.push({ code, title, detail, link: null, linkLabel: null });
+  if (receipt.source === 'TAX_INVOICE') block('TAX_INVOICE', 'ใบกำกับภาษีของรอบส่งของ', 'เงินรายการนี้มาจากใบกำกับภาษี ถ้ายังไม่ส่งของ ยกเลิกใบกำกับที่รอบส่งของแทน ถ้าส่งของแล้ว ให้ฝ่ายบัญชีปรับยอด');
+  if (ticket.closeConfirmedAt) block('CLOSE_CONFIRMED', 'การยืนยันปิดงาน', 'ยืนยันแล้ว · ฝ่ายบัญชีหรือ CEO ถอนการยืนยันก่อน');
+  if (hasRecordedCommission(ticket)) block('COMMISSION', 'ค่าคอมมิชชัน', 'ต้องตีกลับหรือเรียกคืนก่อน');
+  const preview = {
+    receiptId: receipt.receiptId, kind: receipt.kind, amount: receipt.amount, paidBefore, paidAfter,
+    outstandingBefore: moneyValue(Math.max(payable - paidBefore, 0)), outstandingAfter: moneyValue(Math.max(payable - paidAfter, 0)),
+    paymentStatusBefore: before, paymentStatusAfter: after,
+    slipReturns: mockSlips.some((s) => s.receiptId === receipt.receiptId && s.status === 'CONFIRMED'), blockers,
+  };
+  return { user, ticket, receipt, preview };
+}
+
 // The finance view of one deal -- an explicit allowlist (no pricing requests, costs, tracking, events).
 function buildFinanceDeal(raw, user, { readOnly = false } = {}) {
   const ticket = structuredClone(raw);
@@ -11630,12 +11731,9 @@ function buildFinanceDeal(raw, user, { readOnly = false } = {}) {
       paymentDueCreditDays: s.paymentDueCreditDays ?? null, overdue: s.overdue,
       closeConfirmedAt: s.closeConfirmedAt, invoiceOnFile: s.invoiceOnFile,
       commissionRecorded: hasRecordedCommission(ticket),
-      payments: receiptsForTicket(ticket.id).map((r) => ({
-        id: r.receiptId, kind: r.kind, amount: r.amount, currency: r.currency ?? 'THB', receivedAt: r.receivedAt,
-        receiptRef: r.receiptRef ?? null, note: r.note ?? null, depositNoticeId: r.depositNoticeId ?? null,
-        recordedByName: r.recordedByName ?? null, source: r.source ?? 'MANUAL',
-        splitFromReceiptId: r.splitFromReceiptId ?? null,
-      })),
+      payments: receiptsForTicket(ticket.id).map(mockReceiptRow),
+      reversedPayments: (db.reversedPaymentReceipts ?? []).filter((r) => r.ticketId === ticket.id).map(mockReceiptRow),
+      canReversePayments: !readOnly && isMockMoneyRecorder(user),
     },
     documents: {
       acceptedQuotation: quotation && {
@@ -13247,7 +13345,7 @@ export const api = {
         list = list.filter((t) => [t.code, t.title, t.customerName, t.importedQuotationNo, mockProjects.find((p) => p.id === t.projectId)?.name,
           ...(t.quotations ?? []).map((x) => x.number),
           ...mockDepositNotices.filter((n) => n.ticketId === t.id).flatMap((n) => [n.docNumber, n.aiNumber]),
-          ...db.paymentReceipts.filter((r) => r.ticketId === t.id).map((r) => r.receiptRef)].some(hit));
+          ...db.paymentReceipts.filter((r) => r.ticketId === t.id).flatMap((r) => [r.receiptRef, r.aiNumber])].some(hit));
       }
       // Step 9 addition: additive filter on the deal pipeline stage (e.g. CLOSED_PAID) — mirrors TicketController's
       // new `salesStage` query param, used by the commission "Linked Deal" picker.
@@ -13426,6 +13524,7 @@ export const api = {
       const otherJobs = mockSaveNoticeAi('REMAINING', doc, body);
       return delay({ remainingInvoice: structuredClone(doc), otherJobs });
     },
+    async saveReceiptAi(receiptId, body) { return delay(structuredClone(mockSaveReceiptAi(receiptId, body))); },
     async setReceiptExpressDone(receiptId) { return delay(structuredClone(mockSetExpressDone(receiptId, true))); },
     async clearReceiptExpressDone(receiptId) { return delay(structuredClone(mockSetExpressDone(receiptId, false))); },
 
@@ -20057,13 +20156,36 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       requireSession();
       return delay({ receipts: [] });
     },
-    async submit({ ticketId, file, amount, transferDate, note, invoiceNumber }) {
+    // PaymentSlipService#aiCustomers: the job's names (InvoiceNameChoices) plus the last sent-back slip's customer.
+    async aiCustomers(ticketId) {
+      const user = requireSession();
+      const ticket = findTicketRaw(Number(ticketId));
+      const names = mockInvoiceNameChoices({ id: -1, ticketId: ticket.id, quotationId: null }, ticket);
+      const back = [...mockSlips].reverse().find((s) => s.ticketId === ticket.id && s.status === 'RETURNED' && s.moneyKind);
+      if (back?.ai && !names.some((c) => c.customerId === back.ai.customerId)) names.push({ customerId: back.ai.customerId, source: back.ai.source });
+      const choices = names.map(({ customerId, source }) => {
+        const c = mockCustomers.find((x) => x.id === customerId);
+        return { customerId, source, name: c?.name, taxId: c?.taxId || null, branch: c?.taxId ? c.branch : null, address: c?.address || null };
+      });
+      return delay({ choices, returned: back ? { moneyKind: back.moneyKind, customerId: back.ai?.customerId ?? null, source: back.ai?.source ?? null } : null,
+        canSearch: ['sales', 'sales_manager'].includes(user.role) });
+    },
+    async changeKind(id, kind) {
+      requireSession();
+      const slip = mockSlips.find((s) => s.id === Number(id));
+      if (!slip) fail('ไม่พบสลิป', 404);
+      Object.assign(slip, mockSlipKind(kind, slip.ai));
+      return delay({ slip: mockSlipView(slip) });
+    },
+    addressFileUrl: (id, inline = false) => `/api/payment-slips/${id}/address-file${inline ? '?inline=true' : ''}`,
+    async submit({ ticketId, file, amount, transferDate, note, invoiceNumber, ...kind }) {
       const user = requireSession();
       const ticket = findTicketRaw(Number(ticketId));
       const invoice = (invoiceNumber ?? '').trim();
       // PaymentSlipService#submit: an invoice number must be a live invoice of this deal
       if (invoice && !mockDeliveryRequests.some((r) => r.ticketId === ticket.id && r.invoice?.number === invoice)) fail('ไม่พบใบกำกับภาษีนี้ในงาน', 400);
       const slip = mockPushSlip(ticket, user, { amount: Number(amount), transferDate, note, fileName: file?.name ?? 'slip.jpg', mimeType: file?.type ?? 'image/jpeg', sourceInvoiceNumber: invoice || null });
+      Object.assign(slip, mockSlipKind(invoice ? { moneyKind: 'BALANCE' } : kind));
       return delay({ slip: mockSlipView(slip) });
     },
     fileUrl: (id, inline = false) => `/api/payment-slips/${id}/file${inline ? '?inline=true' : ''}`,
@@ -20137,27 +20259,23 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       };
       const receipts = (db.paymentReceipts ?? []).filter((r) => ['DEPOSIT', 'BALANCE'].includes(r.kind) && (r.currency ?? 'THB') === 'THB').map((r) => {
         // RECEIPT_SELECT: DEPOSIT takes the deal's ISSUED notice, BALANCE the paid round's IV and that round's ISSUED remaining invoice.
-        const round = r.kind === 'BALANCE' ? mockDeliveryRequests.find((d) => d.invoice?.receiptId === r.receiptId
-          || mockSlips.some((s) => s.receiptId === r.receiptId && s.status === 'CONFIRMED' && s.ticketId === d.ticketId && s.sourceInvoiceNumber === d.invoice?.number)) : null;
-        const notice = r.kind === 'DEPOSIT'
-          ? [...mockDepositNotices].filter((d) => d.ticketId === r.ticketId && d.status === 'ISSUED')
-            .sort((a, b) => (b.id === r.depositNoticeId) - (a.id === r.depositNoticeId) || (b.version ?? 0) - (a.version ?? 0) || b.id - a.id)[0]
-          : [...mockRemainingInvoices].reverse().find((d) => d.ticketId === r.ticketId && d.status === 'ISSUED' && (d.deliveryRequestId ?? null) === (round?.id ?? null));
-        const iv = round?.invoice?.number ? round.invoice : null;
-        const ai = notice?.aiNumber ?? null;
+        const { iv, notice } = mockReceiptCover(r);
+        // the payment's own number counts only when no notice number does (spec 0037)
+        const held = notice?.aiNumber ? notice : r;
+        const ai = held.aiNumber ?? null;
         const number = iv ? iv.number : ai;
         const governing = number ? null : mockGoverningQuotationForDepositNotice(r.ticketId);
         // RECEIPT_SELECT outside_deposit: a deposit with no notice on a job whose deposit was taken before the portal.
-        const outsidePortal = r.kind === 'DEPOSIT' && !notice && mockDepositTakenOutside(ticketOf(r.ticketId));
+        const outsidePortal = r.kind === 'DEPOSIT' && !notice && !r.aiNumber && mockDepositTakenOutside(ticketOf(r.ticketId));
         return line(r.ticketId, {
           rowType: 'RECEIPT', outsidePortal, status: number || r.expressDoneAt || outsidePortal ? 'COMPLETE' : 'AWAITING_NUMBER', docType: iv ? 'IV' : ai ? 'AI' : 'QT',
           docNumber: number ?? governing?.quotation.number ?? null, quotationId: governing?.quotation.id ?? null, quotationLegacy: governing ? governing.legacy : null,
           fileId: iv?.attachmentId ?? null, receiptKind: r.kind, amount: r.amount,
           date: String(r.receivedAt).slice(0, 10), receivedAt: r.receivedAt, receiptId: r.receiptId, docCode: r.receiptRef ?? null,
           expressDoneAt: r.expressDoneAt ?? null, expressDoneByName: r.expressDoneByName ?? null,
-          docDate: iv ? (iv.date ?? null) : (ai ? (notice.aiDate ?? null) : null),
-          noticeKind: notice ? (r.kind === 'DEPOSIT' ? 'deposit' : 'remaining') : null, noticeId: notice?.id ?? null,
-          aiNumber: ai, aiDate: notice?.aiDate ?? null, aiAttachmentId: notice?.aiAttachmentId ?? null,
+          docDate: iv ? (iv.date ?? null) : (ai ? (held.aiDate ?? null) : null),
+          noticeKind: !iv && !notice?.aiNumber && (r.aiNumber || !notice) ? 'receipt' : notice ? (r.kind === 'DEPOSIT' ? 'deposit' : 'remaining') : null,
+          noticeId: notice?.id ?? null, aiNumber: ai, aiDate: held.aiDate ?? null, aiAttachmentId: held.aiAttachmentId ?? null,
         });
       });
       const unpaid = (await api.salesDocuments.taxInvoices({})).rows.filter((r) => r.moneyState !== 'PAID').map((r) => {
@@ -20210,6 +20328,30 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
     async getDeal(id) {
       const { user, raw, readOnly } = requireMockFinanceRead(id);
       return delay({ deal: buildFinanceDeal(raw, user, { readOnly }) });
+    },
+
+    async reversalPreview(id, receiptId) {
+      return delay({ preview: mockReversalPlan(id, receiptId).preview });
+    },
+
+    async reversePayment(id, receiptId, payload = {}) {
+      const { user, ticket, receipt, preview } = mockReversalPlan(id, receiptId);
+      if (!['RECORDED_WRONG_JOB', 'WRONG_AMOUNT', 'MONEY_NOT_RECEIVED', 'OTHER'].includes(payload.reason)) {
+        fail('ต้องเลือกเหตุผลที่ยกเลิกการรับเงิน', 400);
+      }
+      if (preview.blockers.length) fail(`ยังยกเลิกไม่ได้: ${preview.blockers[0].title}`, 409);
+      db.paymentReceipts.splice(db.paymentReceipts.indexOf(receipt), 1);
+      db.reversedPaymentReceipts = db.reversedPaymentReceipts ?? [];
+      db.reversedPaymentReceipts.push({
+        ...receipt, reversedAt: new Date().toISOString(), reversedByName: user.name,
+        reversalReason: payload.reason, reversalNote: payload.note ?? null,
+      });
+      mockSlips.filter((s) => s.receiptId === receipt.receiptId && s.status === 'CONFIRMED')
+        .forEach((s) => Object.assign(s, { status: 'PENDING', receiptId: null, confirmedAt: null, confirmedByName: null }));
+      ticket.paymentStatus = preview.paymentStatusAfter;
+      if (ticket.salesStage === 'CLOSED_PAID' && preview.outstandingAfter > 0) ticket.salesStage = 'DELIVERED';
+      pushEvent(ticket, user, 'PAYMENT_REVERSED', ticket.status, ticket.status, payload.reason);
+      return delay({ deal: buildFinanceDeal(ticket, user) });
     },
 
     async addComment(id, payload) {

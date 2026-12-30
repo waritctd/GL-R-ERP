@@ -10,6 +10,17 @@ function withQuery(path, params = {}) {
   return text ? `${path}?${text}` : path;
 }
 
+/** A slip's multipart write (spec 0006 / 0038): every given value is a form field, empty ones are left out. */
+async function sendSlipForm(path, method, fields) {
+  const formData = new FormData();
+  Object.entries(fields).forEach(([key, value]) => {
+    if (value !== undefined && value !== null && value !== '') formData.append(key, value instanceof Blob ? value : String(value));
+  });
+  const res = await apiFetch(path, { method, credentials: 'include', headers: csrfHeaders(method), body: formData });
+  if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(err.message || 'อัปโหลดไม่สำเร็จ'); }
+  return res.json();
+}
+
 // A payslip or salary certificate PDF. The server says why it refused (no signer set up, no English name,
 // period not processed), and the employee needs to read that.
 async function fetchSalaryDocument(path) {
@@ -410,6 +421,8 @@ export const api = {
     // -> { depositNotice | remainingInvoice, otherJobs: [{ ticketId, displayCode }] } (the same number on other jobs: a warning, not a block).
     saveDepositNoticeAi: (id, body) => apiRequest(API_ROUTES.depositNotices.ai(id), { method: 'PUT', body }),
     saveRemainingInvoiceAi: (id, body) => apiRequest(API_ROUTES.storedRemainingInvoices.ai(id), { method: 'PUT', body }),
+    // Spec 0037: the same on a payment with no notice -> { paymentReceipt, otherJobs }.
+    saveReceiptAi: (receiptId, body) => apiRequest(API_ROUTES.tickets.receiptAi(receiptId), { method: 'PUT', body }),
     // S9: "ทำใน Express แล้ว" tick on a received payment -> the updated receipt.
     setReceiptExpressDone: (receiptId) => apiRequest(API_ROUTES.tickets.receiptExpressDone(receiptId), { method: 'POST' }),
     clearReceiptExpressDone: (receiptId) => apiRequest(API_ROUTES.tickets.receiptExpressDone(receiptId), { method: 'DELETE' }),
@@ -1062,20 +1075,12 @@ export const api = {
     },
     openDeals: (q) => apiRequest(q ? `${API_ROUTES.paymentSlips.openDeals}?q=${encodeURIComponent(q)}` : API_ROUTES.paymentSlips.openDeals),
     missing: () => apiRequest(API_ROUTES.paymentSlips.missing),
-    submit: async ({ ticketId, file, amount, transferDate, note, invoiceNumber }) => {
-      const formData = new FormData();
-      formData.append('ticketId', String(ticketId));
-      formData.append('file', file);
-      formData.append('amount', String(amount));
-      formData.append('transferDate', transferDate);
-      if (note) formData.append('note', note);
-      if (invoiceNumber) formData.append('invoiceNumber', invoiceNumber);
-      const res = await apiFetch(API_ROUTES.paymentSlips.list, {
-        method: 'POST', credentials: 'include', headers: csrfHeaders('POST'), body: formData,
-      });
-      if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(err.message || 'อัปโหลดไม่สำเร็จ'); }
-      return res.json();
-    },
+    // submit and changeKind carry spec 0038's type and AI customer; multipart, so both bypass apiRequest.
+    submit: ({ ticketId, file, amount, transferDate, note, invoiceNumber, ...kind }) =>
+      sendSlipForm(API_ROUTES.paymentSlips.list, 'POST', { ticketId, file, amount, transferDate, note, invoiceNumber, ...kind }),
+    changeKind: (id, kind) => sendSlipForm(API_ROUTES.paymentSlips.action(id, 'kind'), 'PUT', kind),
+    aiCustomers: (ticketId) => apiRequest(API_ROUTES.paymentSlips.aiCustomers(ticketId)),
+    addressFileUrl: (id, inline = false) => `${API_ROUTES.paymentSlips.addressFile(id)}${inline ? '?inline=true' : ''}`,
     fileUrl: (id, inline = false) => `${API_ROUTES.paymentSlips.file(id)}${inline ? '?inline=true' : ''}`,
     sendBack: (id, reason) => apiRequest(API_ROUTES.paymentSlips.action(id, 'return'), { method: 'POST', body: { reason } }),
     withdraw: (id) => apiRequest(API_ROUTES.paymentSlips.action(id, 'withdraw'), { method: 'POST' }),
@@ -1105,6 +1110,9 @@ export const api = {
   },
   finance: {
     getDeal: (id) => apiRequest(API_ROUTES.finance.deal(id)),
+    reversalPreview: (id, receiptId) => apiRequest(API_ROUTES.finance.action(id, `payments/${receiptId}/reversal`)),
+    reversePayment: (id, receiptId, body) =>
+      apiRequest(API_ROUTES.finance.action(id, `payments/${receiptId}/reverse`), { method: 'POST', body }),
     addComment: (id, payload) => apiRequest(API_ROUTES.finance.action(id, 'comments'), { method: 'POST', body: payload }),
     // { confirmPossibleDuplicate: true } re-sends after the 409 POSSIBLE_DUPLICATE warning (a matching Express receipt
     // is already on the deal, review H1); it travels as a query parameter.

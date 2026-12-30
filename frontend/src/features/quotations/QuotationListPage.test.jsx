@@ -20,11 +20,12 @@ vi.mock('../../api/index.js', async (importOriginal) => {
       },
       depositNotices: { listAll: vi.fn(), counts: vi.fn() },
       storedRemainingInvoices: { listAll: vi.fn(), counts: vi.fn() },
-      paymentSlips: { list: vi.fn() },
+      paymentSlips: { list: vi.fn(), fileUrl: (id) => `/api/payment-slips/${id}/file` },
       deliveryTrips: { home: vi.fn(async () => ({ toCheck: [], toInvoice: [], waiting: [], pickups: [] })) },
       pricingRequests: { downloadCustomerQuotationPdf: vi.fn() },
       salesDocuments: { taxInvoices: vi.fn(), money: vi.fn() },
       attachments: { fileUrl: (id) => `/api/attachments/${id}/file` },
+      tickets: { saveReceiptAi: vi.fn(async () => ({ otherJobs: [] })) },
     },
   };
 });
@@ -351,7 +352,7 @@ describe('QuotationListPage — เอกสารขาย document tabs', () =
     expect(screen.getByTestId('location-search').textContent).toBe('?view=finance');
     await waitFor(() => expect(screen.getByTestId('fin-slips').textContent).toBe('สลิปรอยืนยัน2'));
     expect(screen.getByTestId('fin-delivery').getAttribute('href')).toMatch(/\?leg=out$/); // Sales Support also reads ส่งของออก
-    expect(screen.getByText('PR-2026-9001 · ส่งกลับ: ยอดในสลิปไม่ตรง')).not.toBeNull();
+    expect(screen.getByText('เหตุผล: ยอดในสลิปไม่ตรง')).not.toBeNull();
     expect(screen.getAllByRole('button', { name: 'แนบสลิปใหม่' })).toHaveLength(1); // only the sent-back row
     expect(screen.queryByTestId('record-money')).toBeNull(); // Sales Support records money only with the invoice grant
     await waitFor(() => expect(screen.getByTestId('fin-invoices').textContent).toBe('ใบกำกับภาษี2'));
@@ -430,6 +431,15 @@ describe('QuotationListPage — เอกสารขาย document tabs', () =
     api.salesDocuments.money.mockResolvedValue({ rows: moneyRows.slice(0, 2), counts: { ...counts, all: 700 } });
     fireEvent.click(screen.getByTestId('money-chip-all'));
     await waitFor(() => expect(screen.getByTestId('money-capped').textContent).toContain('700'));
+    // spec 0037: a payment with no notice records the number on the payment itself
+    api.salesDocuments.money.mockResolvedValue({ rows: [line({ status: 'AWAITING_NUMBER', docNumber: 'QD69-0010', ticketId: 99, ticketCode: 'PR-2026-9009', customerName: 'ร้านตัวอย่าง ข', amount: 10700, date: '2026-12-30', receivedAt: '2026-12-30T03:40:00Z', receiptId: 41, noticeKind: 'receipt' })], counts });
+    fireEvent.click(screen.getByTestId('money-chip-AWAITING_MONEY'));
+    expect(await screen.findByText('QD69-0010')).not.toBeNull();
+    expect(screen.getByText('ไม่มีใบแจ้งยอด')).not.toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'บันทึกเลข AI / IV' }));
+    fireEvent.change(screen.getByLabelText('เลขที่เอกสารจาก Express'), { target: { value: 'AI2699032' } });
+    fireEvent.click(screen.getByRole('button', { name: 'บันทึก' }));
+    await waitFor(() => expect(api.tickets.saveReceiptAi).toHaveBeenCalledWith(41, expect.objectContaining({ aiNumber: 'AI2699032' })));
     cleanup();
 
     // A grant holder who may record money: a button on each waiting slip and one in the header, both to the finance page

@@ -27,9 +27,12 @@ import { MilestoneSections, money, vatCaption } from './FinanceMilestoneSections
 import { ExpressDocuments } from './ExpressDocuments.jsx';
 import { round2 } from '../quotations/quotationMeta.js';
 import { orderActions, pickPrimaryAction, recordPaymentForShortSlips } from './financeDealActions.js';
-import { PhoneDealHero, PhoneMoneyBand, PhonePayments, PhoneSteps } from './FinanceDealPhone.jsx';
+import { PhoneDealHero, PhoneMoneyBand, PhoneSteps } from './FinanceDealPhone.jsx';
+import { ReceiptsPanel } from './ReceiptsPanel.jsx';
+import { ReversePaymentModal } from './ReversePaymentModal.jsx';
 import { hasNoDeposit } from './moneyMilestone.js';
 import { paymentPrefill } from './paymentPrefill.js';
+import { hasPaymentStatusWords, paymentStatusWords } from './paymentReversal.js';
 import { paymentDueBasisText } from './paymentDueText.js';
 import { CreditNotes } from '../creditNotes/CreditNotes.jsx';
 import { SlipPicker, TicketSlips, useSlips } from '../paymentSlips/PaymentSlips.jsx';
@@ -108,8 +111,13 @@ function OpenSlipOnce({ ticketId, slipId, actions, outstanding, onOpen }) {
     if (done.current || slips.isLoading) return;
     done.current = true;
     const slip = (slips.data ?? []).find((s) => String(s.id) === slipId);
-    const action = (slip && recordPaymentForShortSlips(actions, [slip], outstanding))
-      ?? ['DEPOSIT_PAID', 'FINAL_PAYMENT', 'RECORD_PAYMENT'].map((k) => actions.find((a) => a.action === k)).find(Boolean);
+    const first = (list, ...names) => names.map((k) => list.find((a) => a.action === k)).find(Boolean);
+    // Spec 0038 AC-7: the slip's own type leads when the job offers it; an older slip behaves as before.
+    const goods = actions.filter((a) => a.action !== 'DEPOSIT_PAID');
+    const byKind = slip?.moneyKind === 'DEPOSIT' ? first(actions, 'DEPOSIT_PAID')
+      : slip?.moneyKind === 'BALANCE' ? recordPaymentForShortSlips(goods, [slip], outstanding) ?? first(goods, 'FINAL_PAYMENT', 'RECORD_PAYMENT') : null;
+    const action = byKind ?? (slip && recordPaymentForShortSlips(actions, [slip], outstanding))
+      ?? first(actions, 'DEPOSIT_PAID', 'FINAL_PAYMENT', 'RECORD_PAYMENT');
     if (slip && action) onOpen(slip, action);
     setSearch((prev) => { const next = new URLSearchParams(prev); next.delete('slip'); return next; }, { replace: true });
   });
@@ -153,6 +161,12 @@ function MoneyBand({ deal }) {
           <span className="text-sm font-bold text-text-secondary">รับแล้ว</span>
           <span className="text-right text-md font-bold tabular-nums text-text [overflow-wrap:anywhere]">{money(m.amountPaid)}</span>
         </div>
+        {hasPaymentStatusWords(m.paymentStatus) ? (
+          <div className={row}>
+            <span className="text-sm font-bold text-text-secondary">สถานะเงิน</span>
+            <span className="text-right text-md font-bold text-text">{paymentStatusWords(m.paymentStatus)}</span>
+          </div>
+        ) : null}
       </div>
       {caption || dueText || m.overdue || m.closeConfirmedAt ? (
         <p className="m-0 grid gap-1 rounded-md bg-surface-muted px-3 py-2.5 text-sm text-text-muted">
@@ -302,6 +316,7 @@ export function FinanceDealPage({ user, showToast }) {
   // (409 POSSIBLE_DUPLICATE). Holds { call, expressDocNo } until account answers.
   const [possibleDuplicate, setPossibleDuplicate] = useState(null);
   const [downloadError, setDownloadError] = useState('');
+  const [reversing, setReversing] = useState(null); // the receipt whose ยกเลิกการรับเงิน dialog is open
   const [invoiceForm, setInvoiceForm] = useState(null); // RECORD_INVOICE form state while it is open
   const [invoiceFileKey, setInvoiceFileKey] = useState(0);
 
@@ -696,6 +711,19 @@ export function FinanceDealPage({ user, showToast }) {
       ) : null}
       {/* Rendered AFTER the payment modal on purpose: both are fixed z-50 overlays, so the later one paints on top. Before
           the warning sat above this modal in the source, which hid it (and its บันทึกต่อ button) behind the form. */}
+      {reversing ? (
+        <ReversePaymentModal
+          deal={deal}
+          receipt={reversing}
+          user={user}
+          onClose={() => setReversing(null)}
+          onDone={(updated) => {
+            applyDeal(updated);
+            setReversing(null);
+            showToast?.('success', 'ยกเลิกการรับเงินแล้ว');
+          }}
+        />
+      ) : null}
       {possibleDuplicate ? (
         <ConfirmDialog
           open
@@ -787,7 +815,8 @@ export function FinanceDealPage({ user, showToast }) {
   const slipBlock = <TicketSlips ticketId={deal.id} ticketCode={deal.code} user={user} amountDue={deal.money.amountOutstanding} receipts={deal.money.payments} />;
   const creditBlock = <CreditNotes key={deal.id} ticketId={deal.id} user={user} />;
   const express = <ExpressDocuments deal={deal} onError={setDownloadError} />;
-  const extras = <>{switcher}{invoiceBlock}{slipBlock}{creditBlock}{express}{rounds}</>;
+  const receipts = <ReceiptsPanel money={deal.money} onReverse={deal.money.canReversePayments ? setReversing : null} />;
+  const extras = <>{switcher}{invoiceBlock}{receipts}{slipBlock}{creditBlock}{express}{rounds}</>;
 
   if (isMobile) {
     return (
@@ -806,7 +835,7 @@ export function FinanceDealPage({ user, showToast }) {
           </PhoneSection>
         ) : null}
         <PhoneSteps deal={deal} waiting={Boolean(primary)} />
-        <PhonePayments deal={deal} />
+        {receipts}
         {slipBlock}
         {creditBlock}
         {express}

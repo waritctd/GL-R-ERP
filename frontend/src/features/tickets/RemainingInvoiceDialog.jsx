@@ -732,7 +732,7 @@ function DraftEditor({ draft, issuedOfSameQuotation, issuedMode = false, onCance
           adjustment={live.adjustment} doc={draft} />
       )}
       <Section title="ลูกค้า">
-        <AddresseeSection idPrefix="remaining-invoice" showToast={showToast}
+        <AddresseeSection idPrefix="remaining-invoice"
           addressee={{
             ...shown.addressee,
             isDefault: names.addresseeReset === true || (draft.addresseeCustomerId == null && names.addresseeCustomerId == null),

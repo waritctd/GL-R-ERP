@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../../api/index.js';
 import { queryKeys } from '../../api/queryKeys.js';
 import { Button } from '../../components/common/Button.jsx';
@@ -8,6 +8,7 @@ import { ThaiDateInput } from '../../components/common/ThaiDateInput.jsx';
 import { bangkokTodayIso, formatThaiDate } from '../../utils/format.js';
 import { invalidateDealDocuments } from '../documentChain/documentChain.js';
 import { holdsAllSalesDocumentsGrant } from './dealOwnership.js';
+import { SlipAiBlock } from '../paymentSlips/MoneyKind.jsx';
 
 // S9 (spec 0015, AC-13 / AC-14): the Express AI number on a notice and the "ทำใน Express แล้ว" tick on a received payment.
 
@@ -33,12 +34,12 @@ export function aiText(notice) {
   return `AI: ${notice.aiNumber}${notice.aiDate ? ` · ${formatThaiDate(notice.aiDate)}` : ''}`;
 }
 
-/** One small secondary line under a notice row: the AI number, the chip, and (for who may act, on an ISSUED notice)
- * the แก้ AI / ใส่เลข AI button. `kind`: 'deposit' | 'remaining'. */
+/** One small secondary line under a notice or payment row: the AI number, the chip, and (for who may act, on an ISSUED notice)
+ * the แก้ AI / ใส่เลข AI button. `kind`: 'deposit' | 'remaining' | 'receipt' (a payment with no notice, spec 0037). */
 export function NoticeAiLine({ kind, notice, ticketId, user, showToast }) {
   const [open, setOpen] = useState(false);
   const text = aiText(notice);
-  const canEdit = notice?.status === 'ISSUED' && canActOnAi(user);
+  const canEdit = (kind === 'receipt' || notice?.status === 'ISSUED') && canActOnAi(user);
   if (!notice || (!text && !canEdit)) return null;
   return (
     <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-text-secondary" data-testid={`notice-ai-${kind}`}>
@@ -56,8 +57,16 @@ export function NoticeAiLine({ kind, notice, ticketId, user, showToast }) {
 }
 
 /** The record sheet. {@code title}/{@code fieldLabel} default to the deal page's wording; {@code onSaved} lets a list outside the deal page refresh. */
-export function NoticeAiDialog({ kind, notice, ticketId, showToast, onClose, onSaved, title = 'เลข AI จาก Express', fieldLabel = 'เลข AI' }) {
+export function NoticeAiDialog({ kind, notice, ticketId, receiptId = null, showToast, onClose, onSaved, title = 'เลข AI จาก Express', fieldLabel = 'เลข AI' }) {
   const queryClient = useQueryClient();
+  // Spec 0038 AC-6: the name and address the sender gave on the slip this payment was confirmed from.
+  const slips = useQuery({
+    enabled: receiptId != null,
+    queryKey: queryKeys.paymentSlips({ ticketId, status: 'CONFIRMED' }),
+    queryFn: () => api.paymentSlips.list({ ticketId, status: 'CONFIRMED' }).then((r) => r.slips ?? []),
+    retry: false,
+  });
+  const slip = slips.data?.find((s) => s.receiptId === receiptId && s.moneyKind === 'DEPOSIT');
   const [aiNumber, setAiNumber] = useState(notice.aiNumber ?? '');
   const [aiDate, setAiDate] = useState(notice.aiDate ?? bangkokTodayIso());
   const [otherJobs, setOtherJobs] = useState([]);
@@ -72,6 +81,7 @@ export function NoticeAiDialog({ kind, notice, ticketId, showToast, onClose, onS
         setFile(null);
         next = { ...body, attachmentId: attachment.id };
       }
+      if (kind === 'receipt') return api.tickets.saveReceiptAi(notice.id, next);
       return kind === 'deposit' ? api.tickets.saveDepositNoticeAi(notice.id, next) : api.tickets.saveRemainingInvoiceAi(notice.id, next);
     },
     onSuccess: (res, body) => {
@@ -79,6 +89,7 @@ export function NoticeAiDialog({ kind, notice, ticketId, showToast, onClose, onS
       onSaved?.();
       queryClient.invalidateQueries({ queryKey: queryKeys.ticketPath(ticketId) });
       queryClient.invalidateQueries({ queryKey: queryKeys.ticketAttachments(ticketId) });
+      queryClient.invalidateQueries({ queryKey: queryKeys.ticketPayments(ticketId) });
       const others = res.otherJobs ?? [];
       if (!body.aiNumber || others.length === 0) {
         showToast?.('success', body.aiNumber ? 'บันทึกเลข AI แล้ว' : 'ล้างเลข AI แล้ว');
@@ -108,6 +119,7 @@ export function NoticeAiDialog({ kind, notice, ticketId, showToast, onClose, onS
         </p>
       ) : (
         <div className="flex flex-col gap-3">
+          {slip ? <SlipAiBlock slip={slip} /> : null}
           <label className="flex flex-col gap-1 text-sm font-bold text-text">
             {fieldLabel}
             <input type="text" maxLength={60} value={aiNumber} onChange={(e) => setAiNumber(e.target.value)} />
@@ -129,6 +141,21 @@ export function NoticeAiDialog({ kind, notice, ticketId, showToast, onClose, onS
         </div>
       )}
     </Modal>
+  );
+}
+
+/** A payment row's Express controls: its own AI number (spec 0037; hidden when a tax invoice or a numbered notice covers it)
+ * beside the tick. */
+export function ReceiptExpress({ receipt, ticketId, user, showToast }) {
+  const own = !receipt.aiSuperseded && (receipt.aiNumber || receipt.aiOpen);
+  return (
+    <div className={own && receipt.aiNumber ? 'flex flex-col gap-1' : 'flex flex-wrap items-center gap-x-3 gap-y-1'}>
+      {own ? (
+        <NoticeAiLine kind="receipt" ticketId={ticketId} user={user} showToast={showToast}
+          notice={{ id: receipt.receiptId, aiNumber: receipt.aiNumber, aiDate: receipt.aiDate, aiAttachmentId: receipt.aiAttachmentId }} />
+      ) : null}
+      <ExpressDoneTick receipt={receipt} ticketId={ticketId} user={user} showToast={showToast} />
+    </div>
   );
 }
 

@@ -9,7 +9,7 @@ import { differsFrom, PICK_SOURCE_LABELS } from './deliveryRound.js';
 const BADGE = 'self-start rounded-full bg-primary-bg px-2 py-0.5 text-2xs font-bold text-primary';
 
 /** `onPick(customerId, source)`, `onClear()`. */
-export function InvoiceCustomerField({ round, dealName, canSearch, disabled, onPick, onClear, showToast }) {
+export function InvoiceCustomerField({ round, dealName, canSearch, disabled, onPick, onClear }) {
   const picked = round?.invoiceCustomerId != null;
   const details = [
     ['เลขผู้เสียภาษี', round?.taxId],
@@ -67,7 +67,7 @@ export function InvoiceCustomerField({ round, dealName, canSearch, disabled, onP
           {canSearch ? (
             // a fieldset so every control of the chooser waits while a pick is saving
             <fieldset disabled={disabled} className="m-0 min-w-0 border-0 p-0">
-              <CustomerChooser id="invoice-customer" label="หรือค้นหาลูกค้าอื่น" focusSearch={false} placeholder="พิมพ์ชื่อหรือเลขผู้เสียภาษี" showToast={showToast}
+              <CustomerChooser id="invoice-customer" label="หรือค้นหาลูกค้าอื่น" focusSearch={false} placeholder="พิมพ์ชื่อหรือเลขผู้เสียภาษี"
                 onPick={(c) => onPick(c.id, 'LIST')} />
             </fieldset>
           ) : null}

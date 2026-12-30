@@ -99,6 +99,22 @@ class FinanceDealCommissionInvoiceIntegrationTest extends FinanceDealTestBase {
         verify(emailService).send(eq(managerEmployeeId), any(), any(), any(), any(), eq("/commissions?view=pending"));
     }
 
+    /** A live commission on the job keeps its money where it is, and says who can clear it (drawing UP1). */
+    @Test
+    void aSubmittedCommission_refusesReversingThePayment() {
+        long ticketId = closedPaidDeal();
+        insertPayment(ticketId, "BALANCE", new BigDecimal("107000.00"));
+        recordInvoice(ticketId, "INV-FIN-0002");
+        long receiptId = tickets.findReceiptsByTicket(ticketId).get(0).receiptId();
+
+        var blockers = service.reversalPreview(ticketId, receiptId, accountUser).blockers();
+
+        assertThat(blockers).singleElement().satisfies(b -> {
+            assertThat(b.code()).isEqualTo("COMMISSION");
+            assertThat(b.link()).isEqualTo("/commissions");
+        });
+    }
+
     /** CLOSED_PAID (S20, inside account's scope) with an accepted 100,000.00 pre-VAT quotation. */
     private long closedPaidDeal() {
         long ticketId = createTicket(DealStage.CLOSED_PAID);

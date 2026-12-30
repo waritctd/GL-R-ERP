@@ -86,7 +86,12 @@ abstract class FinanceDealTestBase extends AbstractPostgresIntegrationTest {
                 new th.co.glr.hr.audit.AuditLogRepository(jdbc), new ObjectMapper().findAndRegisterModules()),
             new th.co.glr.hr.paymentslip.PaymentSlipRepository(jdbc),
             // the round names of spec 0014 are covered in DeliveryRequestIntegrationTest; no round exists here
-            org.mockito.Mockito.mock(th.co.glr.hr.deliveryrequest.DeliveryRequestService.class));
+            org.mockito.Mockito.mock(th.co.glr.hr.deliveryrequest.DeliveryRequestService.class),
+            new th.co.glr.hr.paymentreversal.PaymentReversalService(
+                new th.co.glr.hr.paymentreversal.PaymentReversalRepository(jdbc), tickets, notifications,
+                new th.co.glr.hr.audit.AuditService(new th.co.glr.hr.audit.AuditLogRepository(jdbc),
+                    new ObjectMapper().findAndRegisterModules())),
+            new th.co.glr.hr.paymentreversal.PaymentReversalRepository(jdbc));
         financeMvc = MockMvcBuilders.standaloneSetup(new FinanceDealController(service, new SessionContext()))
             .setControllerAdvice(new ApiExceptionHandler()).build();
 
@@ -192,7 +197,7 @@ abstract class FinanceDealTestBase extends AbstractPostgresIntegrationTest {
     /** A waiting payment slip (spec 0006): the money routes record only from one. */
     long waitingSlip(long ticketId, String amount) {
         return new th.co.glr.hr.paymentslip.PaymentSlipRepository(jdbc).insert(ticketId,
-            attach(ticketId, "slip.pdf", "PAYMENT_SLIP"), new BigDecimal(amount), LocalDate.of(2026, 1, 5), null, salesRepId, null);
+            attach(ticketId, "slip.pdf", "PAYMENT_SLIP"), new BigDecimal(amount), LocalDate.of(2026, 1, 5), null, salesRepId, null, null, null);
     }
 
     long attach(long ticketId, String fileName, String type) {

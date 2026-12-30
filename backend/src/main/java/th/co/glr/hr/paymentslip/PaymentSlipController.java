@@ -17,13 +17,13 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
 import th.co.glr.hr.auth.SessionContext;
-import th.co.glr.hr.auth.UserPrincipal;
 import th.co.glr.hr.common.ApiException;
 
 @RestController
@@ -64,25 +64,66 @@ public class PaymentSlipController {
                                        @RequestParam BigDecimal amount,
                                        @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate transferDate,
                                        @RequestParam(required = false) String note,
-                                       @RequestParam(required = false) String invoiceNumber, HttpSession session) {
-        return Map.of("slip", service.submit(ticketId, file, amount, transferDate, note, invoiceNumber, sessions.requireUser(session)));
+                                       @RequestParam(required = false) String invoiceNumber,
+                                       @RequestParam(required = false) String moneyKind,
+                                       @RequestParam(required = false) Long aiCustomerId,
+                                       @RequestParam(required = false) String aiCustomerSource,
+                                       @RequestParam(required = false) String aiAddress,
+                                       @RequestParam(required = false) String aiBranch,
+                                       @RequestParam(required = false) MultipartFile addressFile, HttpSession session) {
+        var kind = new PaymentSlipService.Kind(moneyKind, aiCustomerId, aiCustomerSource, aiAddress, aiBranch, addressFile);
+        return Map.of("slip", service.submit(ticketId, file, amount, transferDate, note, invoiceNumber, kind,
+            sessions.requireUser(session)));
+    }
+
+    @GetMapping("/ai-customers")
+    PaymentSlipDto.AiCustomers aiCustomers(@RequestParam long ticketId, HttpSession session) {
+        return service.aiCustomers(ticketId, sessions.requireUser(session));
+    }
+
+    /** Spec 0038 AC-8. Multipart like the submit, because a correction may need an address file. */
+    @PutMapping(value = "/{id}/kind", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    Map<String, PaymentSlipDto> changeKind(@PathVariable long id,
+                                           @RequestParam(required = false) String moneyKind,
+                                           @RequestParam(required = false) Long aiCustomerId,
+                                           @RequestParam(required = false) String aiCustomerSource,
+                                           @RequestParam(required = false) String aiAddress,
+                                           @RequestParam(required = false) String aiBranch,
+                                           @RequestParam(required = false) MultipartFile addressFile, HttpSession session) {
+        var kind = new PaymentSlipService.Kind(moneyKind, aiCustomerId, aiCustomerSource, aiAddress, aiBranch, addressFile);
+        return Map.of("slip", service.changeKind(id, kind, sessions.requireUser(session)));
     }
 
     /** {@code inline} to look at it on screen; the default downloads it, for the Express document set. */
     @GetMapping("/{id}/file")
     ResponseEntity<Resource> file(@PathVariable long id, @RequestParam(defaultValue = "false") boolean inline,
                                   HttpSession session) {
-        UserPrincipal user = sessions.requireUser(session);
-        PaymentSlipDto slip = service.requireReadable(id, user);
-        String path = service.filePath(slip);
+        PaymentSlipDto slip = service.requireReadable(id, sessions.requireUser(session));
+        // The saved name leads with the deal code and transfer date, so a folder of slips sorts into its jobs.
+        String name = slip.ticketCode() + "_" + slip.transferDate() + "_" + slip.fileName();
+        return serve(slip.attachmentId(), slip.mimeType(), name, inline);
+    }
+
+    /** The address file of an AI slip (spec 0038): whoever may read the slip. */
+    @GetMapping("/{id}/address-file")
+    ResponseEntity<Resource> addressFile(@PathVariable long id, @RequestParam(defaultValue = "false") boolean inline,
+                                         HttpSession session) {
+        PaymentSlipDto slip = service.requireReadable(id, sessions.requireUser(session));
+        if (slip.ai() == null || slip.ai().addressAttachmentId() == null) {
+            throw new ApiException(HttpStatus.NOT_FOUND, "ไม่พบไฟล์");
+        }
+        return serve(slip.ai().addressAttachmentId(), slip.ai().addressMimeType(),
+            slip.ticketCode() + "_" + slip.transferDate() + "_" + slip.ai().addressFileName(), inline);
+    }
+
+    private ResponseEntity<Resource> serve(long attachmentId, String mimeType, String name, boolean inline) {
+        String path = service.filePath(attachmentId);
         Resource resource = path == null ? null : new FileSystemResource(path);
         if (resource == null || !resource.exists()) {
             throw new ApiException(HttpStatus.NOT_FOUND, "ไฟล์ถูกลบออกจากเซิร์ฟเวอร์แล้ว");
         }
-        // The saved name leads with the deal code and transfer date, so a folder of slips sorts into its jobs.
-        String name = slip.ticketCode() + "_" + slip.transferDate() + "_" + slip.fileName();
         return ResponseEntity.ok()
-            .contentType(MediaType.parseMediaType(slip.mimeType()))
+            .contentType(MediaType.parseMediaType(mimeType))
             .header("X-Content-Type-Options", "nosniff")
             .header(HttpHeaders.CONTENT_DISPOSITION,
                 (inline ? ContentDisposition.inline() : ContentDisposition.attachment())

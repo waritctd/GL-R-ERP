@@ -67,6 +67,11 @@ public class JobPathRepository {
         // The AI number typed on the deposit notice is step 7 (spec 0015 S9); an Express receipt covers older jobs.
         When ai = first("sales.notice_ai_event x JOIN sales.deposit_notice d ON x.notice_kind = 'DEPOSIT' AND x.notice_id = d.deposit_notice_id",
             "d.ticket_id = :id AND d.status = 'ISSUED' AND x.ai_number = d.ai_number", "x.created_at", "x.actor_id", id);
+        if (ai.at() == null) {
+            // spec 0037: a deposit with no notice holds the number on the payment itself
+            ai = first("sales.notice_ai_event x JOIN sales.payment_receipt p ON x.notice_kind = 'RECEIPT' AND x.notice_id = p.receipt_id",
+                "p.ticket_id = :id AND p.kind = 'DEPOSIT' AND x.ai_number = p.ai_number", "x.created_at", "x.actor_id", id);
+        }
         if (ai.at() != null) {
             dx = ai;
         }

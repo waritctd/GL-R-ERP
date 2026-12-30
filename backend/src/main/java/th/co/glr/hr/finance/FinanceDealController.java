@@ -1,5 +1,6 @@
 package th.co.glr.hr.finance;
 
+import th.co.glr.hr.paymentreversal.PaymentReversalDtos;
 import jakarta.servlet.http.HttpSession;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
@@ -86,6 +87,19 @@ public class FinanceDealController {
                                               HttpSession session) {
         return Map.of("deal", service.recordPayment(id, request, sessions.requireUser(session),
             confirmPossibleDuplicate, request.slipId()));
+    }
+
+    @GetMapping("/{id}/payments/{receiptId}/reversal")
+    Map<String, PaymentReversalDtos.ReversalPreview> reversalPreview(@PathVariable long id, @PathVariable long receiptId,
+                                                             HttpSession session) {
+        return Map.of("preview", service.reversalPreview(id, receiptId, sessions.requireUser(session)));
+    }
+
+    @PostMapping("/{id}/payments/{receiptId}/reverse")
+    Map<String, FinanceDealDto> reversePayment(@PathVariable long id, @PathVariable long receiptId,
+                                               @RequestBody PaymentReversalDtos.ReverseRequest request,
+                                               HttpSession session) {
+        return Map.of("deal", service.reversePayment(id, receiptId, request, sessions.requireUser(session)));
     }
 
     @PostMapping("/{id}/close/confirm")

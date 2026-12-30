@@ -35,6 +35,7 @@ export const queryKeys = {
   paymentSlips: ({ ticketId, status } = {}) => ['payment-slips', 'list', ticketId == null ? '' : Number(ticketId), status ?? ''],
   creditNotes: (ticketId) => ['credit-notes', Number(ticketId)],
   paymentSlipsMissing: () => ['payment-slips', 'missing'],
+  paymentSlipsAiCustomers: (ticketId) => ['payment-slips', 'ai-customers', Number(ticketId)],
   // เอกสารขาย › การเงิน (spec 0015 S8). The slips tab reuses paymentSlips().
   salesDocumentsTaxInvoices: (filters = {}) => ['sales-documents', 'tax-invoices', filters.from ?? '', filters.to ?? '', filters.q ?? ''],
   salesDocumentsMoney: (filters = {}) => ['sales-documents', 'money', filters.from ?? '', filters.to ?? '', filters.q ?? '', filters.docType ?? '', filters.status ?? ''],
@@ -134,6 +135,7 @@ export const queryKeys = {
   // empty/undefined id is left alone (NaN) rather than defaulted, like every other id-keyed
   // entry below that has no "no id yet" caller.
   ticketDetail: (id) => queryKeysTicketDetail(id),
+  paymentReversal: (id, receiptId) => ['finance', 'deal', Number(id), 'reversal', receiptId],
   // The project's orders (root + add-ons) for the order box / switcher; under 'tickets' so a stage or money change refreshes it.
   // A deal's delivery rounds; under 'tickets' so any deal refresh reloads it.
   deliveryTripsHome: () => ['delivery-trips', 'home'],

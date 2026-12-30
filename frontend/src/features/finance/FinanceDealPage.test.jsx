@@ -6,7 +6,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { FinanceDealPage } from './FinanceDealPage.jsx';
 import { makeFinanceDeal, makeTrack } from '../../test/fixtures/financeDeal.js';
 import { api } from '../../api/index.js';
-import { PhonePayments, PhoneSteps } from './FinanceDealPhone.jsx';
+import { PhoneSteps } from './FinanceDealPhone.jsx';
+import { ReceiptsPanel } from './ReceiptsPanel.jsx';
 
 globalThis.React = React;
 
@@ -351,9 +352,9 @@ describe('FinanceDealPage', () => {
       const deal = payDeal({}, { depositPolicy, depositTakenOutsidePortal, payments: kinds.map((kind, i) => receipt(i + 1, kind)) });
       const dialog = await openPaymentDialog(deal);
       expect(within(dialog).getByLabelText('ประเภท').querySelector('option[value="BALANCE"]').textContent).toBe(option);
-      expect(screen.getByText(rowTitle)).not.toBeNull();
+      expect(screen.getAllByText(rowTitle).length).toBeGreaterThan(0);
       cleanup();
-      render(<PhonePayments deal={deal} />);
+      render(<ReceiptsPanel money={deal.money} />);
       expect(screen.getByText(rowTitle)).not.toBeNull();
     });
 

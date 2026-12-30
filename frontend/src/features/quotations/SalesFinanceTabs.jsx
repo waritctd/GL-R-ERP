@@ -6,6 +6,7 @@ import { queryKeys } from '../../api/queryKeys.js';
 import { Button, buttonVariants } from '../../components/common/Button.jsx';
 import { DataTable } from '../../components/common/DataTable.jsx';
 import { Icon } from '../../components/common/Icon.jsx';
+import { EmptyState } from '../../components/common/EmptyState.jsx';
 import { Modal } from '../../components/common/Modal.jsx';
 import { StatusBadge } from '../../components/common/StatusBadge.jsx';
 import { useIsMobile } from '../../hooks/useIsMobile.js';
@@ -13,7 +14,7 @@ import { cn } from '../../utils/cn.js';
 import { downloadBlob, fetchDocumentBlob } from '../../utils/download.js';
 import { formatMoney, formatThaiDate } from '../../utils/format.js';
 import { canRecordMoney, canViewTaxInvoices } from '../../app/permissions.js';
-import { SlipFields, unresolvedReturns, useSlips } from '../paymentSlips/PaymentSlips.jsx';
+import { SlipFields, SlipRow, unresolvedReturns, useSlips } from '../paymentSlips/PaymentSlips.jsx';
 import { DeliveryShortcutTab } from './DeliveryShortcut.jsx';
 import { FIN_TABS } from './finTabs.js';
 import { MoneyList } from './MoneyList.jsx';
@@ -24,7 +25,6 @@ import { dealQuotationRepOptions } from './quotationMeta.js';
 
 export { FIN_TABS };
 
-const GRID_SLIPS = 'grid-cols-[minmax(0,2fr)_minmax(8rem,.8fr)_minmax(7rem,.8fr)_minmax(8rem,.8fr)_minmax(9rem,.9fr)]';
 // With the เงิน column (6 columns) and without it, on the รับเงินแล้ว chip (every row would say the same).
 const GRID_INVOICES = 'grid-cols-[minmax(0,2fr)_minmax(11rem,1fr)_minmax(7rem,.8fr)_minmax(8rem,.8fr)_minmax(10rem,1fr)_minmax(8rem,.8fr)]';
 const GRID_INVOICES_PAID = 'grid-cols-[minmax(0,2fr)_minmax(11rem,1fr)_minmax(7rem,.8fr)_minmax(8rem,.8fr)_minmax(8rem,.8fr)]';
@@ -97,10 +97,6 @@ function ResendSlip({ slip }) {
   );
 }
 
-function slipSub(slip) {
-  return slip.status === 'RETURNED' && slip.returnReason ? `${slip.ticketCode} · ส่งกลับ: ${slip.returnReason}` : slip.ticketCode;
-}
-
 // The finance deal page opens the leading money action with this slip chosen (FinanceDealPage reads ?slip=).
 const recordHref = (slip) => `/finance/deals/${slip.ticketId}?slip=${slip.id}`;
 
@@ -149,35 +145,21 @@ function RecordMoneyButton({ slips, isMobile }) {
   );
 }
 
-function SlipsList({ rows, loading, error, canResend, canRecord }) {
-  const status = (s) => (s.status === 'RETURNED'
-    ? <StatusBadge tone="danger">ส่งสลิปกลับ</StatusBadge> : <StatusBadge tone="warning">สลิปรอยืนยัน</StatusBadge>);
+function SlipsList({ rows, user, loading, error, canResend, canRecord }) {
   const action = (s) => {
     if (s.status === 'RETURNED') return canResend ? <ResendSlip slip={s} /> : null;
     return canRecord ? (
       <Link to={recordHref(s)} className={cn(buttonVariants({ variant: 'primary' }), 'min-h-11')}>บันทึกการรับเงิน</Link>
     ) : null;
   };
-  const columns = [
-    { key: 'customer', header: 'ลูกค้า / งาน', render: (s) => <CustomerCell name={s.customerName} sub={slipSub(s)} subTone={s.status === 'RETURNED' ? 'danger' : undefined} /> },
-    { key: 'amount', header: 'ยอด', align: 'right', render: (s) => money(s.amount) },
-    { key: 'sent', header: 'ส่งเมื่อ', render: (s) => <span className="text-sm">{formatThaiDate(s.submittedAt)}</span> },
-    { key: 'status', header: 'สถานะ', render: status },
-    { key: 'actions', header: '', align: 'right', render: action },
-  ];
+  if (loading) return <p className="m-0 text-sm text-text-muted">กำลังโหลด…</p>;
+  if (error) return <p role="alert" className="m-0 text-sm font-bold text-danger">โหลดสลิปไม่สำเร็จ</p>;
+  if (!rows.length) return <EmptyState icon="fileText" title="ไม่มีสลิปที่รอยืนยัน" />;
+  // Spec 0038 board SL1: the same slip rows as everywhere else, so the type and the AI name are read here too.
   return (
-    <DataTable columns={columns} rows={rows} getRowKey={(s) => s.id} gridClassName={GRID_SLIPS} loading={loading} error={error}
-      hideSinglePage
-      mobileCard={(s) => (
-        <div className="grid gap-2" data-testid="fin-slip-card">
-          <div className="flex items-start justify-between gap-2"><b className="text-sm [overflow-wrap:anywhere]">{s.customerName ?? '-'}</b>{status(s)}</div>
-          <span className={cn('text-xs', s.status === 'RETURNED' ? 'text-danger' : 'text-text-muted')}>
-            {`${slipSub(s)} · ${formatMoney(s.amount)} · ส่งเมื่อ ${formatThaiDate(s.submittedAt)}`}
-          </span>
-          {action(s)}
-        </div>
-      )}
-      emptyState={{ icon: 'fileText', title: 'ไม่มีสลิปที่รอยืนยัน' }} />
+    <ul className="m-0 grid list-none divide-y divide-border rounded-md border border-border bg-surface px-4 py-0">
+      {rows.map((s) => <SlipRow key={s.id} slip={s} user={user} showDeal extra={action(s)} />)}
+    </ul>
   );
 }
 
@@ -335,7 +317,7 @@ export function SalesFinance({ user, fin, onFin, toggle, showToast }) {
         </div>
       )}
       {invoiceFilters}
-      {fin === 'slips' ? <SlipsList rows={slipRows} loading={slips.isLoading} error={slips.isError} canResend={sales} canRecord={canRecord} /> : null}
+      {fin === 'slips' ? <SlipsList rows={slipRows} user={user} loading={slips.isLoading} error={slips.isError} canResend={sales} canRecord={canRecord} /> : null}
       {fin === 'invoices' ? (
         <>
           {canViewTaxInvoices(user) ? (

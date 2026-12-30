@@ -39,6 +39,7 @@ public class AttachmentRepository {
               FROM sales.attachment
              WHERE ticket_id = :ticketId
                AND NOT EXISTS (SELECT 1 FROM sales.payment_slip ps WHERE ps.attachment_id = sales.attachment.attachment_id)
+               AND attach_type IS DISTINCT FROM 'PAYMENT_SLIP_ADDRESS'
                AND (:includeRound OR NOT """ + ROUND_FILE + """
 )
                AND (:includeDraft OR NOT EXISTS (SELECT 1 FROM sales.delivery_request r
@@ -51,7 +52,10 @@ public class AttachmentRepository {
 
     public boolean isPaymentSlip(long id) {
         return Boolean.TRUE.equals(jdbc.queryForObject(
-            "SELECT EXISTS (SELECT 1 FROM sales.payment_slip WHERE attachment_id = :id)", Map.of("id", id), Boolean.class));
+            // a slip's address file (spec 0038) is guarded the same way, also once a correction stops using it
+            "SELECT EXISTS (SELECT 1 FROM sales.payment_slip WHERE attachment_id = :id OR ai_address_attachment_id = :id)"
+                + " OR EXISTS (SELECT 1 FROM sales.attachment WHERE attachment_id = :id AND attach_type = 'PAYMENT_SLIP_ADDRESS')",
+            Map.of("id", id), Boolean.class));
     }
 
     public boolean isRoundFile(long id) {
@@ -130,11 +134,12 @@ public class AttachmentRepository {
         jdbc.update("DELETE FROM sales.attachment WHERE attachment_id = :id", Map.of("id", id));
     }
 
-    /** Whether a deposit notice or remaining invoice names this file as its Express AI document. */
+    /** Whether a deposit notice, remaining invoice or payment (a reversed one keeps its history) names this file as its Express AI document. */
     public boolean backsNoticeAi(long attachmentId) {
         return Boolean.TRUE.equals(jdbc.queryForObject("""
             SELECT EXISTS (SELECT 1 FROM sales.deposit_notice WHERE ai_attachment_id = :id)
                 OR EXISTS (SELECT 1 FROM sales.remaining_invoice WHERE ai_attachment_id = :id)
+                OR EXISTS (SELECT 1 FROM sales.payment_receipt_all WHERE ai_attachment_id = :id)
             """, Map.of("id", attachmentId), Boolean.class));
     }
 

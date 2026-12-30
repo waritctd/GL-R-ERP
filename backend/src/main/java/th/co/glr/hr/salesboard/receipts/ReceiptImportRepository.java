@@ -105,14 +105,16 @@ public class ReceiptImportRepository {
     // ── duplicates and the manual twin (H1) ────────────────────────────────
 
     /**
-     * True when this Express document number is already known: a receipt of ANY source whose reference it is, a
-     * MANUAL receipt already linked to it, or a queued row in any status. Trimmed and case-insensitive.
+     * True when this Express document number is already known: a live receipt of ANY source whose reference it is (a
+     * reversed one only if it came from Express; a reversed hand-typed one frees the number, V310), a MANUAL receipt
+     * already linked to it, or a queued row in any status. Trimmed and case-insensitive.
      */
     public boolean isKnownDocNo(String docNo) {
         return Boolean.TRUE.equals(jdbc.queryForObject("""
-            SELECT EXISTS (SELECT 1 FROM sales.payment_receipt
-                            WHERE upper(btrim(receipt_ref)) = upper(btrim(:d))
-                               OR upper(btrim(express_doc_no)) = upper(btrim(:d)))
+            SELECT EXISTS (SELECT 1 FROM sales.payment_receipt_all
+                            WHERE (reversed_at IS NULL OR source = 'EXPRESS')
+                              AND (upper(btrim(receipt_ref)) = upper(btrim(:d))
+                                   OR upper(btrim(express_doc_no)) = upper(btrim(:d))))
                 OR EXISTS (SELECT 1 FROM sales.receipt_import_row WHERE upper(btrim(doc_no)) = upper(btrim(:d)))
             """, Map.of("d", docNo), Boolean.class));
     }
