@@ -269,6 +269,9 @@ export const api = {
       // §5.3.5 pool choice (V161): LeaveController's multipart endpoint resolves this the same way as every other
       // query param here -- Spring binds the string to LeaveQuotaPoolPreference via Enum.valueOf.
       if (payload.quotaPoolPreference) formData.append('quotaPoolPreference', payload.quotaPoolPreference);
+      if (payload.purposeCode) formData.append('purposeCode', payload.purposeCode);
+      // false is a real answer (not emergency); null/undefined means the type has no such question.
+      if (typeof payload.requestedAsEmergency === 'boolean') formData.append('requestedAsEmergency', String(payload.requestedAsEmergency));
       if (payload.attachmentFile) formData.append('attachment', payload.attachmentFile);
       // Every submission from LeaveRequestPage.jsx's payload always sets `attachmentFile` (null when
       // no file was chosen), so `hasOwnProperty('attachmentFile')` above is ALWAYS true and every
@@ -1431,6 +1434,8 @@ export const api = {
       formData.append('transportFee', String(payload.transportFee ?? 0));
       formData.append('cutFee', String(payload.cutFee ?? 0));
       formData.append('shortfall', String(payload.shortfall ?? 0));
+      formData.append('withholdingTax', String(payload.withholdingTax ?? 0));
+      formData.append('overpayment', String(payload.overpayment ?? 0));
       if (payload.invoiceAttachment) formData.append('invoiceAttachment', payload.invoiceAttachment);
       const res = await apiFetch(API_ROUTES.commissions.create, {
         method: 'POST',
