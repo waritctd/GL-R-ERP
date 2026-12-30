@@ -345,7 +345,7 @@ Every persona shares the password **`Demo@2026`** (V21 seeds one BCrypt hash for
 | `ceo` | `demo.ceo@demo.invalid` |
 
 Three more sign in with rights that come from a grant or a title (`GRANT_PERSONAS` in `helpers/accounts.js`, seeded
-by `db/migration-demo-only/V313.2__demo_grant_personas.sql`). The role sweeps do not include them.
+by `db/migration-demo-only/V316.2__demo_grant_personas.sql`). The role sweeps do not include them.
 
 | key | role | email | holds |
 |---|---|---|---|

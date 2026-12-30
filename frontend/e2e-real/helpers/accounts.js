@@ -67,7 +67,7 @@ export const PERSONAS = {
 };
 
 // People who hold a right by grant or title and share a role with someone above
-// (db/migration-demo-only/V313.2__demo_grant_personas.sql). Keyed by what they are, with `role` naming what the
+// (db/migration-demo-only/V316.2__demo_grant_personas.sql). Keyed by what they are, with `role` naming what the
 // backend resolves. Not in REAL_ROLES, so the role sweeps stay one login per role.
 export const GRANT_PERSONAS = {
   salesSupport: {

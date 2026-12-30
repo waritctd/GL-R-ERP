@@ -4869,8 +4869,8 @@ public class TicketService {
 
     /**
      * Take a cancel back (owner rulings 2026-12-27: no approval, whoever may cancel the job). The ticket goes back
-     * to the status and lifecycle it had, and everything the cancel cascade overwrote is restored from the V314
-     * snapshot. A job cancelled before V314 reopens with its price requests left cancelled.
+     * to the status and lifecycle it had, and everything the cancel cascade overwrote is restored from the V317
+     * snapshot. A job cancelled before V317 reopens with its price requests left cancelled.
      */
     @Transactional
     public TicketDto undoCancel(long ticketId, String reason, String note, UserPrincipal actor) {
