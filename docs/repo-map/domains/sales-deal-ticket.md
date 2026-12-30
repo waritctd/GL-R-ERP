@@ -88,7 +88,6 @@ synced: develop@fe5138dd
 - `frontend/src/features/tickets/DealFulfilmentPanel.jsx`
 - `frontend/src/features/tickets/DealHistoryPanel.jsx`
 - `frontend/src/features/tickets/DealLegacyQuotations.jsx`
-- `frontend/src/features/tickets/DealMetaFields.jsx`
 - `frontend/src/features/tickets/DealMoneyStatusStrip.jsx`
 - `frontend/src/features/tickets/DealMoneyTimeline.jsx`
 - `frontend/src/features/tickets/DealQuotationPanel.jsx`

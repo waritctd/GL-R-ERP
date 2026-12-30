@@ -119,8 +119,8 @@ export function resolveTabHelper(tab, user) {
 export const DEFAULT_LEAVE_SURFACE_TAB_ID = 'me';
 
 // hr and บริหาร oversee leave but do not request it for themselves. Same role bucket as
-// LeaveService.SELF_SUBMIT_BLOCKED_ROLES (`ผู้บริหาร` -> hr, `ผู้บริหารระดับสูง` -> ceo; see
-// frontend/src/app/roles.js). Presentation only (hides the "ยื่นคำขอลา" CTA, defaults the landing
+// LeaveService.SELF_SUBMIT_BLOCKED_ROLES (`ผู้บริหาร` -> hr, `ผู้บริหารระดับสูง` -> ceo).
+// Presentation only (hides the "ยื่นคำขอลา" CTA, defaults the landing
 // tab to "review"); LeaveService#resolveTargetEmployee is what stops a self-submission (a direct
 // POST or a stale composer link still 403s).
 const LEAVE_QUEUE_ONLY_ROLES = new Set(['hr', 'ceo']);
