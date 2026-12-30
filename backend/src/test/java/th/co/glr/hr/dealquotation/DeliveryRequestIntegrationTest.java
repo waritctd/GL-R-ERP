@@ -2697,7 +2697,7 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
     void undoConfirmation_isRefusedOnceAGoodsIssuePaperExists_evenACancelledOne() {
         UserPrincipal manager = plannerNamed("wh-mgr-undo-gi@glr.co.th");
         var gi = transactional(new th.co.glr.hr.goodsissue.GoodsIssueService(new th.co.glr.hr.goodsissue.GoodsIssueRepository(jdbc),
-            ticketService, rounds, new th.co.glr.hr.auth.EmployeeAuthRepository(jdbc)));
+            ticketService, rounds, new th.co.glr.hr.auth.EmployeeAuthRepository(jdbc), new th.co.glr.hr.ticket.TicketRepository(jdbc)));
         long ticketId = confirmedDeal();
         long rid = rounds.createDraft(ticketId, null, salesActor).id();
         rounds.send(picked(rid), null, salesActor);
