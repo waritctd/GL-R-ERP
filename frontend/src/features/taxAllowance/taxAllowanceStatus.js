@@ -168,5 +168,9 @@ export function hasAllowanceDisagreement(declaration, payrollAllowance) {
   if (!declaration || !payrollAllowance || payrollAllowance.verificationStatus === 'EXPIRED_UNVERIFIED') {
     return false;
   }
+  // A row carried from an earlier year is not what this year's declaration has to match.
+  if (payrollAllowance.carriedFromYear && Number(declaration.taxYear) !== payrollAllowance.carriedFromYear) {
+    return false;
+  }
   return declaredAllowanceTotal(declaration) !== declaredAllowanceTotal({ allowances: payrollAllowance.allowances });
 }
