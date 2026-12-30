@@ -1,7 +1,7 @@
 import React from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { DealPaymentSection } from './DealPaymentSection.jsx';
 import { api } from '../../api/index.js';
@@ -27,6 +27,7 @@ vi.mock('../../api/index.js', async (importOriginal) => {
       dealQuotations: { listForTicket: vi.fn() },
       deliveryRequests: { list: vi.fn() },
       paymentSlips: { list: vi.fn(), fileUrl: vi.fn(() => '/slip') },
+      attachments: { fileUrl: (id) => `/api/attachments/${id}/file` },
     },
   };
 });
@@ -499,5 +500,25 @@ describe('DealPaymentSection — BALANCE receipt wording', () => {
     renderSection({ summary: summaryOf({ depositPolicy }), paymentReceipts: [...others, receipt(2, 'BALANCE', 5000)] });
     await settled();
     await waitFor(() => expect(screen.getByText(`${word} · ฿5,000.00`)).toBeTruthy());
+  });
+});
+
+describe('DealPaymentSection — a payment with no notice holds its own AI number (spec 0037)', () => {
+  const receipt = (extra) => ({ receiptId: 77, kind: 'DEPOSIT', amount: 500, receivedAt: '2026-12-30T03:00:00Z', recordedByName: 'บัญชี ตัวอย่าง', aiNumber: null, aiOpen: true, aiSuperseded: false, ...extra });
+  const account = { id: 9, role: 'account' };
+
+  it('offers ใส่เลข AI, then shows the number with แก้ AI; hidden once a tax invoice or numbered notice covers it', async () => {
+    renderSection({ user: account, paymentReceipts: [receipt()] });
+    expect(within(await screen.findByTestId('notice-ai-receipt')).getByRole('button', { name: 'ใส่เลข AI' })).toBeTruthy();
+    cleanup();
+    renderSection({ user: account, paymentReceipts: [receipt({ aiNumber: 'AI2699032', aiDate: '2026-12-30', aiAttachmentId: 5, aiOpen: false })] });
+    const line = within(await screen.findByTestId('notice-ai-receipt'));
+    expect(line.getByText(/AI: AI2699032/)).toBeTruthy();
+    expect(line.getByRole('link', { name: 'ดูไฟล์ AI' })).toBeTruthy();
+    expect(line.getByRole('button', { name: 'แก้ AI' })).toBeTruthy();
+    cleanup();
+    renderSection({ user: account, paymentReceipts: [receipt({ aiNumber: 'AI2699032', aiSuperseded: true, aiOpen: false })] });
+    expect(await screen.findByTestId('express-done')).toBeTruthy();
+    expect(screen.queryByTestId('notice-ai-receipt')).toBeNull();
   });
 });

@@ -106,24 +106,10 @@ public class SalesDocumentsRepository {
         (SELECT string_agg(ir.doc_number, ' ') FROM sales.import_request ir WHERE ir.ticket_id = %1$s AND ir.status = 'ISSUED') AS ir_all
         """;
 
-    /** One row per incoming receipt (deposit or balance, THB) on any source, with the number it is filed under: a BALANCE receipt
-     * takes the delivery round it paid (its IV number; linked by the round's receipt_id or by the confirmed slip that carried it) and that round's ISSUED remaining invoice; a DEPOSIT receipt takes the job's
-     * ISSUED deposit notice (its AI number). {@code express_done_at} is the "ทำใน Express แล้ว" tick. */
-    private static final String RECEIPT_SELECT = """
-              SELECT pr.receipt_id, pr.ticket_id, t.code, t.customer_name, pr.kind, pr.receipt_ref, pr.amount, pr.received_at,
-                     (pr.received_at AT TIME ZONE 'Asia/Bangkok')::date AS doc_date,
-                     pr.express_done_at, NULLIF(TRIM(CONCAT_WS(' ', xe.first_name_th, xe.last_name_th)), '') AS express_done_by_name,
-                     CASE WHEN dr.invoice_number IS NOT NULL THEN 'IV' WHEN COALESCE(dn.ai_number, rn.ai_number) IS NOT NULL THEN 'AI' END AS doc_kind,
-                     COALESCE(dr.invoice_number, dn.ai_number, rn.ai_number) AS doc_number,
-                     CASE WHEN dr.invoice_number IS NOT NULL THEN dr.invoice_date ELSE COALESCE(dn.ai_date, rn.ai_date) END AS doc_date_of,
-                     CASE WHEN dn.id IS NOT NULL THEN 'deposit' WHEN rn.id IS NOT NULL THEN 'remaining' END AS notice_kind,
-                     COALESCE(dn.id, rn.id) AS notice_id, COALESCE(dn.ai_number, rn.ai_number) AS ai_number,
-                     COALESCE(dn.ai_date, rn.ai_date) AS ai_date, COALESCE(dn.ai_attachment_id, rn.ai_attachment_id) AS ai_attachment_id,
-                     CASE WHEN dr.invoice_number IS NOT NULL THEN dr.invoice_attachment_id END AS iv_file_id,
-                     (pr.kind = 'DEPOSIT' AND dn.id IS NULL AND OUTSIDE_DEPOSIT) AS outside_deposit
-                FROM sales.payment_receipt pr
-                JOIN sales.ticket t ON t.ticket_id = pr.ticket_id
-                LEFT JOIN hr.employee xe ON xe.employee_id = pr.express_done_by
+    /** For a payment receipt aliased {@code pr}: the delivery round whose tax invoice it paid ({@code dr}), and the ISSUED deposit
+     * notice ({@code dn}) or remaining invoice ({@code rn}) that covers it. The one rule, also read by the เงิน tab and by the AI
+     * number a payment holds itself (spec 0037). A compile-time constant, so using it elsewhere loads nothing. */
+    public static final String RECEIPT_COVER_JOINS = """
                 LEFT JOIN LATERAL (SELECT d.invoice_number, d.invoice_date, d.delivery_request_id, d.invoice_attachment_id
                                      FROM sales.delivery_request d
                                     WHERE pr.kind = 'BALANCE' AND d.ticket_id = pr.ticket_id AND (d.receipt_id = pr.receipt_id
@@ -131,18 +117,45 @@ public class SalesDocumentsRepository {
                                                    WHERE s.receipt_id = pr.receipt_id AND s.status = 'CONFIRMED'
                                                      AND s.ticket_id = d.ticket_id AND s.source_invoice_number = d.invoice_number))
                                     ORDER BY d.delivery_request_id LIMIT 1) dr ON TRUE
-                LEFT JOIN LATERAL (SELECT d.deposit_notice_id AS id, d.ai_number, d.ai_date, d.ai_attachment_id
+                LEFT JOIN LATERAL (SELECT d.deposit_notice_id AS id, d.doc_number, d.ai_number, d.ai_date, d.ai_attachment_id
                                      FROM sales.deposit_notice d
                                     WHERE pr.kind = 'DEPOSIT' AND d.ticket_id = pr.ticket_id AND d.status = 'ISSUED'
                                     ORDER BY (d.deposit_notice_id = pr.deposit_notice_id) DESC, d.version DESC, d.deposit_notice_id DESC
                                     LIMIT 1) dn ON TRUE
-                LEFT JOIN LATERAL (SELECT r.id, r.ai_number, r.ai_date, r.ai_attachment_id
+                LEFT JOIN LATERAL (SELECT r.id, r.doc_number, r.ai_number, r.ai_date, r.ai_attachment_id
                                      FROM sales.remaining_invoice r
                                     WHERE pr.kind = 'BALANCE' AND r.ticket_id = pr.ticket_id AND r.status = 'ISSUED'
                                       AND r.delivery_request_id IS NOT DISTINCT FROM dr.delivery_request_id
                                     ORDER BY r.id DESC LIMIT 1) rn ON TRUE
+        """;
+
+    /** One row per incoming receipt (deposit or balance, THB) on any source, with the number it is filed under: a BALANCE receipt
+     * takes the delivery round it paid (its IV number; linked by the round's receipt_id or by the confirmed slip that carried it) and that round's ISSUED remaining invoice; a DEPOSIT receipt takes the job's
+     * ISSUED deposit notice (its AI number). {@code express_done_at} is the "ทำใน Express แล้ว" tick. */
+    private static final String RECEIPT_SELECT = ("""
+              SELECT pr.receipt_id, pr.ticket_id, t.code, t.customer_name, pr.kind, pr.receipt_ref, pr.amount, pr.received_at,
+                     (pr.received_at AT TIME ZONE 'Asia/Bangkok')::date AS doc_date,
+                     pr.express_done_at, NULLIF(TRIM(CONCAT_WS(' ', xe.first_name_th, xe.last_name_th)), '') AS express_done_by_name,
+                     CASE WHEN dr.invoice_number IS NOT NULL THEN 'IV' WHEN COALESCE(dn.ai_number, rn.ai_number, pr.ai_number) IS NOT NULL THEN 'AI' END AS doc_kind,
+                     COALESCE(dr.invoice_number, dn.ai_number, rn.ai_number, pr.ai_number) AS doc_number,
+                     CASE WHEN dr.invoice_number IS NOT NULL THEN dr.invoice_date WHEN COALESCE(dn.ai_number, rn.ai_number) IS NOT NULL
+                          THEN COALESCE(dn.ai_date, rn.ai_date) ELSE pr.ai_date END AS doc_date_of,
+                     -- 'receipt' = the payment holds the number, or would (spec 0037); noticeId stays the covering notice's
+                     CASE WHEN dr.invoice_number IS NULL AND COALESCE(dn.ai_number, rn.ai_number) IS NULL
+                               AND (pr.ai_number IS NOT NULL OR COALESCE(dn.id, rn.id) IS NULL) THEN 'receipt'
+                          WHEN dn.id IS NOT NULL THEN 'deposit' WHEN rn.id IS NOT NULL THEN 'remaining' END AS notice_kind,
+                     COALESCE(dn.id, rn.id) AS notice_id, COALESCE(dn.ai_number, rn.ai_number, pr.ai_number) AS ai_number,
+                     CASE WHEN COALESCE(dn.ai_number, rn.ai_number) IS NOT NULL THEN COALESCE(dn.ai_date, rn.ai_date) ELSE pr.ai_date END AS ai_date,
+                     CASE WHEN COALESCE(dn.ai_number, rn.ai_number) IS NOT NULL THEN COALESCE(dn.ai_attachment_id, rn.ai_attachment_id)
+                          ELSE pr.ai_attachment_id END AS ai_attachment_id,
+                     CASE WHEN dr.invoice_number IS NOT NULL THEN dr.invoice_attachment_id END AS iv_file_id,
+                     (pr.kind = 'DEPOSIT' AND dn.id IS NULL AND pr.ai_number IS NULL AND OUTSIDE_DEPOSIT) AS outside_deposit
+                FROM sales.payment_receipt pr
+                JOIN sales.ticket t ON t.ticket_id = pr.ticket_id
+                LEFT JOIN hr.employee xe ON xe.employee_id = pr.express_done_by
+        """ + RECEIPT_COVER_JOINS + """
                WHERE pr.kind IN ('DEPOSIT', 'BALANCE') AND pr.currency = 'THB'
-        """.replace("OUTSIDE_DEPOSIT", TicketRepository.outsideDepositSql("t"));
+        """).replace("OUTSIDE_DEPOSIT", TicketRepository.outsideDepositSql("t"));
 
     /** The receipts of {@link #RECEIPT_SELECT} plus the IR columns and the job's answered quotation number (the source document
      * of a receipt that holds no AI / IV). COMPLETE = a number or the tick, else AWAITING_NUMBER. */

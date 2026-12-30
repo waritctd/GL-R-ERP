@@ -244,6 +244,83 @@ class SalesDocumentsIntegrationTest extends FinanceDealTestBase {
         assertThat(docs.moneyExport(null, null, null, null, null, accountUser)).isNotEmpty();
     }
 
+    /** Spec 0037 (#165): a payment with no notice and no tax invoice holds the AI number itself. */
+    @Test
+    void aPaymentWithNoNoticeHoldsItsOwnAiNumber_noticeAndInvoiceTakePrecedence() {
+        var ai = new th.co.glr.hr.deposit.NoticeAiService(jdbc, new EmployeeAuthRepository(jdbc), tickets, depositNotices, remainingInvoices);
+        long deal = createTicket("PROCUREMENT");
+        long other = createTicket("PROCUREMENT");
+        insertPayment(deal, "DEPOSIT", new BigDecimal("500.00"));
+        insertPayment(other, "BALANCE", new BigDecimal("700.00"));
+        long receipt = receiptId(deal);
+        long otherReceipt = receiptId(other);
+        long file = attach(deal, "ai.pdf", "AI_DOCUMENT");
+        var request = new th.co.glr.hr.deposit.NoticeAiRequest(" AI2699032 ", LocalDate.of(2026, 12, 30), file);
+
+        assertThatThrownBy(() -> ai.setReceiptAi(receipt, request, salesRep))
+            .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getStatus().value()).isEqualTo(403));
+        var saved = ai.setReceiptAi(receipt, request, accountUser);
+        assertThat(saved.doc().aiNumber()).isEqualTo("AI2699032");
+        assertThat(saved.doc().aiOpen()).isTrue();
+        assertThat(saved.otherJobs()).isEmpty();
+        var row = docs.money(null, null, "AI2699032", "AI", null, accountUser).rows().get(0);
+        assertThat(row).extracting("status", "docNumber", "noticeKind", "noticeId", "aiAttachmentId")
+            .containsExactly("COMPLETE", "AI2699032", "receipt", null, file);
+        assertThat(tickets.countSummaries(null, null, null, "ceo", "AI2699032")).isEqualTo(1);
+        assertThat(attachments.backsNoticeAi(file)).isTrue();
+        var path = new th.co.glr.hr.ticket.JobPathRepository(jdbc);
+        assertThat(path.load(deal).orElseThrow().depositExpressAt()).isNotNull();
+
+        // the same number on another job warns, both ways
+        var again = new th.co.glr.hr.deposit.NoticeAiRequest("AI2699032", LocalDate.of(2026, 12, 30), null);
+        assertThat(ai.setReceiptAi(otherReceipt, again, accountUser).otherJobs()).extracting(j -> j.ticketId()).containsExactly(deal);
+        assertThat(ai.setReceiptAi(receipt, request, accountUser).otherJobs()).extracting(j -> j.ticketId()).containsExactly(other);
+
+        // a later notice with no number leaves the payment's own; setting is refused by name, clearing still works
+        long notice = jdbc.queryForObject("""
+            INSERT INTO sales.deposit_notice (ticket_id, version, status, doc_number, customer_name, deposit_percent, subtotal, deposit_amount,
+                vat_percent, vat_amount, total_payable)
+            VALUES (:t, 1, 'ISSUED', 'GLRD69990', 'บริษัท ตัวอย่าง จำกัด', 0.3, 1000.00, 300.00, 0.07, 21.00, 321.00)
+            RETURNING deposit_notice_id
+            """, new MapSqlParameterSource("t", deal), Long.class);
+        assertThat(docs.money(null, null, "AI2699032", null, null, accountUser).rows()).hasSize(2);
+        assertThatThrownBy(() -> ai.setReceiptAi(receipt, request, accountUser))
+            .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getStatus().value()).isEqualTo(409))
+            .hasMessageContaining("GLRD69990");
+        // the notice's number wins over the payment's, which stays stored
+        jdbc.update("UPDATE sales.deposit_notice SET ai_number = 'AI2699500', ai_date = DATE '2026-12-30' WHERE deposit_notice_id = :n",
+            new MapSqlParameterSource("n", notice));
+        var won = docs.money(null, null, "AI2699500", null, null, accountUser).rows().get(0);
+        assertThat(won).extracting("noticeKind", "aiAttachmentId").containsExactly("deposit", null);
+        assertThat(tickets.findReceiptsByTicket(deal).get(0)).extracting("aiNumber", "aiSuperseded").containsExactly("AI2699032", true);
+        var cleared = ai.setReceiptAi(receipt, new th.co.glr.hr.deposit.NoticeAiRequest("", null, null), accountUser);
+        assertThat(cleared.doc().aiNumber()).isNull();
+        assertThat(attachments.backsNoticeAi(file)).isFalse();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM sales.notice_ai_event WHERE notice_kind = 'RECEIPT' AND notice_id = :r",
+            new MapSqlParameterSource("r", receipt), Integer.class)).isEqualTo(3);
+
+        // a tax invoice wins over everything
+        invoice(other, 1, "IV2699777", null);
+        jdbc.update("UPDATE sales.delivery_request SET receipt_id = :r WHERE invoice_number = 'IV2699777'", new MapSqlParameterSource("r", otherReceipt));
+        assertThat(docs.money(null, null, "IV2699777", null, null, accountUser).rows())
+            .filteredOn(r -> "RECEIPT".equals(r.rowType())).extracting(r -> r.docType()).containsExactly("IV");
+        assertThatThrownBy(() -> ai.setReceiptAi(otherReceipt, again, accountUser))
+            .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getStatus().value()).isEqualTo(409))
+            .hasMessageContaining("IV2699777");
+
+        // a reversed payment is not found
+        jdbc.update("""
+            UPDATE sales.payment_receipt_all SET reversed_at = now(), reversed_by = :by, reversal_reason = 'WRONG_AMOUNT'
+             WHERE receipt_id = :r
+            """, new MapSqlParameterSource().addValue("r", receipt).addValue("by", accountUser.id()));
+        assertThatThrownBy(() -> ai.setReceiptAi(receipt, request, accountUser))
+            .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getStatus().value()).isEqualTo(404));
+    }
+
+    private long receiptId(long ticketId) {
+        return tickets.findReceiptsByTicket(ticketId).get(0).receiptId();
+    }
+
     private void invoice(long ticketId, int round, String number, String paymentState) {
         jdbc.update("""
             INSERT INTO sales.delivery_request (ticket_id, round_no, status, invoice_number, invoice_date, invoice_total, payment_state)

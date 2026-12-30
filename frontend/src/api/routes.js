@@ -201,6 +201,7 @@ export const API_ROUTES = {
     detail: (id) => `/api/tickets/${id}`,
     payments: (id) => `/api/tickets/${id}/payments`,
     receiptExpressDone: (receiptId) => `/api/payment-receipts/${receiptId}/express-done`,
+    receiptAi: (receiptId) => `/api/payment-receipts/${receiptId}/ai`,
     billing: (id) => `/api/tickets/${id}/billing`,
     deliveries: (id) => `/api/tickets/${id}/deliveries`,
     path: (id) => `/api/tickets/${id}/path`,

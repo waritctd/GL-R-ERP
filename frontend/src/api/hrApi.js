@@ -410,6 +410,8 @@ export const api = {
     // -> { depositNotice | remainingInvoice, otherJobs: [{ ticketId, displayCode }] } (the same number on other jobs: a warning, not a block).
     saveDepositNoticeAi: (id, body) => apiRequest(API_ROUTES.depositNotices.ai(id), { method: 'PUT', body }),
     saveRemainingInvoiceAi: (id, body) => apiRequest(API_ROUTES.storedRemainingInvoices.ai(id), { method: 'PUT', body }),
+    // Spec 0037: the same on a payment with no notice -> { paymentReceipt, otherJobs }.
+    saveReceiptAi: (receiptId, body) => apiRequest(API_ROUTES.tickets.receiptAi(receiptId), { method: 'PUT', body }),
     // S9: "ทำใน Express แล้ว" tick on a received payment -> the updated receipt.
     setReceiptExpressDone: (receiptId) => apiRequest(API_ROUTES.tickets.receiptExpressDone(receiptId), { method: 'POST' }),
     clearReceiptExpressDone: (receiptId) => apiRequest(API_ROUTES.tickets.receiptExpressDone(receiptId), { method: 'DELETE' }),

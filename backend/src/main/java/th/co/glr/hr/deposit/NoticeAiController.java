@@ -12,7 +12,7 @@ import org.springframework.web.bind.annotation.RestController;
 import th.co.glr.hr.auth.SessionContext;
 import th.co.glr.hr.ticket.PaymentReceiptDto;
 
-/** S9: AI number on notices and the Express tick on payments. All rules live in {@link NoticeAiService}. */
+/** S9: AI number on notices and payments and the Express tick on payments. All rules live in {@link NoticeAiService}. */
 @RestController
 @RequestMapping("/api")
 public class NoticeAiController {
@@ -34,6 +34,12 @@ public class NoticeAiController {
     Map<String, Object> remainingAi(@PathVariable long id, @RequestBody NoticeAiRequest req, HttpSession session) {
         var r = service.setRemainingAi(id, req, sessions.requireUser(session));
         return Map.of("remainingInvoice", r.doc(), "otherJobs", r.otherJobs());
+    }
+
+    @PutMapping("/payment-receipts/{id}/ai")
+    Map<String, Object> receiptAi(@PathVariable long id, @RequestBody NoticeAiRequest req, HttpSession session) {
+        var r = service.setReceiptAi(id, req, sessions.requireUser(session));
+        return Map.of("paymentReceipt", r.doc(), "otherJobs", r.otherJobs());
     }
 
     @PostMapping("/payment-receipts/{id}/express-done")
