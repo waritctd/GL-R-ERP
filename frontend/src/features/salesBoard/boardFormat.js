@@ -60,8 +60,6 @@ export function cardMoneyChip(deal) {
   return null;
 }
 
-export const columnLabel = (column) => BOARD_COLUMNS.find((c) => c.column === column)?.label ?? '';
-
 const BAHT = new Intl.NumberFormat('th-TH', { maximumFractionDigits: 0 });
 
 /** ฿ with th-TH grouping, whole baht. Null stays a dash: no quotation yet means no value, not ฿0. */

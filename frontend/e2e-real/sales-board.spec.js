@@ -12,7 +12,7 @@ import { cancelDeal, createDeal } from './helpers/sales.js';
 //   GET /api/sales/team-overview  sales_manager, ceo
 //   PUT /api/tickets/{id}/tracking   expectedQuarter is @Pattern ^$|^\d{4}-Q[1-4]$
 //
-// UI: งานวันนี้ (SalesOverview, hosting MyWork's call dialog) is the sales landing; ภาพรวมทีมขาย (TeamOverview) is
+// UI: งานวันนี้ (SalesOverview, hosting MyWork's call dialog) is the sales landing; ภาพรวมผู้บริหาร (CeoOverview) is
 // the ceo landing and the sales_manager's งานวันนี้ is ManagerOverview (spec 0003).
 //
 // Deterministic by construction: no assertion depends on how many deals the seed holds.

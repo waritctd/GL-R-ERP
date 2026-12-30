@@ -172,21 +172,3 @@ export function VisitWeekGrid({ reps, visits: thisWeekVisits, todayIso, initialW
     </Panel>
   );
 }
-
-/** The per-rep dots column: one dot per booked visit, filled when done; the label carries the counts. */
-export function VisitDots({ repId, done, planned }) {
-  const label = planned === 0 ? 'ไม่มีนัดสัปดาห์นี้' : `เข้าพบแล้ว ${done} จาก ${planned} นัด`;
-  return (
-    <span data-testid={`rep-visits-${repId}`} role="img" aria-label={label} title={label} className="inline-flex flex-wrap items-center gap-1">
-      {planned === 0 ? <span aria-hidden="true" className="text-xs text-text-muted">—</span> : null}
-      {Array.from({ length: planned }, (_, i) => (
-        <i
-          key={i}
-          data-dot={i < done ? 'done' : 'planned'}
-          aria-hidden="true"
-          className={`block size-2.5 rounded-full border ${i < done ? 'border-success bg-success' : 'border-text-muted bg-transparent'}`}
-        />
-      ))}
-    </span>
-  );
-}
