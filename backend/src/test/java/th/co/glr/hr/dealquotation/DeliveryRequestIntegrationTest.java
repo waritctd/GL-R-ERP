@@ -2684,6 +2684,61 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         return ticketId;
     }
 
+    // ── The order confirmation undo and the issuer's send back must answer in Thai, never with a database error ──
+
+    private void assertUndoConfirmationRefused(long ticketId, String messagePart) {
+        long quotationId = rounds.list(ticketId, salesActor).approvedQuotations().get(0).id();
+        assertThat(refusal(() -> transactional(quotationService).undoOrderConfirmation(quotationId, null, null, salesActor),
+            HttpStatus.CONFLICT).getMessage()).contains(messagePart);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM sales.delivery_request WHERE ticket_id = :t", Map.of("t", ticketId), Integer.class)).isEqualTo(1);
+    }
+
+    @Test
+    void undoConfirmation_isRefusedOnceAGoodsIssuePaperExists_evenACancelledOne() {
+        UserPrincipal manager = plannerNamed("wh-mgr-undo-gi@glr.co.th");
+        var gi = transactional(new th.co.glr.hr.goodsissue.GoodsIssueService(new th.co.glr.hr.goodsissue.GoodsIssueRepository(jdbc),
+            ticketService, rounds, new th.co.glr.hr.auth.EmployeeAuthRepository(jdbc)));
+        long ticketId = confirmedDeal();
+        long rid = rounds.createDraft(ticketId, null, salesActor).id();
+        rounds.send(picked(rid), null, salesActor);
+        long paper = gi.issue(gi.prefill(rid, manager), manager).id();
+        assertUndoConfirmationRefused(ticketId, "ใบจ่ายสินค้า");
+
+        gi.cancel(paper, "ออกผิดรอบส่งของ", manager);
+        assertUndoConfirmationRefused(ticketId, "ใบจ่ายสินค้า");
+    }
+
+    @Test
+    void undoConfirmation_isRefusedWhenAnUndoneDeliveryIsArchived() {
+        UserPrincipal manager = plannerNamed("wh-mgr-undo-arch@glr.co.th");
+        UserPrincipal issuer = issuer("issuer-undo-arch@glr.co.th");
+        long ticketId = confirmedDeal();
+        long rid = rounds.createDraft(ticketId, null, salesActor).id();
+        rounds.send(picked(rid), null, salesActor);
+        rounds.forward(rid, warehouse);
+        rounds.recordDelivery(rid, new th.co.glr.hr.ticket.RoundDeliveryRequest(null, true, null, "คุณลูกค้า", null, "ส่งก่อนออกใบกำกับ"), manager);
+        rounds.undoLatestDelivery(rid, manager);
+        rounds.sendBackForwarded(rid, new DeliveryRequestDtos.IssuerReturnRequest("ยอดไม่ตรง"), issuer);
+
+        assertUndoConfirmationRefused(ticketId, "ยกเลิกการบันทึกส่งของ");
+    }
+
+    @Test
+    void issuerSendBack_isRefusedWhileAnotherRequestOfTheJobIsOpen() throws Exception {
+        UserPrincipal issuer = issuer("issuer-back-open@glr.co.th");
+        long ticketId = confirmedDeal();
+        long first = rounds.createDraft(ticketId, null, salesActor).id();
+        rounds.send(picked(first), null, salesActor);
+        jdbc.update("UPDATE sales.delivery_request_line SET qty = qty / 2 WHERE delivery_request_id = :id", Map.of("id", first));
+        rounds.forward(first, warehouse);
+        invoice(first, "IV2612-OPEN1", "1000", issuer);
+        rounds.createDraft(ticketId, null, salesActor);
+        rounds.voidInvoice(first, new DeliveryRequestDtos.VoidInvoiceRequest("ชื่อผิด"), issuer);
+
+        assertThat(refusal(() -> rounds.sendBackForwarded(first, new DeliveryRequestDtos.IssuerReturnRequest("ชื่อผิด"), issuer),
+            HttpStatus.CONFLICT).getMessage()).contains("ครั้งที่ 2");
+    }
+
     // ── spec 0014: the tax invoice customer of each round ──────────────────────────────────
 
     /** AC-11: one row per document name, marked when it is not the job's customer; a draft round is sales' own. */

@@ -47,6 +47,18 @@ class ApiExceptionHandlerTest {
     // answered 500 to an ordinary client mistake.
 
     @Test
+    void aDatabaseConstraintViolationReturns409WithoutSqlOrConstraintNames() {
+        var exception = new org.springframework.dao.DataIntegrityViolationException(
+            "duplicate key value violates unique constraint \"ux_delivery_request_open\"");
+
+        ResponseEntity<ApiExceptionHandler.ErrorResponse> response =
+            handler.handleDataIntegrity(exception, new MockHttpServletRequest("POST", "/api/whatever"));
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
+        assertThat(response.getBody().message()).doesNotContain("ux_", "constraint").containsPattern("[\\u0E00-\\u0E7F]");
+    }
+
+    @Test
     void unexpectedExceptionStillReturns500() {
         MockHttpServletRequest request = new MockHttpServletRequest("GET", "/api/whatever");
 

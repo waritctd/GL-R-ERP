@@ -403,6 +403,57 @@ class ShipmentRoundIntegrationTest extends AbstractPostgresIntegrationTest {
     }
 
     @Test
+    void aRoundASupplierInvoicePointsAtIsNotDeletedWithItsLastLot_untilTheInvoiceLetsGo() {
+        long r1 = round("CONTACTED");
+        long r2 = round("CONTACTED");
+        lot(r1, irA, 40);
+        lot(r2, irB, 40);
+        long lotA = rounds.get(r1, importUser).lots().get(0).lotId();
+        long invoice = supplierInvoice(r1);
+        assertThat(assertRefusedMessage(() -> rounds.removeLot(r1, lotA, importUser))).contains("ใบแจ้งหนี้โรงงาน");
+        assertThat(assertRefusedMessage(() -> rounds.moveLot(r1, lotA, new MoveLotRequest(r2), importUser))).contains("ใบแจ้งหนี้โรงงาน");
+
+        // A cancelled invoice cannot be edited, so it must not pin the round for good: its link goes with the round.
+        jdbc.update("UPDATE sales.supplier_invoice SET cancelled_at = now(), cancelled_by = created_by, cancel_reason = 'x' "
+            + "WHERE supplier_invoice_id = :i", Map.of("i", invoice));
+        assertThat(rounds.moveLot(r1, lotA, new MoveLotRequest(r2), importUser)).isNull();
+        assertThat(jdbc.queryForObject("SELECT shipment_round_id FROM sales.supplier_invoice WHERE supplier_invoice_id = :i",
+            Map.of("i", invoice), Long.class)).isNull();
+    }
+
+    @Test
+    void returningTheLastLotToWaitingKeepsARoundASupplierInvoicePointsAt() {
+        long r = round("RECEIVED");
+        lot(r, irA, 40);
+        long lotA = rounds.get(r, importUser).lots().get(0).lotId();
+        jdbc.update("UPDATE sales.shipment_lot SET received_qty = 0 WHERE shipment_lot_id = :l", Map.of("l", lotA));
+        supplierInvoice(r);
+
+        rounds.returnLotToWaiting(r, lotA, importUser);
+
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM sales.shipment_round WHERE shipment_round_id = :r",
+            Map.of("r", r), Integer.class)).isEqualTo(1);
+    }
+
+    private long supplierInvoice(long roundId) {
+        return jdbc.queryForObject("""
+            INSERT INTO sales.supplier_invoice (factory_id, invoice_no, invoice_date, amount, currency, due_date,
+                   shipment_round_id, created_by, updated_by)
+            VALUES (:f, 'INV-TEST-' || :r, CURRENT_DATE, 100, 'EUR', CURRENT_DATE, :r, :by, :by)
+            RETURNING supplier_invoice_id""", Map.of("f", factoryId(), "r", roundId, "by", importUser.id()), Long.class);
+    }
+
+    private String assertRefusedMessage(Runnable action) {
+        try {
+            action.run();
+        } catch (th.co.glr.hr.common.ApiException e) {
+            assertThat(e.getStatus()).isEqualTo(HttpStatus.CONFLICT);
+            return e.getMessage();
+        }
+        throw new AssertionError("expected a 409");
+    }
+
+    @Test
     void anEmptiedMigratedRoundIsDeletedUnlessItHoldsItsOwnData_soMigratedIrsCanRegroup() {
         long r1 = round("CONTACTED"); // MIGRATED
         long r2 = round("CONTACTED");

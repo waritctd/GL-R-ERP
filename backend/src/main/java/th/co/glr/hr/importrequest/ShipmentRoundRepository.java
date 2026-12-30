@@ -166,6 +166,9 @@ public class ShipmentRoundRepository {
     }
 
     public void deleteRound(long roundId) {
+        // A cancelled supplier invoice cannot be edited, so its link must not pin the round for good.
+        jdbc.update("UPDATE sales.supplier_invoice SET shipment_round_id = NULL WHERE shipment_round_id = :r AND cancelled_at IS NOT NULL",
+            Map.of("r", roundId));
         jdbc.update("DELETE FROM sales.shipment_round WHERE shipment_round_id = :r", Map.of("r", roundId));
     }
 
@@ -804,6 +807,7 @@ public class ShipmentRoundRepository {
                                    OR goods_ready_on IS NOT NULL OR etd_planned_on IS NOT NULL OR etd_actual_on IS NOT NULL
                                    OR eta_on IS NOT NULL OR eta_singapore_on IS NOT NULL OR arrived_on IS NOT NULL OR customs_released_on IS NOT NULL))
                OR EXISTS (SELECT 1 FROM sales.shipment_round_extra_line WHERE shipment_round_id = :r)
+                OR EXISTS (SELECT 1 FROM sales.supplier_invoice WHERE shipment_round_id = :r AND cancelled_at IS NULL)
             """, Map.of("r", roundId), Boolean.class));
     }
 
