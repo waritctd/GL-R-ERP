@@ -1,7 +1,7 @@
 # 0037. An AI number on money received without a notice (request #165, board RA1)
 
 **Date**: 2026-12-30
-**Status**: Proposed
+**Status**: Accepted (board RA1 approved 2026-12-30)
 
 ## Summary
 
@@ -35,4 +35,4 @@ Rejected: creating a notice after the money came in, only to hold the number (a 
 
 ## Rollout
 
-One slice, one migration, a minor version. An older build ignores the new columns. It starts once the owner approves board `RA1`.
+One slice, one migration, a minor version. An older build ignores the new columns.
