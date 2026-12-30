@@ -492,6 +492,31 @@ public class DepositNoticeRepository {
         }
     }
 
+    /** A draft saved under another VAT rate than the one that applies now is recalculated before it takes its number:
+     * the percent, or a typed total, stays and VAT is backed out again. Leaves updated_at alone, so issue()'s stale-save
+     * check still compares against what the caller read. True when the figures changed. */
+    boolean restateDraftVat(DepositNoticeDto doc) {
+        BigDecimal vatPct = vatRate(doc.ticketId(), doc.reference());
+        if (vatPct.compareTo(doc.vatPercent()) == 0) {
+            return false;
+        }
+        BigDecimal percent = doc.depositPercent();
+        DepositAmounts amounts;
+        if (doc.typedTotal() != null) {
+            amounts = typedDepositAmounts(doc.subtotal(), doc.typedTotal(), vatPct);
+            percent = typedPercent(doc.subtotal(), amounts.total(), vatPct);
+        } else {
+            amounts = depositAmounts(doc.subtotal(), percent, vatPct);
+        }
+        return jdbc.update("""
+            UPDATE sales.deposit_notice SET deposit_percent = :percent, deposit_amount = :deposit,
+                   vat_percent = :vatPercent, vat_amount = :vat, total_payable = :total
+             WHERE deposit_notice_id = :id AND status = 'DRAFT'
+            """, new MapSqlParameterSource().addValue("id", doc.id()).addValue("percent", percent)
+                .addValue("deposit", amounts.deposit()).addValue("vatPercent", vatPct)
+                .addValue("vat", amounts.vat()).addValue("total", amounts.total())) == 1;
+    }
+
     /** Assigns the doc number and flips the row to ISSUED — but only if it is still DRAFT at the moment this UPDATE
      * runs. It is the only thing that closes it; the service-level check alone cannot, since it reads before
      * either write commits. */
