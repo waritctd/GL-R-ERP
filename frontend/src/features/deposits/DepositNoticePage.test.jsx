@@ -507,14 +507,18 @@ describe('DepositNoticePage', () => {
     await waitFor(() => expect(api.depositNotices.cancel).toHaveBeenCalledWith(9002, 'ออกจากใบเสนอราคาผิดใบ'));
   });
 
-  it('startEditing (?edit=1 from เอกสารขาย) opens an issued notice straight in edit mode', async () => {
+  it('startEditing (?edit=1 from เอกสารขาย) opens an issued notice straight in edit mode, keeping its VAT rate', async () => {
+    api.dealQuotations.listForTicket.mockResolvedValue({ items: [{ id: 5, number: 'QT-EN-1', documentLanguage: 'EN' }] });
     api.depositNotices.listByTicket.mockResolvedValue({
-      depositNotices: [{ ...validDraftDoc, status: 'ISSUED', docNumber: 'GLRD69001', depositPercent: 0.3 }],
+      depositNotices: [{ ...validDraftDoc, status: 'ISSUED', docNumber: 'GLRD69001', reference: 'QT-EN-1',
+        depositPercent: 0.3, vatPercent: 0.07 }],
     });
     renderDepositNoticePage({ startEditing: true });
 
     expect((await screen.findByLabelText('มัดจำ %')).disabled).toBe(false);
     expect(screen.queryByRole('button', { name: 'แก้ไขฉบับปัจจุบัน' })).toBeNull();
+    await waitFor(() => expect(api.dealQuotations.listForTicket).toHaveBeenCalled());
+    await waitFor(() => expect(summaryLine('รวมเป็นเงินที่ต้องชำระ')).toBe('รวมเป็นเงินที่ต้องชำระ ฿160.50'));
   });
 
   it('canWrite=false shows an issued notice and a draft read-only: no edit, save, issue or add-line controls, download stays', async () => {

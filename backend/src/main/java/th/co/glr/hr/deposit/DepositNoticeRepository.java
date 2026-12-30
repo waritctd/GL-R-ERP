@@ -402,9 +402,13 @@ public class DepositNoticeRepository {
     public void update(long docId, DepositNoticeDraftRequest req, List<DepositNoticeItemDto> storedItems,
             String expectedStatus, IssueNames names) {
         BigDecimal depositPct = req.depositPercent();
-        BigDecimal vatPct = jdbc.queryForList("SELECT ticket_id FROM sales.deposit_notice WHERE deposit_notice_id = :id",
-                Map.of("id", docId), Long.class).stream().findFirst()
-            .map(ticketId -> vatRate(ticketId, req.reference())).orElseGet(() -> WastageCalculator.vatRateFor(null));
+        // An issued notice keeps the rate it went out with: a notes edit must not change the total under its number.
+        BigDecimal vatPct = "ISSUED".equals(expectedStatus)
+            ? jdbc.queryForObject("SELECT vat_percent FROM sales.deposit_notice WHERE deposit_notice_id = :id",
+                Map.of("id", docId), BigDecimal.class)
+            : jdbc.queryForList("SELECT ticket_id FROM sales.deposit_notice WHERE deposit_notice_id = :id",
+                    Map.of("id", docId), Long.class).stream().findFirst()
+                .map(ticketId -> vatRate(ticketId, req.reference())).orElseGet(() -> WastageCalculator.vatRateFor(null));
         List<DepositNoticeItemRequest> items = req.items() != null ? req.items() : List.of();
 
         // No items in the request (null or empty) keeps the stored lines (they are only replaced

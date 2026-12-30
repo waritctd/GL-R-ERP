@@ -823,8 +823,9 @@ export function DepositNoticePage({ user, ticketId, onBack, backTo, backLabel = 
   // Read-only view: an issued notice until แก้ไข is pressed, and always for a viewer who may not write (draft too).
   const locked = !canWrite || (doc?.status === 'ISSUED' && !editingIssued);
   // What a save would store follows the quotation's language (DepositNoticeRepository#vatRate: none on an English
-  // one). A locked notice, or one with no quotation to read, shows the served vatPercent.
-  const vatPercent = !locked && referencedQuotation?.documentLanguage
+  // one). An issued notice keeps the rate it went out with, so it, a locked notice, or one with no quotation to read,
+  // shows the served vatPercent.
+  const vatPercent = !locked && doc?.status !== 'ISSUED' && referencedQuotation?.documentLanguage
     ? vatRateForLanguage(referencedQuotation.documentLanguage)
     : Number(doc?.vatPercent ?? FALLBACK_VAT_PERCENT);
   // feedback #88: typing the ยอดมัดจำ (รวม VAT) switches to amount mode; typing the % switches back (form.depositTotal '')

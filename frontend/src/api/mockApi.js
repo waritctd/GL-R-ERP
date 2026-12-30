@@ -2391,6 +2391,8 @@ function mockEchoOnlyDepositItems(supplied, stored = []) {
 // DepositNoticeRepository#vatRate: none when the quotation the notice references is English; a reference that names no
 // quotation follows the deal's approved quotation, as the balance invoice and credit note do.
 function mockDepositVatRate(doc) {
+  // DepositNoticeRepository#update: an issued notice keeps the rate it went out with.
+  if (doc.status === 'ISSUED' && doc.vatPercent != null) return doc.vatPercent;
   const referenced = mockDealQuotations.find((q) => q.ticketId === doc.ticketId && q.number === doc.reference);
   if (referenced) return referenced.documentLanguage === 'EN' ? 0 : 0.07;
   return mockApprovedQuotationsOf(doc.ticketId)
