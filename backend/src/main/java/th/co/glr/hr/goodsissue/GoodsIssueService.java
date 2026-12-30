@@ -19,6 +19,7 @@ import th.co.glr.hr.deliveryrequest.DeliveryRequestService;
 import th.co.glr.hr.goodsissue.GoodsIssueDtos.GoodsIssueDto;
 import th.co.glr.hr.goodsissue.GoodsIssueDtos.GoodsIssueRequest;
 import th.co.glr.hr.goodsissue.GoodsIssueDtos.LineInput;
+import th.co.glr.hr.ticket.TicketRepository;
 import th.co.glr.hr.ticket.TicketService;
 
 /**
@@ -42,13 +43,15 @@ public class GoodsIssueService {
     private final TicketService tickets;
     private final DeliveryRequestService deliveries;
     private final EmployeeAuthRepository employees;
+    private final TicketRepository ticketRows;
 
     public GoodsIssueService(GoodsIssueRepository repo, TicketService tickets, DeliveryRequestService deliveries,
-                             EmployeeAuthRepository employees) {
+                             EmployeeAuthRepository employees, TicketRepository ticketRows) {
         this.repo = repo;
         this.tickets = tickets;
         this.deliveries = deliveries;
         this.employees = employees;
+        this.ticketRows = ticketRows;
     }
 
     private void requireIssuer(UserPrincipal actor) {
@@ -99,7 +102,7 @@ public class GoodsIssueService {
             nz(contacts.get(0).name()), nz(contacts.get(0).phone())).stream().filter(x -> !x.isBlank()).toList());
         return new GoodsIssueRequest(requestId, job.customerName(), job.customerTaxId(), job.customerAddress(), contact,
             job.ticketCode(), job.quotationNumber(), job.ownerName(), job.invoiceNumber(), "UNSPECIFIED", null, null,
-            repo.jobLines(requestId));
+            repo.jobLines(requestId), ticketRows.payableIsVatFree(job.ticketId()));
     }
 
     @Transactional
@@ -164,7 +167,9 @@ public class GoodsIssueService {
             clean.add(new LineInput(l.itemId(), nz2(l.itemCode()), l.description().trim(), l.boxes(), ordered, issued,
                 l.unitPrice(), l.packPrice(), nz2(l.note())));
         }
-        BigDecimal vat = net.multiply(VAT_RATE).setScale(2, RoundingMode.HALF_UP);
+        // An English job carries no VAT (owner rule); a paper with no job is Thai.
+        BigDecimal rate = job != null && ticketRows.payableIsVatFree(job.ticketId()) ? BigDecimal.ZERO : VAT_RATE;
+        BigDecimal vat = net.multiply(rate).setScale(2, RoundingMode.HALF_UP);
         LocalDate today = LocalDate.now(BANGKOK);
         String no = repo.nextDocNumber(yearMonth(today));
         GoodsIssueRequest body = new GoodsIssueRequest(null, nz2(in.customerName()), nz2(in.customerTaxId()), nz2(in.customerAddress()),

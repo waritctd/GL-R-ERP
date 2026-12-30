@@ -513,7 +513,10 @@ export function CommissionPage({ user, showToast }) {
       overpayment: debouncedDeductionDraft.overpayment,
     }).then((response) => {
       if (deductionPreviewRequestId.current !== requestId) return; // superseded by a newer request
-      setDeductionPreview(response.simulation);
+      // The simulator has no job, so it strips 7%. A line stored with no VAT (an English quotation) keeps none on save.
+      setDeductionPreview(editingRecord.vatFree
+        ? { ...response.simulation, commissionableBase: response.simulation.actualReceived }
+        : response.simulation);
     }).catch(() => {
       // Keep showing the previous preview values; do not toast on every keystroke.
     });

@@ -20,6 +20,7 @@ import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
 import th.co.glr.hr.commission.CommissionRepository;
+import th.co.glr.hr.dealquotation.WastageCalculator;
 import th.co.glr.hr.dealquotation.DealQuotationRenderAdapter;
 import th.co.glr.hr.ticket.QuotationRenderer;
 
@@ -249,6 +250,23 @@ public class DepositNoticeRepository {
             }).stream().findFirst();
     }
 
+    /** The notice's VAT rate: that of the quotation its reference names on this deal, else (a PO number, no
+     * reference) of the governing quotation. An English quotation carries none (WastageCalculator#vatRateFor). */
+    private BigDecimal vatRate(long ticketId, String reference) {
+        List<String> language = jdbc.queryForList("""
+            SELECT document_language FROM sales.quotation
+             WHERE ticket_id = :ticketId AND number = :reference
+             ORDER BY quotation_id DESC LIMIT 1
+            """, new MapSqlParameterSource().addValue("ticketId", ticketId).addValue("reference", reference), String.class);
+        if (language.isEmpty()) {
+            language = findGoverningQuotation(ticketId)
+                .map(q -> jdbc.queryForList("SELECT document_language FROM sales.quotation WHERE quotation_id = :id",
+                    Map.of("id", q.quotationId()), String.class))
+                .orElse(language);
+        }
+        return WastageCalculator.vatRateFor(language.isEmpty() ? null : language.get(0));
+    }
+
     record DepositAmounts(BigDecimal deposit, BigDecimal vat, BigDecimal total) {
     }
 
@@ -302,7 +320,7 @@ public class DepositNoticeRepository {
     public long createDraft(long ticketId, DepositNoticeDraftRequest req, List<DepositNoticeItemRequest> items,
                             String preparerName, IssueNames names) {
         BigDecimal depositPct = req.depositPercent() != null ? req.depositPercent() : new BigDecimal("0.50");
-        BigDecimal vatPct = new BigDecimal("0.07");
+        BigDecimal vatPct = vatRate(ticketId, req.reference());
 
         BigDecimal subtotal = items.stream()
             .map(DepositNoticeRepository::lineAmount)
@@ -385,7 +403,9 @@ public class DepositNoticeRepository {
     public void update(long docId, DepositNoticeDraftRequest req, List<DepositNoticeItemDto> storedItems,
             String expectedStatus, IssueNames names) {
         BigDecimal depositPct = req.depositPercent();
-        BigDecimal vatPct = new BigDecimal("0.07");
+        BigDecimal vatPct = jdbc.queryForList("SELECT ticket_id FROM sales.deposit_notice WHERE deposit_notice_id = :id",
+                Map.of("id", docId), Long.class).stream().findFirst()
+            .map(ticketId -> vatRate(ticketId, req.reference())).orElseGet(() -> WastageCalculator.vatRateFor(null));
         List<DepositNoticeItemRequest> items = req.items() != null ? req.items() : List.of();
 
         // No items in the request (null or empty) keeps the stored lines (they are only replaced
@@ -425,6 +445,7 @@ public class DepositNoticeRepository {
                 typed_total      = :typedTotal,
                 subtotal         = :subtotal,
                 deposit_amount   = :depositAmount,
+                vat_percent      = :vatPercent,
                 vat_amount       = :vatAmount,
                 total_payable    = :totalPayable,
                 notes            = :notes,
@@ -449,6 +470,7 @@ public class DepositNoticeRepository {
                 .addValue("typedTotal",      typed)
                 .addValue("subtotal",        subtotal)
                 .addValue("depositAmount",   deposit)
+                .addValue("vatPercent",      vatPct)
                 .addValue("vatAmount",       vat)
                 .addValue("totalPayable",    total)
                 .addValue("notes",           notesArr)

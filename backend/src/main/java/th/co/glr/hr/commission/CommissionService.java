@@ -130,7 +130,7 @@ public class CommissionService {
 
         long salesRepId = resolveSalesRep(request.salesRepId(), actor);
         SubmitCommissionRequest safeRequest = normalizedRequest(request, salesRepId, actor);
-        InvoiceCalculation calculation = calculator.calculateInvoice(
+        InvoiceCalculation calculation = forJob(safeRequest.sourceTicketId(), calculator.calculateInvoice(
             safeRequest.grossAmount(),
             safeRequest.bankFees(),
             safeRequest.suspenseVat(),
@@ -139,7 +139,7 @@ public class CommissionService {
             safeRequest.shortfall(),
             safeRequest.withholdingTax(),
             safeRequest.overpayment()
-        );
+        ));
         // Same one-per-deal rule as #createFromDeal; locks before the stage is read.
         if (safeRequest.sourceTicketId() != null) {
             requireNoActiveCommission(safeRequest.sourceTicketId());
@@ -270,7 +270,7 @@ public class CommissionService {
             money(withholdingTax),
             money(overpayment)
         );
-        InvoiceCalculation calculation = calculator.calculateInvoice(
+        InvoiceCalculation calculation = forJob(ticketId, calculator.calculateInvoice(
             request.grossAmount(),
             request.bankFees(),
             request.suspenseVat(),
@@ -279,7 +279,7 @@ public class CommissionService {
             request.shortfall(),
             request.withholdingTax(),
             request.overpayment()
-        );
+        ));
         // Re-checks CLOSED_PAID and computes the payable-amount cross-check snapshot — the exact same gate submit()
         // has always enforced. Never loosened for this trigger.
         DealLinkage linkage = resolveDealLinkage(request);
@@ -383,6 +383,11 @@ public class CommissionService {
         BigDecimal payable = tickets.payableAmount(ticketId);
         boolean mismatch = isMismatch(request.grossAmount(), payable);
         return new DealLinkage(payable, mismatch);
+    }
+
+    /** An English quotation carries no VAT (owner rule), so a commission on its job strips none. */
+    private InvoiceCalculation forJob(Long ticketId, InvoiceCalculation calculation) {
+        return ticketId != null && tickets.payableIsVatFree(ticketId) ? calculation.withoutVat() : calculation;
     }
 
     /**
@@ -516,7 +521,7 @@ public class CommissionService {
             : tickets.findSummaryById(ticketId);
         List<PendingCommissionItemDto> items = ticketId == null ? List.of() : commissions.findPendingItems(ticketId);
         BigDecimal effectiveWeight = record.effectiveWeight();
-        BigDecimal received = record.actualReceived() == null ? BigDecimal.ZERO : record.actualReceived();
+        BigDecimal received = record.actualReceived() == null ? BigDecimal.ZERO : record.tierReceived();
         BigDecimal thisWeighted = received.multiply(effectiveWeight);
         BigDecimal total = commissions.sumActiveWeightedActualReceived(record.salesRepId(), record.payrollMonth());
         BigDecimal without = total.subtract(thisWeighted).max(BigDecimal.ZERO);
@@ -617,6 +622,12 @@ public class CommissionService {
             invoice.withholdingTax(),
             invoice.overpayment()
         );
+        // The line keeps the VAT treatment it was created with; with nothing received there is none to read.
+        if (existing.vatFree()) {
+            calculation = calculation.withoutVat();
+        } else if (existing.actualReceived().signum() == 0) {
+            calculation = forJob(existing.sourceTicketId(), calculation);
+        }
         commissions.updateCommissionAmountsForInvoice(invoice.id(), calculation);
         CommissionRecord after = requireRecord(id);
         auditService.record(actor, "UPDATE_COMMISSION_DEDUCTIONS", "commission_record", id, existing, after);
@@ -1110,7 +1121,7 @@ public class CommissionService {
             // the already-2dp-rounded commissionable_base column — see CommissionRepository#sumActiveWeightedActualReceived
             // for the same change at the single-rep query path (simulate()).
             grouped.computeIfAbsent(record.salesRepId(), id -> new RepAccumulator(record.salesRepId(), record.salesRepName()))
-                .add(record.actualReceived(), record.effectiveWeight());
+                .add(record.tierReceived(), record.effectiveWeight());
         }
         List<TierConfig> tiers = tiers();
         // Load the INCENTIVE ladder + STOCK_BONUS config ONCE for the whole month
@@ -1570,12 +1581,6 @@ public class CommissionService {
         // The tier-base aggregate, at full precision (real cash
         // x weight_multiplier per record, summed — VAT division happens once, later).
         private BigDecimal weightedActualReceived = BigDecimal.ZERO;
-        // Real cash received, unweighted — kept separate from weightedActualReceived so "real
-        // cash received" and "weighted tier base" never get conflated. Not currently surfaced in
-        // PayrollCommissionSummaryDto (no consumer yet); tracked here for a future team-commission
-        // feature, same rationale as CommissionRepository#sumActiveActualReceived.
-        private BigDecimal unweightedActualReceived = BigDecimal.ZERO;
-
         private RepAccumulator(long salesRepId, String salesRepName) {
             this.salesRepId = salesRepId;
             this.salesRepName = salesRepName;
@@ -1586,7 +1591,6 @@ public class CommissionService {
         // weight_multiplier this took before that feature.
         private void add(BigDecimal actualReceived, BigDecimal effectiveWeight) {
             BigDecimal received = actualReceived == null ? BigDecimal.ZERO : actualReceived;
-            unweightedActualReceived = unweightedActualReceived.add(received);
             weightedActualReceived = weightedActualReceived.add(received.multiply(effectiveWeight));
         }
     }

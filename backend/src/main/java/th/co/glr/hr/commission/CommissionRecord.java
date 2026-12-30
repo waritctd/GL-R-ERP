@@ -51,8 +51,17 @@ public record CommissionRecord(
     BigDecimal effectiveWeightMultiplier,
     // The งาน this line is linked to (via sourceTicketId), for display only: null when the line has no งาน.
     // Read live from the ticket, so it is not part of the frozen commission snapshot.
-    CommissionJob job
+    CommissionJob job,
+    // True when this line was stored with no VAT stripped: an English quotation's job. CommissionRepository#vatFreeSql
+    // is the one definition; it reads the line's frozen figures, so a stored line never changes treatment.
+    boolean vatFree
 ) {
+    /** {@code actualReceived} as the tier base takes it: {@link CommissionCalculator#monthlyTierBase} divides the
+     * month's sum by VAT once, so a no-VAT line goes in grossed up and comes out whole. */
+    public BigDecimal tierReceived() {
+        return vatFree() ? actualReceived.multiply(CommissionCalculator.VAT_DIVISOR) : actualReceived;
+    }
+
     /** The weight payroll/simulate/monthlySummary actually use for this record: the frozen item-derived blend when
      * one was computed, else the plain manager-set #weightMultiplier. */
     public BigDecimal effectiveWeight() {

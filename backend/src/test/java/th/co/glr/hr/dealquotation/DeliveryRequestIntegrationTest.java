@@ -1813,7 +1813,7 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         UserPrincipal manager = actor(createEmployee(employees, "หัวหน้าคลัง ใบจ่าย", "wh-mgr-gi@glr.co.th", "WH", "คลังสินค้า", "ผู้จัดการ"), "warehouse");
         UserPrincipal importer = actor(createEmployee(employees, "พนักงานนำเข้า ใบจ่าย", "imp-gi@glr.co.th", "IMP", "นำเข้า", null), "import");
         var gi = transactional(new th.co.glr.hr.goodsissue.GoodsIssueService(new th.co.glr.hr.goodsissue.GoodsIssueRepository(jdbc),
-            ticketService, rounds, new th.co.glr.hr.auth.EmployeeAuthRepository(jdbc)));
+            ticketService, rounds, new th.co.glr.hr.auth.EmployeeAuthRepository(jdbc), new th.co.glr.hr.ticket.TicketRepository(jdbc)));
         var trips = transactional(new th.co.glr.hr.deliverytrip.DeliveryTripService(new th.co.glr.hr.deliverytrip.DeliveryTripRepository(jdbc),
             rounds, new th.co.glr.hr.auth.EmployeeAuthRepository(jdbc), new NotificationRepository(jdbc, SalesNotificationMailer.NO_OP), transactionManager));
         long[] job = sentRound("IV2612-GI1", false);
@@ -1960,6 +1960,13 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         assertThat(gi.jobs("%", manager)).isEmpty();
         refusal(() -> gi.jobs(null, warehouse), HttpStatus.FORBIDDEN);
         refusal(() -> gi.jobs(null, salesActor), HttpStatus.FORBIDDEN);
+
+        // Owner rule 2026-12-30: the same job quoted in English carries no VAT, on the form and on the paper.
+        jdbc.update("UPDATE sales.quotation SET document_language = 'EN' WHERE ticket_id = :t", Map.of("t", job[0]));
+        assertThat(gi.prefill(job[1], manager).vatFree()).isTrue();
+        var english = gi.issue(form, manager);
+        assertThat(english.vatAmount()).isEqualByComparingTo("0");
+        assertThat(english.totalAmount()).isEqualByComparingTo(expectedNet);
 
         // A cancelled request gets none; nothing above moved goods, stage, delivery records or the queue.
         assertThat(world.get().subList(0, 3)).isEqualTo(before.subList(0, 3));

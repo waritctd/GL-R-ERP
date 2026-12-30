@@ -326,7 +326,7 @@ public class DepositNoticeService {
         if ("ISSUED".equals(doc.status())) {
             BigDecimal netReceived = tickets.netDepositReceived(doc.ticketId());
             if (updated.depositAmount().compareTo(doc.depositAmount()) < 0 && updated.depositAmount().compareTo(
-                    netReceived.divide(BigDecimal.ONE.add(VAT_RATE), 2, RoundingMode.HALF_UP)) < 0) {
+                    netReceived.divide(BigDecimal.ONE.add(updated.vatPercent()), 2, RoundingMode.HALF_UP)) < 0) {
                 throw new ApiException(HttpStatus.CONFLICT, "ลดยอดมัดจำต่ำกว่าที่รับชำระแล้วไม่ได้ (รับแล้ว ฿"
                     + String.format(java.util.Locale.US, "%,.2f", netReceived) + ") — ให้ฝ่ายบัญชีบันทึกคืนเงินก่อน");
             }
@@ -1337,9 +1337,11 @@ public class DepositNoticeService {
             defaultDepositReference = refs.defaultRef();
             depositReferenceOptions = refs.options();
         }
+        // An English job's balance carries no VAT (owner rule), whatever the notice it deducts was issued with.
         return new ResolvedRemainingInvoice(items, depositAmount, legacyReference(latestIssued), List.of(),
             defaultDepositReference, depositReferenceOptions, List.of(), null, null,
-            latestIssued != null ? latestIssued.id() : null);
+            latestIssued != null ? latestIssued.id() : null,
+            tickets.payableIsVatFree(ticketId) ? BigDecimal.ZERO : null, null);
     }
 
     /** Legacy path (no accepted quotation): the reference defaults to the latest ISSUED deposit notice's own. */

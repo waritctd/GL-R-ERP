@@ -2742,14 +2742,16 @@ public class TicketRepository {
      * the remaining invoice's grand_total -- because each tax invoice rounds its own VAT, so the sum may sit a satang
      * away from the deal's computed total. The deposit part is the invoice's FROZEN pre-VAT deposit_deduction made
      * VAT-inclusive (the notice's exact total_payable when the deduction equals the notice amount, else
-     * ROUND(deduction * 1.07, 2); no stored deduction -> the linked notice's total; no notice -> 0), so receipts and notice edits cannot move it.
+     * ROUND(deduction * (1 + the notice's rate, or 1.07 / 1 without a notice), 2); no stored deduction -> the linked notice's total; no notice -> 0), so receipts and notice edits cannot move it.
      * Trailing comma included; VAT-inclusive variant only (the ex-VAT figure stays the quotation's subtotal).
      */
     private static String issuedDocumentsPayable(String ticketIdRef) {
         return "(SELECT COALESCE(CASE WHEN ri.deposit_deduction IS NULL OR ri.deposit_deduction = dn.deposit_amount"
             + " THEN dn.total_payable"
-            // An EN quotation carries no VAT, so its deduction takes none either. Read the language, not the rounded VAT.
-            + " ELSE ROUND(ri.deposit_deduction * CASE WHEN ri.deposit_notice_id IS NULL AND ri.vat_amount = 0 AND COALESCE("
+            // A linked notice gives its own rate. Without one, an EN quotation carries no VAT, so its deduction takes
+            // none either: read the language, not the rounded VAT.
+            + " ELSE ROUND(ri.deposit_deduction * CASE WHEN dn.deposit_notice_id IS NOT NULL THEN 1 + dn.vat_percent"
+            + " WHEN ri.vat_amount = 0 AND COALESCE("
             // the quotation the invoice cites; only an invoice that cites none follows the deal's answered one
             + " (SELECT COALESCE(cq.document_language, 'TH') FROM sales.quotation cq WHERE cq.quotation_id = ri.customer_quotation_id),"
             + " (SELECT q.document_language"
