@@ -276,7 +276,7 @@ class SalesDocumentsIntegrationTest extends FinanceDealTestBase {
         assertThat(ai.setReceiptAi(otherReceipt, again, accountUser).otherJobs()).extracting(j -> j.ticketId()).containsExactly(deal);
         assertThat(ai.setReceiptAi(receipt, request, accountUser).otherJobs()).extracting(j -> j.ticketId()).containsExactly(other);
 
-        // a later notice with no number leaves the payment's own; setting is refused by name, clearing still works
+        // a later notice with no number leaves the payment's own, still editable; after clearing, a first number is refused by name
         long notice = jdbc.queryForObject("""
             INSERT INTO sales.deposit_notice (ticket_id, version, status, doc_number, customer_name, deposit_percent, subtotal, deposit_amount,
                 vat_percent, vat_amount, total_payable)
@@ -284,26 +284,29 @@ class SalesDocumentsIntegrationTest extends FinanceDealTestBase {
             RETURNING deposit_notice_id
             """, new MapSqlParameterSource("t", deal), Long.class);
         assertThat(docs.money(null, null, "AI2699032", null, null, accountUser).rows()).hasSize(2);
-        assertThatThrownBy(() -> ai.setReceiptAi(receipt, request, accountUser))
-            .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getStatus().value()).isEqualTo(409))
-            .hasMessageContaining("GLRD69990");
+        var edit = new th.co.glr.hr.deposit.NoticeAiRequest("AI2699033", LocalDate.of(2026, 12, 30), file);
+        assertThat(ai.setReceiptAi(receipt, edit, accountUser).doc().aiNumber()).isEqualTo("AI2699033");
         // the notice's number wins over the payment's, which stays stored
         jdbc.update("UPDATE sales.deposit_notice SET ai_number = 'AI2699500', ai_date = DATE '2026-12-30' WHERE deposit_notice_id = :n",
             new MapSqlParameterSource("n", notice));
         var won = docs.money(null, null, "AI2699500", null, null, accountUser).rows().get(0);
         assertThat(won).extracting("noticeKind", "aiAttachmentId").containsExactly("deposit", null);
-        assertThat(tickets.findReceiptsByTicket(deal).get(0)).extracting("aiNumber", "aiSuperseded").containsExactly("AI2699032", true);
+        assertThat(tickets.findReceiptsByTicket(deal).get(0)).extracting("aiNumber", "aiSuperseded").containsExactly("AI2699033", true);
         var cleared = ai.setReceiptAi(receipt, new th.co.glr.hr.deposit.NoticeAiRequest("", null, null), accountUser);
         assertThat(cleared.doc().aiNumber()).isNull();
         assertThat(attachments.backsNoticeAi(file)).isFalse();
+        assertThatThrownBy(() -> ai.setReceiptAi(receipt, request, accountUser))
+            .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getStatus().value()).isEqualTo(409))
+            .hasMessageContaining("GLRD69990");
         assertThat(jdbc.queryForObject("SELECT count(*) FROM sales.notice_ai_event WHERE notice_kind = 'RECEIPT' AND notice_id = :r",
-            new MapSqlParameterSource("r", receipt), Integer.class)).isEqualTo(3);
+            new MapSqlParameterSource("r", receipt), Integer.class)).isEqualTo(4);
 
         // a tax invoice wins over everything
         invoice(other, 1, "IV2699777", null);
         jdbc.update("UPDATE sales.delivery_request SET receipt_id = :r WHERE invoice_number = 'IV2699777'", new MapSqlParameterSource("r", otherReceipt));
         assertThat(docs.money(null, null, "IV2699777", null, null, accountUser).rows())
             .filteredOn(r -> "RECEIPT".equals(r.rowType())).extracting(r -> r.docType()).containsExactly("IV");
+        ai.setReceiptAi(otherReceipt, new th.co.glr.hr.deposit.NoticeAiRequest("", null, null), accountUser);
         assertThatThrownBy(() -> ai.setReceiptAi(otherReceipt, again, accountUser))
             .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getStatus().value()).isEqualTo(409))
             .hasMessageContaining("IV2699777");

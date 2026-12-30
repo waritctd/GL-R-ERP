@@ -5841,7 +5841,7 @@ function mockSaveReceiptAi(receiptId, body) {
   const number = (body?.aiNumber ?? '').trim();
   if (number) {
     if (!['DEPOSIT', 'BALANCE'].includes(r.kind)) fail('ใส่เลข AI ได้เฉพาะรายการรับเงินมัดจำหรือค่าสินค้า', 409);
-    const { iv, notice } = mockReceiptCover(r);
+    const { iv, notice } = r.aiNumber ? {} : mockReceiptCover(r);
     if (iv) fail(`รายการนี้มีใบกำกับภาษี ${iv.number} แล้ว ใส่เลข AI ไม่ได้`, 409);
     if (notice) fail(r.kind === 'DEPOSIT' ? `รายการนี้มีใบแจ้งยอดเงินรับมัดจำ ${notice.docNumber} แล้ว ใส่เลข AI ที่ใบแจ้งยอดนั้น`
       : `รายการนี้มีใบแจ้งหนี้ส่วนที่เหลือ ${notice.docNumber} แล้ว ใส่เลข AI ที่ใบแจ้งหนี้นั้น`, 409);
