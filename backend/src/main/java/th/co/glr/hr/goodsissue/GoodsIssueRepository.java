@@ -25,7 +25,8 @@ public class GoodsIssueRepository {
     /** The job a ใบจ่าย hangs on: its ticket and state, and what the form is filled from. */
     public record JobRow(long requestId, long ticketId, String ticketCode, int roundNo, String status, String shipStatus,
                          String quotationNumber, String invoiceNumber, String customerName, String customerTaxId,
-                         String customerAddress, String contactsJson, String ownerName) {}
+                         String customerAddress, String contactsJson, String ownerName,
+                         /** Of the round's own quotation; null when the round names none. */ String quotationLanguage) {}
 
     public Optional<JobRow> job(long requestId) {
         return jdbc.query("""
@@ -41,7 +42,8 @@ public class GoodsIssueRepository {
                                       NULLIF(TRIM(CONCAT_WS(' ', c.address_line, c.subdistrict_name_th, c.district_name_th, c.province_name_th, c.postal_code)), ''),
                                       NULLIF(c.legacy_address, ''), NULLIF(c.address, ''))
                         ELSE r.invoice_customer_address END,
-                   r.delivery_contacts::text AS contacts, NULLIF(TRIM(CONCAT_WS(' ', e.first_name_th, e.last_name_th)), '') AS owner
+                   r.delivery_contacts::text AS contacts, NULLIF(TRIM(CONCAT_WS(' ', e.first_name_th, e.last_name_th)), '') AS owner,
+                   CASE WHEN q.quotation_id IS NOT NULL THEN COALESCE(q.document_language, 'TH') END
               FROM sales.delivery_request r
               JOIN sales.ticket t ON t.ticket_id = r.ticket_id
               LEFT JOIN sales.quotation q ON q.quotation_id = r.quotation_id
@@ -50,7 +52,7 @@ public class GoodsIssueRepository {
              WHERE r.delivery_request_id = :id
             """, Map.of("id", requestId), (rs, n) -> new JobRow(rs.getLong(1), rs.getLong(2), rs.getString(3), rs.getInt(4),
                 rs.getString(5), rs.getString(6), rs.getString(7), rs.getString(8), rs.getString(9), rs.getString(10),
-                rs.getString(11), rs.getString(12), rs.getString(13))).stream().findFirst();
+                rs.getString(11), rs.getString(12), rs.getString(13), rs.getString(14))).stream().findFirst();
     }
 
     /** The request's lines at the price they were sold for, in quotation order. The price is the quotation line's (amount over its

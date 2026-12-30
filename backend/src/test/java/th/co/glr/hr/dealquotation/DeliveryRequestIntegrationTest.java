@@ -1961,6 +1961,14 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         refusal(() -> gi.jobs(null, warehouse), HttpStatus.FORBIDDEN);
         refusal(() -> gi.jobs(null, salesActor), HttpStatus.FORBIDDEN);
 
+        // The rate is the round's own quotation's: an English quotation elsewhere on the job does not strip a Thai round.
+        jdbc.update("""
+            INSERT INTO sales.quotation (ticket_id, number, issued_by, origin, doc_status, quotation_version, document_language)
+            SELECT ticket_id, 'QT-GI-EN-OTHER', issued_by, 'DEAL_DIRECT', 'ACCEPTED', 99, 'EN'
+              FROM sales.quotation WHERE ticket_id = :t LIMIT 1""", Map.of("t", job[0]));
+        assertThat(gi.prefill(job[1], manager).vatFree()).isFalse();
+        assertThat(gi.issue(form, manager).vatAmount()).isPositive();
+
         // Owner rule 2026-12-30: the same job quoted in English carries no VAT, on the form and on the paper.
         jdbc.update("UPDATE sales.quotation SET document_language = 'EN' WHERE ticket_id = :t", Map.of("t", job[0]));
         assertThat(gi.prefill(job[1], manager).vatFree()).isTrue();

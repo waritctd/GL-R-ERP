@@ -102,7 +102,12 @@ public class GoodsIssueService {
             nz(contacts.get(0).name()), nz(contacts.get(0).phone())).stream().filter(x -> !x.isBlank()).toList());
         return new GoodsIssueRequest(requestId, job.customerName(), job.customerTaxId(), job.customerAddress(), contact,
             job.ticketCode(), job.quotationNumber(), job.ownerName(), job.invoiceNumber(), "UNSPECIFIED", null, null,
-            repo.jobLines(requestId), ticketRows.payableIsVatFree(job.ticketId()));
+            repo.jobLines(requestId), vatFree(job));
+    }
+
+    /** No VAT when the delivery round's own quotation is English; a round that names none follows the job's payable. */
+    private boolean vatFree(GoodsIssueRepository.JobRow job) {
+        return job.quotationLanguage() != null ? "EN".equals(job.quotationLanguage()) : ticketRows.payableIsVatFree(job.ticketId());
     }
 
     @Transactional
@@ -167,8 +172,8 @@ public class GoodsIssueService {
             clean.add(new LineInput(l.itemId(), nz2(l.itemCode()), l.description().trim(), l.boxes(), ordered, issued,
                 l.unitPrice(), l.packPrice(), nz2(l.note())));
         }
-        // An English job carries no VAT (owner rule); a paper with no job is Thai.
-        BigDecimal rate = job != null && ticketRows.payableIsVatFree(job.ticketId()) ? BigDecimal.ZERO : VAT_RATE;
+        // An English quotation carries no VAT (owner rule); a paper with no job is Thai.
+        BigDecimal rate = job != null && vatFree(job) ? BigDecimal.ZERO : VAT_RATE;
         BigDecimal vat = net.multiply(rate).setScale(2, RoundingMode.HALF_UP);
         LocalDate today = LocalDate.now(BANGKOK);
         String no = repo.nextDocNumber(yearMonth(today));

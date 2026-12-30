@@ -5654,6 +5654,12 @@ function mockGoodsIssueFor(id, user) {
   return g;
 }
 
+// GoodsIssueService#vatFree: the round's own quotation decides; a round that names none follows the job's approved one.
+function mockGoodsIssueVatFree(round) {
+  const quotation = mockDealQuotations.find((q) => q.id === round.quotationId);
+  return quotation ? quotation.documentLanguage === 'EN' : mockCreditVatPercent(round.ticketId) === 0;
+}
+
 function mockRoundOf(rid) {
   const round = mockDeliveryRequests.find((r) => r.id === Number(rid));
   if (!round) fail('ไม่พบคำขอส่งของที่ขอ', 404);
@@ -20620,7 +20626,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
         deliveryRequestId: rid, customerName: buyer.name, customerTaxId: round.invoiceCustomerTaxId ?? null, customerAddress: buyer.address,
         contactName: contact ? [contact.name, contact.phone].filter(Boolean).join(' ') : null, projectRef: ticket.code, qtNumber: mockApprovedQuotationsOf(ticket.id).find((q) => q.id === round.quotationId)?.number ?? null,
         salespersonName: ticket.createdByName ?? null, invoiceNumber: round.invoiceNumber ?? null, paymentTerms: 'UNSPECIFIED', creditDays: null, note: null,
-        vatFree: mockCreditVatPercent(ticket.id) === 0,
+        vatFree: mockGoodsIssueVatFree(round),
         lines: round.lines.map((l) => {
           const item = (ticket.items ?? []).find((i) => i.id === l.itemId);
           return { itemId: l.itemId, itemCode: item?.model ?? null, description: item ? mockItemDescription(item) : '', boxes: null, qtyOrdered: l.qty, qtyIssued: 0, unitPrice: item?.approvedPrice ?? null, packPrice: null, note: null };
@@ -20660,8 +20666,8 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
         net = moneyValue(net + amount);
         return { lineNo: i + 1, itemId: l.itemId ?? null, itemCode: l.itemCode || null, description: String(l.description).trim(), boxes: l.boxes === '' ? null : l.boxes ?? null, qtyOrdered: ordered, qtyIssued: issued, unitPrice: price, packPrice: l.packPrice === '' ? null : l.packPrice ?? null, amount, note: l.note || null };
       });
-      // GoodsIssueService#issue: no VAT for an English job.
-      const vat = round && mockCreditVatPercent(round.ticketId) === 0 ? 0 : moneyValue(net * 0.07);
+      // GoodsIssueService#issue: no VAT for an English quotation.
+      const vat = round && mockGoodsIssueVatFree(round) ? 0 : moneyValue(net * 0.07);
       const ym = bangkokTodayIso().slice(2, 4) + bangkokTodayIso().slice(5, 7);
       const counters = (db.goodsIssueCounters ??= {});
       counters[ym] = (counters[ym] ?? 0) + 1;
