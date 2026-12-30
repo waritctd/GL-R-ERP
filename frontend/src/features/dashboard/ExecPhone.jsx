@@ -1,8 +1,7 @@
 import { Link } from 'react-router-dom';
 import { Skeleton } from '../../components/common/Skeleton.jsx';
-import { PHONE_PAD, PhoneCard, PhoneKv, PhonePill, PhoneRow, PhoneSection } from '../../components/common/phone.jsx';
+import { PHONE_PAD, PhoneCard, PhoneKv, PhonePill, PhoneRow } from '../../components/common/phone.jsx';
 import { PhoneBell, PhoneHeader } from '../../components/layout/PhoneShell.jsx';
-import { formatMoney } from '../../utils/format.js';
 import { WORKLIST_MAX_ROWS } from './dashboardParts.jsx';
 
 // Shared phone blocks of the CEO and sales-manager homes (boards H40, H41). Presentation only: every row opens the
@@ -77,35 +76,5 @@ export function PhoneFigures({ figures, header, children }) {
       ))}
       {children}
     </PhoneCard>
-  );
-}
-
-/** ความเคลื่อนไหวของทีม: one card row per owner. `rows` from summariseByOwner. */
-export function PhoneTeamMovement({ rows, range, catalogReady, ordersFailed, rangeLabel }) {
-  return (
-    <PhoneSection title="ความเคลื่อนไหวของทีม" meta={rangeLabel}>
-      {rows === null ? <PhoneCard className={PHONE_PAD}><Sub>กำลังโหลด…</Sub></PhoneCard> : rows.length === 0 ? (
-        <PhoneCard className={PHONE_PAD}><Sub>ยังไม่มีงานที่เปิดอยู่</Sub></PhoneCard>
-      ) : (
-        <PhoneCard>
-          {rows.map((r) => (
-            <PhoneRow
-              key={r.ownerId}
-              data-testid={`team-row-${r.ownerId}`}
-              to={`/tickets?owner=${r.ownerId}&from=${range.from}&to=${range.to}`}
-              align="start"
-              title={r.ownerName}
-              lines={[
-                `งานที่เปิดอยู่ ${r.open} · ขยับขั้น ${r.moved} · มีกิจกรรม ${r.activity}`,
-                `เลยนัด ${r.overdue} · ไม่เคลื่อนไหว ${r.silent}`,
-                `ยอดที่สั่งซื้อแล้ว ${catalogReady ? formatMoney(r.won) : '—'} · ยอดคาดหวัง ${catalogReady ? formatMoney(r.expected) : '—'}`,
-              ]}
-              trailing={r.silent > 0 ? <PhonePill tone="warn">เงียบ {r.silent}</PhonePill> : null}
-            />
-          ))}
-          {ordersFailed ? <p role="alert" className="m-0 px-4 py-3 text-xs text-danger">โหลดยอดที่สั่งซื้อแล้ว/ยอดคาดหวังไม่สำเร็จ ลองรีเฟรชหน้านี้</p> : null}
-        </PhoneCard>
-      )}
-    </PhoneSection>
   );
 }
