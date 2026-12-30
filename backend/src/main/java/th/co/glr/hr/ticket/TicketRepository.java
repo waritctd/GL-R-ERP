@@ -3672,7 +3672,8 @@ public class TicketRepository {
     /** The deal-level facts that stop an order confirmation being undone; see {@code DealQuotationService#undoRefusal}. */
     public record UndoFacts(boolean bidOrSplit, boolean nonDraftDepositNotice, boolean paymentReceipt,
                             boolean remainingInvoice, boolean importRequest, boolean deliveryRecord,
-                            boolean manualStockDecision, boolean prePortalSettledByExpress) {}
+                            boolean manualStockDecision, boolean prePortalSettledByExpress,
+                            boolean goodsIssue, boolean undoneDelivery) {}
 
     /** One read of every downstream row an undo must not orphan. "Bid or split" = the bid path wrote its
      * BID_OUTCOME_RECORDED right AFTER the promotion event in the same transaction (DealPartyService#recordBidOutcome),
@@ -3706,10 +3707,15 @@ public class TicketRepository {
                         AND e.event_id > COALESCE((SELECT MAX(event_id) FROM sales.ticket_event
                                                     WHERE ticket_id = :t AND kind = 'DEAL_PROMOTED_FROM_QUOTATION'), 0))
                OR EXISTS(SELECT 1 FROM sales.ticket WHERE ticket_id = :t
-                          AND procurement_source_decided_at IS NOT NULL)) AS manual_stock
+                          AND procurement_source_decided_at IS NOT NULL)) AS manual_stock,
+              -- Both point at a delivery round the undo would delete, and neither is ever thrown away.
+              EXISTS(SELECT 1 FROM sales.goods_issue WHERE ticket_id = :t) AS goods_issue,
+              EXISTS(SELECT 1 FROM sales.delivery_record_undone WHERE ticket_id = :t
+                      AND delivery_request_id IS NOT NULL) AS undone_delivery
             """, Map.of("t", ticketId), (rs, n) -> new UndoFacts(rs.getBoolean("bid_or_split"), rs.getBoolean("notice"),
                 rs.getBoolean("receipt"), rs.getBoolean("invoice"), rs.getBoolean("import_req"),
-                rs.getBoolean("delivery"), rs.getBoolean("manual_stock"), rs.getBoolean("pre_portal_settled")));
+                rs.getBoolean("delivery"), rs.getBoolean("manual_stock"), rs.getBoolean("pre_portal_settled"),
+                rs.getBoolean("goods_issue"), rs.getBoolean("undone_delivery")));
     }
 
     /** A delivery round already forwarded to the invoice issuer (or invoiced): an undo never touches one. */

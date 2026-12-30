@@ -8,6 +8,7 @@ import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataAccessException;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -138,6 +139,17 @@ public class ApiExceptionHandler {
             .status(HttpStatus.BAD_REQUEST)
             .body(new ErrorResponse("ต้องส่งคำขอนี้แบบ multipart/form-data",
                 HttpStatus.BAD_REQUEST.value()));
+    }
+
+    /** A write the database refused (a unique or foreign key, a check): a conflict, and no SQL reaches the screen. */
+    @ExceptionHandler(DataIntegrityViolationException.class)
+    ResponseEntity<ErrorResponse> handleDataIntegrity(DataIntegrityViolationException exception, HttpServletRequest request) {
+        log.error("Data integrity violation method={} path={} userId={}",
+            request.getMethod(), request.getRequestURI(), currentUserId(request), exception);
+        return ResponseEntity
+            .status(HttpStatus.CONFLICT)
+            .body(new ErrorResponse("บันทึกไม่ได้ เพราะขัดกับข้อมูลที่มีอยู่ในระบบ กรุณาโหลดหน้าใหม่แล้วลองอีกครั้ง",
+                HttpStatus.CONFLICT.value()));
     }
 
     @ExceptionHandler(DataAccessException.class)

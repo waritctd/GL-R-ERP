@@ -1471,6 +1471,12 @@ public class DeliveryRequestService {
             throw new ApiException(HttpStatus.BAD_REQUEST, "ระบุเหตุผลที่ส่งกลับ (ไม่เกิน 300 ตัวอักษร)");
         }
         TicketSummaryDto s = summary(round.ticketId());
+        // A returned round is open again, and a job has one open round (ux_delivery_request_open).
+        // findOpen also answers this FORWARDED round itself; it lists the sales side's open round first.
+        rounds.findOpen(round.ticketId()).filter(open -> !DeliveryRequestDtos.FORWARDED.equals(open.status())).ifPresent(open -> {
+            throw new ApiException(HttpStatus.CONFLICT, "งานนี้มีคำขอส่งของ ครั้งที่ " + open.roundNo()
+                + " เปิดอยู่แล้ว ต้องส่งต่อหรือลบคำขอนั้นก่อน จึงจะส่งคำขอนี้กลับฝ่ายขายได้");
+        });
         if (!rounds.returnForwarded(rid, actor.id(), reason)) {
             throw new ApiException(HttpStatus.CONFLICT, "เรื่องนี้ถูกดำเนินการแล้ว");
         }

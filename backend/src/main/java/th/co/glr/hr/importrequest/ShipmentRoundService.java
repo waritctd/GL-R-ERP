@@ -520,7 +520,7 @@ public class ShipmentRoundService {
     private void requireRoundMayBeDeleted(ShipmentRoundDto round) {
         if (rounds.hasOwnData(round.id())) {
             throw new ApiException(HttpStatus.CONFLICT,
-                "ล็อตนี้เป็นล็อตสุดท้ายของรอบนำเข้า และรอบนำเข้านี้มีเอกสารหรือข้อมูลที่กรอกไว้ (เรือ เที่ยว ตัวแทน ตู้ วันที่ ฯลฯ) "
+                "ล็อตนี้เป็นล็อตสุดท้ายของรอบนำเข้า และรอบนำเข้านี้มีเอกสาร ใบแจ้งหนี้โรงงาน หรือข้อมูลที่กรอกไว้ (เรือ เที่ยว ตัวแทน ตู้ วันที่ ฯลฯ) "
                     + "กรุณาลบข้อมูลเหล่านั้นหรือย้ายไปรอบนำเข้าใหม่ก่อน");
         }
     }
