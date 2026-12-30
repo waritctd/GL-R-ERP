@@ -469,7 +469,11 @@ public class PayrollRepository {
             .collect(Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue));
     }
 
-    /** Rows for the GET /api/payroll/tax-allowances listing, joined to employee for display. */
+    /**
+     * Rows for the GET /api/payroll/tax-allowances listing, joined to employee for display. Also returns the earlier
+     * year's rows that {@link #findTaxAllowancesByEmployee} carries forward, for anyone with no row covering the
+     * whole of {@code taxYear}.
+     */
     public List<EmployeeTaxAllowanceDto> findTaxAllowanceRows(int taxYear) {
         return jdbc.query("""
             SELECT e.employee_id, e.employee_code,
@@ -482,11 +486,19 @@ public class PayrollRepository {
                    eta.political_donation, eta.child_count,
                    eta.child_count_double, eta.disabled_care_count, eta.disability_card_holder,
                    eta.parent_care_count, eta.provident_fund_allowance,
-                   eta.effective_month, eta.document_reference, eta.updated_at,
+                   eta.tax_year, eta.effective_month, eta.document_reference, eta.updated_at,
                    eta.verification_status, eta.verified_by_id, eta.verified_at, eta.verification_deadline
               FROM hr.employee e
-              JOIN hr.employee_tax_allowance eta ON eta.employee_id = e.employee_id AND eta.tax_year = :taxYear
-             ORDER BY e.employee_code, eta.effective_month
+              JOIN hr.employee_tax_allowance eta ON eta.employee_id = e.employee_id
+               AND (eta.tax_year = :taxYear
+                    OR (eta.tax_year = (SELECT MAX(prior.tax_year)
+                                          FROM hr.employee_tax_allowance prior
+                                         WHERE prior.employee_id = e.employee_id AND prior.tax_year < :taxYear)
+                        AND NOT EXISTS (SELECT 1
+                                          FROM hr.employee_tax_allowance own
+                                         WHERE own.employee_id = e.employee_id AND own.tax_year = :taxYear
+                                           AND own.effective_month = 1)))
+             ORDER BY e.employee_code, eta.tax_year, eta.effective_month
             """,
             Map.of("taxYear", taxYear),
             (rs, rowNum) -> new EmployeeTaxAllowanceDto(
@@ -517,6 +529,7 @@ public class PayrollRepository {
                     rs.getInt("parent_care_count"),
                     money(rs.getBigDecimal("provident_fund_allowance"))
                 ),
+                rs.getInt("tax_year"),
                 rs.getInt("effective_month"),
                 rs.getString("document_reference"),
                 rs.getObject("updated_at", OffsetDateTime.class),

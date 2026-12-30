@@ -74,6 +74,7 @@ export function TaxAllowanceBreakdown({ declaration, caps = [], payrollAllowance
           </p>
           <div className="text-2xs text-text-muted">
             {/* Whole-year ruling (2026-08-31): everything promoted since reads month 1 and is simply "มีผลทั้งปีภาษี". */}
+            {payrollAllowance.carriedFromYear ? `ยกมาจากปีภาษี ${payrollAllowance.carriedFromYear + 543} · ` : ''}
             {Number(payrollAllowance.effectiveMonth) === 1
               ? 'มีผลทั้งปีภาษี'
               : `มีผลตั้งแต่เดือน ${payrollAllowance.effectiveMonth}`}

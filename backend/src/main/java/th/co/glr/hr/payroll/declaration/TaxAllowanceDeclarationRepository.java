@@ -91,6 +91,24 @@ public class TaxAllowanceDeclarationRepository {
             this::mapRow);
     }
 
+    /**
+     * The earlier year's declaration that still feeds payroll in {@code taxYear}: the approved one behind the newest
+     * row in {@code hr.employee_tax_allowance} (see {@code PayrollRepository#findTaxAllowancesByEmployee}).
+     */
+    public Optional<TaxAllowanceDeclarationDto> findCarriedInto(long employeeId, int taxYear) {
+        return jdbc.query(
+            "SELECT " + SELECT_COLUMNS + FROM_JOIN
+                + " WHERE d.employee_id = :employeeId AND d.tax_year < :taxYear"
+                + " AND d.status = 'APPROVED' AND d.applied_at IS NOT NULL"
+                + " AND d.tax_year = (SELECT MAX(a.tax_year) FROM hr.employee_tax_allowance a"
+                + "                    WHERE a.employee_id = :employeeId AND a.tax_year <= :taxYear)"
+                + " AND EXISTS (SELECT 1 FROM hr.employee_tax_allowance a"
+                + "              WHERE a.employee_id = :employeeId AND a.tax_year = d.tax_year"
+                + "                AND a.verification_status <> 'EXPIRED_UNVERIFIED')",
+            Map.of("employeeId", employeeId, "taxYear", taxYear),
+            this::mapRow).stream().findFirst();
+    }
+
     /** HR/CEO register: every declaration, optionally filtered by tax year and/or status. */
     public List<TaxAllowanceDeclarationDto> findRegister(Integer taxYear, TaxAllowanceDeclarationStatus status) {
         StringBuilder sql = new StringBuilder("SELECT " + SELECT_COLUMNS + FROM_JOIN + " WHERE 1 = 1");
