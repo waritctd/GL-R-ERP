@@ -35,6 +35,7 @@ export const queryKeys = {
   paymentSlips: ({ ticketId, status } = {}) => ['payment-slips', 'list', ticketId == null ? '' : Number(ticketId), status ?? ''],
   creditNotes: (ticketId) => ['credit-notes', Number(ticketId)],
   paymentSlipsMissing: () => ['payment-slips', 'missing'],
+  paymentSlipsAiCustomers: (ticketId) => ['payment-slips', 'ai-customers', Number(ticketId)],
   // เอกสารขาย › การเงิน (spec 0015 S8). The slips tab reuses paymentSlips().
   salesDocumentsTaxInvoices: (filters = {}) => ['sales-documents', 'tax-invoices', filters.from ?? '', filters.to ?? '', filters.q ?? ''],
   salesDocumentsMoney: (filters = {}) => ['sales-documents', 'money', filters.from ?? '', filters.to ?? '', filters.q ?? '', filters.docType ?? '', filters.status ?? ''],

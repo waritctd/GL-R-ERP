@@ -111,8 +111,13 @@ function OpenSlipOnce({ ticketId, slipId, actions, outstanding, onOpen }) {
     if (done.current || slips.isLoading) return;
     done.current = true;
     const slip = (slips.data ?? []).find((s) => String(s.id) === slipId);
-    const action = (slip && recordPaymentForShortSlips(actions, [slip], outstanding))
-      ?? ['DEPOSIT_PAID', 'FINAL_PAYMENT', 'RECORD_PAYMENT'].map((k) => actions.find((a) => a.action === k)).find(Boolean);
+    const first = (list, ...names) => names.map((k) => list.find((a) => a.action === k)).find(Boolean);
+    // Spec 0038 AC-7: the slip's own type leads when the job offers it; an older slip behaves as before.
+    const goods = actions.filter((a) => a.action !== 'DEPOSIT_PAID');
+    const byKind = slip?.moneyKind === 'DEPOSIT' ? first(actions, 'DEPOSIT_PAID')
+      : slip?.moneyKind === 'BALANCE' ? recordPaymentForShortSlips(goods, [slip], outstanding) ?? first(goods, 'FINAL_PAYMENT', 'RECORD_PAYMENT') : null;
+    const action = byKind ?? (slip && recordPaymentForShortSlips(actions, [slip], outstanding))
+      ?? first(actions, 'DEPOSIT_PAID', 'FINAL_PAYMENT', 'RECORD_PAYMENT');
     if (slip && action) onOpen(slip, action);
     setSearch((prev) => { const next = new URLSearchParams(prev); next.delete('slip'); return next; }, { replace: true });
   });

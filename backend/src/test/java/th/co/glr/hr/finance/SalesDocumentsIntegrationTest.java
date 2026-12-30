@@ -334,7 +334,7 @@ class SalesDocumentsIntegrationTest extends FinanceDealTestBase {
     private void slipFor(long ticketId, String invoiceNumber, String status) {
         long slip = new th.co.glr.hr.paymentslip.PaymentSlipRepository(jdbc).insert(ticketId,
             attach(ticketId, invoiceNumber + ".pdf", "PAYMENT_SLIP"), new BigDecimal("48150.00"), LocalDate.of(2026, 12, 6), null,
-            salesRepId, invoiceNumber);
+            salesRepId, invoiceNumber, null, null);
         jdbc.update("UPDATE sales.payment_slip SET status = :s, return_reason = CASE WHEN :s = 'RETURNED' THEN 'ยอดไม่ตรง' END WHERE slip_id = :id",
             new MapSqlParameterSource().addValue("s", status).addValue("id", slip));
     }

@@ -34,7 +34,13 @@ class PaymentSlipIntegrationTest extends FinanceDealTestBase {
     @BeforeEach
     void wireSlips() {
         repository = new PaymentSlipRepository(jdbc);
-        slips = new PaymentSlipService(repository, tickets, depositNotices, attachments,
+        var customers = new th.co.glr.hr.customer.CustomerRepository(jdbc);
+        var notices = new th.co.glr.hr.deposit.DepositNoticeService(depositNotices, tickets,
+            new NotificationRepository(jdbc, SalesNotificationMailer.NO_OP), new th.co.glr.hr.deposit.DepositNoticePdfRenderer(),
+            customers, new th.co.glr.hr.customerquotation.CustomerQuotationRepository(jdbc),
+            th.co.glr.hr.support.DocumentBundles.noDownload(jdbc), new th.co.glr.hr.deposit.RemainingInvoiceRepository(jdbc));
+        slips = new PaymentSlipService(repository, tickets, notices,
+            new th.co.glr.hr.deliveryrequest.DeliveryRequestRepository(jdbc), customers, attachments,
             new FileStorageService("/tmp/glr-payment-slip-test-uploads"),
             new NotificationRepository(jdbc, SalesNotificationMailer.NO_OP), new EmployeeAuthRepository(jdbc),
             new AuditService(new AuditLogRepository(jdbc), new com.fasterxml.jackson.databind.ObjectMapper()));
@@ -49,7 +55,60 @@ class PaymentSlipIntegrationTest extends FinanceDealTestBase {
 
     private PaymentSlipDto send(long ticketId, String amount, String invoiceNumber, UserPrincipal actor) {
         return slips.submit(ticketId, new MockMultipartFile("file", "slip.jpg", "image/jpeg", new byte[] {1}),
-            new BigDecimal(amount), LocalDate.of(2026, 1, 5), null, invoiceNumber, actor);
+            new BigDecimal(amount), LocalDate.of(2026, 1, 5), null, invoiceNumber,
+            new PaymentSlipService.Kind("BALANCE", null, null, null, null, null), actor);
+    }
+
+    private PaymentSlipDto sendKind(long ticketId, String moneyKind, Long customerId, String source, String address,
+                                    String branch, UserPrincipal actor) {
+        return slips.submit(ticketId, new MockMultipartFile("file", "slip.jpg", "image/jpeg", new byte[] {1}),
+            BigDecimal.TEN, LocalDate.of(2026, 1, 5), null, null,
+            new PaymentSlipService.Kind(moneyKind, customerId, source, address, branch, null), actor);
+    }
+
+    /** Spec 0038 (#167). */
+    @Test
+    void aDepositSlipNamesWhoTheAiIsFor_keepsItsOwnCopy_andNeverOverwritesAnAddress() {
+        long deal = createS15Deal("DEPOSIT_PAID");
+        long customerId = new th.co.glr.hr.customer.CustomerRepository(jdbc)
+            .create("บริษัท ตัวอย่าง ในงาน จำกัด", null, null, "สำนักงานใหญ่", null).id();
+        jdbc.update("UPDATE sales.ticket SET customer_id = :c WHERE ticket_id = :t", Map.of("c", customerId, "t", deal));
+        long stranger = new th.co.glr.hr.customer.CustomerRepository(jdbc)
+            .create("บริษัท ตัวอย่าง นอกงาน จำกัด", null, "1 ถนนตัวอย่าง", "สำนักงานใหญ่", null).id();
+
+        assertStatus(400, () -> sendKind(deal, null, null, null, null, null, salesRep));
+        assertStatus(400, () -> sendKind(deal, "DEPOSIT", null, null, null, null, salesRep));
+        assertStatus(400, () -> sendKind(deal, "DEPOSIT", customerId, "DEAL", null, null, salesRep));
+        assertStatus(400, () -> sendKind(deal, "DEPOSIT", customerId, "NOPE", "9 ถนนตัวอย่าง", null, salesRep));
+        assertStatus(400, () -> sendKind(deal, "DEPOSIT", customerId, "DEAL", "9 ถนนตัวอย่าง", "12", salesRep));
+        // account does not search the customer list: only the job's names
+        assertStatus(403, () -> sendKind(deal, "DEPOSIT", stranger, "LIST", null, null, accountUser));
+
+        PaymentSlipDto slip = sendKind(deal, "DEPOSIT", customerId, "DEAL", "9 ถนนตัวอย่าง", "00001", salesRep);
+        assertThat(slip.ai().address()).isEqualTo("9 ถนนตัวอย่าง");
+        assertThat(slip.ai().branch()).isEqualTo("00001");
+        // the record had none, so it took the typed one; a later typed address does not replace it
+        PaymentSlipDto again = sendKind(deal, "DEPOSIT", customerId, "DEAL", "ที่อยู่อื่น", null, accountUser);
+        assertThat(again.ai().address()).isEqualTo("9 ถนนตัวอย่าง");
+        jdbc.update("UPDATE customers.customer SET address = 'ย้ายแล้ว' WHERE customer_id = :c", Map.of("c", customerId));
+        assertThat(repository.find(slip.id()).orElseThrow().ai().address()).isEqualTo("9 ถนนตัวอย่าง");
+
+        // a sent-back slip is where the next one starts
+        slips.sendBack(again.id(), "ไม่ชัด", accountUser);
+        slips.withdraw(slip.id(), salesRep);
+        assertThat(slips.aiCustomers(deal, salesRep).returned())
+            .isEqualTo(new PaymentSlipDto.AiStart("DEPOSIT", customerId, "DEAL"));
+
+        // correction: the sender while it waits, a money recorder also once confirmed, nobody else
+        long goods = send(deal, "1000", salesRep).id();
+        var toDeposit = new PaymentSlipService.Kind("DEPOSIT", customerId, "DEAL", null, null, null);
+        assertStatus(403, () -> slips.changeKind(goods, toDeposit, otherRep));
+        assertThat(slips.changeKind(goods, toDeposit, salesRep).ai().address()).isEqualTo("ย้ายแล้ว");
+        jdbc.update("UPDATE sales.payment_slip SET status = 'CONFIRMED' WHERE slip_id = :id", Map.of("id", goods));
+        assertStatus(409, () -> slips.changeKind(goods, toDeposit, salesRep));
+        PaymentSlipDto fixed = slips.changeKind(goods, new PaymentSlipService.Kind("BALANCE", null, null, null, null, null), accountUser);
+        assertThat(fixed.moneyKind()).isEqualTo("BALANCE");
+        assertThat(fixed.ai()).isNull();
     }
 
     private static RecordPaymentRequest payment(String kind, String amount, Long slipId) {

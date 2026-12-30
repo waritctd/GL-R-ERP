@@ -10,6 +10,17 @@ function withQuery(path, params = {}) {
   return text ? `${path}?${text}` : path;
 }
 
+/** A slip's multipart write (spec 0006 / 0038): every given value is a form field, empty ones are left out. */
+async function sendSlipForm(path, method, fields) {
+  const formData = new FormData();
+  Object.entries(fields).forEach(([key, value]) => {
+    if (value !== undefined && value !== null && value !== '') formData.append(key, value instanceof Blob ? value : String(value));
+  });
+  const res = await apiFetch(path, { method, credentials: 'include', headers: csrfHeaders(method), body: formData });
+  if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(err.message || 'อัปโหลดไม่สำเร็จ'); }
+  return res.json();
+}
+
 // A payslip or salary certificate PDF. The server says why it refused (no signer set up, no English name,
 // period not processed), and the employee needs to read that.
 async function fetchSalaryDocument(path) {
@@ -1064,20 +1075,12 @@ export const api = {
     },
     openDeals: (q) => apiRequest(q ? `${API_ROUTES.paymentSlips.openDeals}?q=${encodeURIComponent(q)}` : API_ROUTES.paymentSlips.openDeals),
     missing: () => apiRequest(API_ROUTES.paymentSlips.missing),
-    submit: async ({ ticketId, file, amount, transferDate, note, invoiceNumber }) => {
-      const formData = new FormData();
-      formData.append('ticketId', String(ticketId));
-      formData.append('file', file);
-      formData.append('amount', String(amount));
-      formData.append('transferDate', transferDate);
-      if (note) formData.append('note', note);
-      if (invoiceNumber) formData.append('invoiceNumber', invoiceNumber);
-      const res = await apiFetch(API_ROUTES.paymentSlips.list, {
-        method: 'POST', credentials: 'include', headers: csrfHeaders('POST'), body: formData,
-      });
-      if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(err.message || 'อัปโหลดไม่สำเร็จ'); }
-      return res.json();
-    },
+    // submit and changeKind carry spec 0038's type and AI customer; multipart, so both bypass apiRequest.
+    submit: ({ ticketId, file, amount, transferDate, note, invoiceNumber, ...kind }) =>
+      sendSlipForm(API_ROUTES.paymentSlips.list, 'POST', { ticketId, file, amount, transferDate, note, invoiceNumber, ...kind }),
+    changeKind: (id, kind) => sendSlipForm(API_ROUTES.paymentSlips.action(id, 'kind'), 'PUT', kind),
+    aiCustomers: (ticketId) => apiRequest(API_ROUTES.paymentSlips.aiCustomers(ticketId)),
+    addressFileUrl: (id, inline = false) => `${API_ROUTES.paymentSlips.addressFile(id)}${inline ? '?inline=true' : ''}`,
     fileUrl: (id, inline = false) => `${API_ROUTES.paymentSlips.file(id)}${inline ? '?inline=true' : ''}`,
     sendBack: (id, reason) => apiRequest(API_ROUTES.paymentSlips.action(id, 'return'), { method: 'POST', body: { reason } }),
     withdraw: (id) => apiRequest(API_ROUTES.paymentSlips.action(id, 'withdraw'), { method: 'POST' }),

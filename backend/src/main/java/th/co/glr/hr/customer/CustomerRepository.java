@@ -125,6 +125,14 @@ public class CustomerRepository {
         return updated == 0 ? Optional.empty() : findById(id);
     }
 
+    /** Spec 0038: the address a slip sender typed, saved only when the record has none. An address already there stays. */
+    public void fillAddress(long id, String address, String branch) {
+        jdbc.update("""
+            UPDATE customers.customer SET address = :address, branch = :branch
+             WHERE customer_id = :id AND COALESCE(btrim(address), '') = ''
+            """, new MapSqlParameterSource().addValue("id", id).addValue("address", address).addValue("branch", branch));
+    }
+
     /** Every accounting customer code, for the รหัสลูกค้า picker. */
     public List<AccountingCodeDto> accountingCodes() {
         return jdbc.query("SELECT code, name, tax_id FROM customers.accounting_code ORDER BY code",

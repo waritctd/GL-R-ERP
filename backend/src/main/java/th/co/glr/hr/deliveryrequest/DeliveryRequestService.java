@@ -1167,30 +1167,15 @@ public class DeliveryRequestService {
         return t;
     }
 
-    /** The one tap choices of an editable round, in this order, each customer once. Nothing is selected from them. */
+    /** The one tap choices of an editable round ({@link InvoiceNameChoices}). Nothing is selected from them. */
     private List<InvoiceNameChoice> invoiceNameChoices(DeliveryRequestRepository.Row r, TicketSummaryDto s) {
-        Map<Long, String> ids = new java.util.LinkedHashMap<>();
-        java.util.function.BiConsumer<Long, String> offer = (id, source) -> {
-            if (id != null) {
-                ids.putIfAbsent(id, source);
-            }
-        };
-        offer.accept(s.customerId(), "DEAL");
         String quotationNumber = r.quotationNumber();
         if (quotationNumber == null) {
             List<ApprovedQuotationDto> approved = rounds.approvedQuotations(s.id());
             quotationNumber = approved.size() == 1 ? approved.get(0).number() : null;
         }
-        if (quotationNumber != null) {
-            Long party = depositNotices.quotationPartyCustomerId(s.id(), quotationNumber).orElse(null);
-            offer.accept(party, "QUOTATION");
-            for (var addressee : rounds.issuedNoticeAddressee(s.id(), quotationNumber)) {
-                offer.accept(addressee.orElse(party), "DEPOSIT_NOTICE");
-            }
-        }
-        offer.accept(rounds.previousInvoiceCustomer(s.id(), r.id()).orElse(null), "PREVIOUS_ROUND");
-        return ids.entrySet().stream().flatMap(e -> depositNotices.listedBuyer(e.getKey()).stream()
-            .map(b -> new InvoiceNameChoice(e.getKey(), b.name(), e.getValue()))).toList();
+        return InvoiceNameChoices.of(rounds, depositNotices, s,
+            quotationNumber == null ? List.of() : List.of(quotationNumber), r.id());
     }
 
     /** Who a round is invoiced to, as shown (spec 0014). */
