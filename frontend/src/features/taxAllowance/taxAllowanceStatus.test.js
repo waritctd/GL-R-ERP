@@ -56,6 +56,13 @@ describe('resolvePayrollAllowance', () => {
 describe('hasAllowanceDisagreement (F4) — the one predicate both register surfaces now share', () => {
   const declaration = { allowances: { spouseAllowance: 50000 } };
 
+  it('false against a row carried from an earlier year', () => {
+    const carried = {
+      verificationStatus: 'VERIFIED', carriedFromYear: 2025, allowances: { spouseAllowance: 60000 },
+    };
+    expect(hasAllowanceDisagreement({ ...declaration, taxYear: 2026 }, carried)).toBe(false);
+  });
+
   it('true when an APPLYING payroll row differs from the declared total', () => {
     const applying = { verificationStatus: 'VERIFIED', allowances: { spouseAllowance: 60000 } };
     expect(hasAllowanceDisagreement(declaration, applying)).toBe(true);
