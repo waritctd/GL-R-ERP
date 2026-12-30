@@ -309,7 +309,6 @@ export function DeliveryRequestSheet({ ticketId, user, order, approvedQuotations
           dealName={order.customerName}
           canSearch={canCreateDealQuotationStandalone(user)}
           disabled={!round || sending || savePatch.isPending}
-          showToast={showToast}
           onPick={(invoiceCustomerId, invoiceCustomerSource) => { setError(null); savePatch.mutate({ invoiceCustomerId, invoiceCustomerSource }); }}
           onClear={() => { setError(null); savePatch.mutate({ clearInvoiceCustomer: true }); }}
         />

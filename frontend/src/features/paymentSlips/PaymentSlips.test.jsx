@@ -1,19 +1,23 @@
 import React from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SlipFields, SlipRow, amountMismatch, canEditSlipAmount, unreplacedReturns, unresolvedReturns } from './PaymentSlips.jsx';
+import { CustomerChooser } from '../deposits/AddresseePicker.jsx';
 
 globalThis.React = React;
 
+
 const paymentSlips = vi.hoisted(() => ({
-  fileUrl: (id) => `/api/payment-slips/${id}/file`, editAmount: vi.fn(), submit: vi.fn(async () => ({ slip: {} })),
+  fileUrl: (id) => `/api/payment-slips/${id}/file`, addressFileUrl: (id) => `/api/payment-slips/${id}/address-file`,
+  changeKind: vi.fn(async () => ({ slip: {} })), editAmount: vi.fn(), submit: vi.fn(async () => ({ slip: {} })),
   aiCustomers: vi.fn(async () => ({ choices: [{ customerId: 3, source: 'DEAL', name: 'บริษัท ตัวอย่าง จำกัด', taxId: null, branch: null, address: null }], returned: null, canSearch: false })),
 }));
 
 vi.mock('../../api/index.js', async (importOriginal) => {
   const actual = await importOriginal();
-  return { ...actual, api: { paymentSlips } };
+  const customers = { search: async () => ({ customers: [] }), create: async () => { throw new Error('อีเมลไม่ถูกต้อง'); } };
+  return { ...actual, api: { paymentSlips, customers } };
 });
 
 const wrap = (node) => render(<QueryClientProvider client={new QueryClient()}>{node}</QueryClientProvider>);
@@ -56,6 +60,31 @@ describe('slip type and AI name (spec 0038)', () => {
     expect(screen.getByTestId('slip-ai').textContent).toContain('9 ถนนตัวอย่าง');
     expect(screen.getByText('ไม่ระบุประเภท')).toBeTruthy();
     expect(screen.getAllByRole('button', { name: 'แก้ประเภท / ชื่อที่ออก AI' })).toHaveLength(1);
+  });
+});
+
+describe('slip type review fixes (#167)', () => {
+  it('shows why a new customer was refused, until the next edit', async () => {
+    wrap(<CustomerChooser id="c" />);
+    fireEvent.click(screen.getByRole('button', { name: /เพิ่มลูกค้าใหม่/ }));
+    const name = screen.getByLabelText(/ชื่อบริษัท/);
+    fireEvent.change(name, { target: { value: 'บริษัท ตัวอย่าง จำกัด' } });
+    fireEvent.click(screen.getByRole('button', { name: 'ใช้ลูกค้านี้' }));
+    expect((await screen.findByRole('alert')).textContent).toBe('อีเมลไม่ถูกต้อง');
+    fireEvent.change(name, { target: { value: 'ก' } });
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('lets a wrong address file be replaced while the record has no address', async () => {
+    const ai = { customerId: 3, source: 'DEAL', name: 'บริษัท ตัวอย่าง จำกัด', address: null, addressAttachmentId: 9, addressFileName: 'wrong.pdf' };
+    wrap(<ul><SlipRow slip={slip({ status: 'CONFIRMED', moneyKind: 'DEPOSIT', ai })} user={{ id: 2, role: 'account' }} /></ul>);
+    fireEvent.click(screen.getByRole('button', { name: 'แก้ประเภท / ชื่อที่ออก AI' }));
+    expect(await screen.findByText('ไฟล์ปัจจุบัน: wrong.pdf')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'พิมพ์ที่อยู่' })).toBeTruthy();
+    expect(screen.queryByText(/ยังไม่มีที่อยู่/)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'บันทึก' }));
+    await waitFor(() => expect(paymentSlips.changeKind).toHaveBeenCalled());
+    expect(paymentSlips.changeKind.mock.calls[0][1]).toMatchObject({ aiCustomerId: 3, aiAddress: undefined, addressFile: null });
   });
 });
 

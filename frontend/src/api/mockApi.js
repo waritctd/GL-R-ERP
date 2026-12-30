@@ -11561,8 +11561,8 @@ function mockSlipKind({ moneyKind, aiCustomerId, aiCustomerSource, aiAddress, ai
   if (!c.address && aiAddress) Object.assign(c, { address: aiAddress, branch: aiBranch || 'สำนักงานใหญ่' });
   return { moneyKind, ai: {
     customerId: c.id, source: aiCustomerSource, name: c.name, taxId: c.taxId || null, branch: c.taxId || c.branch !== 'สำนักงานใหญ่' ? c.branch : null,
-    address: c.address || null, addressAttachmentId: addressFile ? 1 : same ? current.addressAttachmentId : null,
-    addressFileName: addressFile?.name ?? (same ? current.addressFileName : null), addressMimeType: addressFile?.type ?? null,
+    address: c.address || null, addressAttachmentId: addressFile ? 1 : same && !aiAddress ? current.addressAttachmentId : null,
+    addressFileName: addressFile?.name ?? (same && !aiAddress ? current.addressFileName : null), addressMimeType: addressFile?.type ?? null,
   } };
 }
 
