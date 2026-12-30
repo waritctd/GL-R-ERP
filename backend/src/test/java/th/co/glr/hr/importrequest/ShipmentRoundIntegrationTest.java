@@ -525,7 +525,18 @@ class ShipmentRoundIntegrationTest extends AbstractPostgresIntegrationTest {
         irService.get(order, importUser);
         assertRefused(() -> irService.get(order, otherRep), HttpStatus.FORBIDDEN);
         assertRefused(() -> irService.renderStored(order, otherRep), HttpStatus.FORBIDDEN);
-        assertThat(irService.renderStored(order, owner)).isNotEmpty();
+        // the printed Code cell carries the model beside a differing code, and the same text only once
+        String setLine = "UPDATE sales.import_request_item SET code = :c, model = :m WHERE import_request_id = :r";
+        jdbc.update(setLine, Map.of("c", "ZX-101", "m", "Quartzo", "r", order));
+        assertThat(pdfText(irService.renderStored(order, owner))).contains("ZX-101 · Quartzo");
+        jdbc.update(setLine, Map.of("c", "Quartzo", "m", " quartzo ", "r", order));
+        assertThat(pdfText(irService.renderStored(order, owner)).toLowerCase()).containsOnlyOnce("quartzo");
+        jdbc.update(setLine, Map.of("c", "Quartzo Matt 60x120", "m", "quartzo", "r", order));
+        assertThat(pdfText(irService.renderStored(order, owner)).toLowerCase()).containsOnlyOnce("quartzo");
+        jdbc.update(setLine, Map.of("c", "YZI612S50", "m", "S50", "r", order));
+        assertThat(pdfText(irService.renderStored(order, owner))).contains("YZI612S50 · S50");
+        jdbc.update(setLine, Map.of("c", "ZX-101", "m", "Quar\ttzo 石", "r", order));
+        assertThat(pdfText(irService.renderStored(order, owner))).contains("ZX-101 · Quar tzo ?");
         jdbc.update("INSERT INTO hr.employee_grant (employee_id, capability) SELECT employee_id, 'SEE_SHOWROOM_ORDERS' FROM hr.employee WHERE employee_id = :id ON CONFLICT (employee_id, capability) WHERE revoked_at IS NULL DO NOTHING", Map.of("id", otherRep.id()));
         irService.get(order, otherRep);
         long sample = noProject.create(orderRequest("SAMPLE", 3), owner).id();
@@ -1414,5 +1425,13 @@ class ShipmentRoundIntegrationTest extends AbstractPostgresIntegrationTest {
     private long employee(String code) {
         return jdbc.queryForObject("INSERT INTO hr.employee (employee_code, first_name_th, last_name_th)"
             + " VALUES (:c, 'ทดสอบ', 'รอบ') RETURNING employee_id", Map.of("c", code), Long.class);
+    }
+
+    private static String pdfText(byte[] pdf) {
+        try (var doc = org.apache.pdfbox.Loader.loadPDF(pdf)) {
+            return new org.apache.pdfbox.text.PDFTextStripper().getText(doc).replaceAll("\\s+", " ");
+        } catch (java.io.IOException e) {
+            throw new java.io.UncheckedIOException(e);
+        }
     }
 }

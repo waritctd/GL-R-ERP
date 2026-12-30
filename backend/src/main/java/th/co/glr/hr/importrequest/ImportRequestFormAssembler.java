@@ -2,6 +2,7 @@ package th.co.glr.hr.importrequest;
 
 import java.time.LocalDate;
 import java.util.List;
+import java.util.regex.Pattern;
 import th.co.glr.hr.importrequest.ImportRequestQueryRepository.BrandLines;
 import th.co.glr.hr.importrequest.ImportRequestQueryRepository.Line;
 import th.co.glr.hr.importrequest.ImportRequestQueryRepository.TicketSnapshot;
@@ -73,9 +74,25 @@ final class ImportRequestFormAssembler {
             row.issuedByName(),
             factoryCopy ? null : row.depositReceivedDate(),
             row.items().stream()
-                .map(it -> new ImportRequestFormData.Line(it.seq(), it.code(), it.size(), it.qty(),
+                .map(it -> new ImportRequestFormData.Line(it.seq(), codeWithModel(it.code(), it.model()), it.size(), it.qty(),
                                                           it.unit(), it.note()))
                 .toList());
+    }
+
+    /** The Code cell: "code · model", or whichever one is present. A model already in the code as a whole word
+     * (older lines typed it there, e.g. "Paris-R Natural" + "Paris") is not repeated. */
+    private static String codeWithModel(String code, String model) {
+        String c = blankToNull(code);
+        String m = blankToNull(model);
+        if (c == null) {
+            return m;
+        }
+        return m == null || containsWord(c, m) ? c : c + " · " + m;
+    }
+
+    private static boolean containsWord(String text, String word) {
+        return Pattern.compile("(?<![\\p{L}\\p{N}])" + Pattern.quote(word) + "(?![\\p{L}\\p{N}])",
+                               Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE).matcher(text).find();
     }
 
     private static String blankToNull(String s) {
