@@ -27,7 +27,7 @@ The payment already has `express_doc_no` and `receipt_ref`. Neither fits. Both t
 ## Decision
 
 - **Data**: `ai_number`, `ai_date` and `ai_attachment_id` on `sales.payment_receipt_all`, then re-create the `sales.payment_receipt` view (see the note in V310). `sales.notice_ai_event.notice_kind` also accepts `RECEIPT`. Nothing is backfilled.
-- **API**: `PUT /api/payment-receipts/{id}/ai`, same body and answer shape as the two notice endpoints, in `NoticeAiService`. It refuses a payment that has an issued notice, and points to that notice.
+- **API**: `PUT /api/payment-receipts/{id}/ai`, same body and answer shape as the two notice endpoints, in `NoticeAiService`. It refuses a first number on a payment that has an issued notice or tax invoice; a saved one stays editable.
 - **Reads to extend**: the receipt rows in `SalesDocumentsRepository`, `PaymentReceiptDto`, the job search in `TicketRepository`, the AI step in `JobPathRepository`, the other jobs warning in `NoticeAiService`.
 - **Screens**: reuse `NoticeAiLine` and `NoticeAiDialog` with a third kind, `receipt`.
 

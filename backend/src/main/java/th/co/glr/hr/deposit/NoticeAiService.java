@@ -61,20 +61,23 @@ public class NoticeAiService {
         return new AiResult<>(doc, otherJobs(doc.aiNumber(), ticketId));
     }
 
-    /** Spec 0037: a payment with no issued notice and no tax invoice holds the number itself. Clearing is always allowed. */
+    /** Spec 0037: a payment with no issued notice and no tax invoice holds the number itself.
+     * Once saved it stays editable, and clearing is always allowed. */
     @Transactional
     public AiResult<PaymentReceiptDto> setReceiptAi(long id, NoticeAiRequest req, UserPrincipal actor) {
         requireActor(actor);
         // the view: a reversed payment is not found
-        var row = jdbc.query("SELECT ticket_id, kind FROM sales.payment_receipt WHERE receipt_id = :id FOR UPDATE",
-            Map.of("id", id), (rs, n) -> Map.entry(rs.getLong("ticket_id"), rs.getString("kind"))).stream().findFirst()
+        var row = jdbc.queryForList("SELECT ticket_id, kind, ai_number FROM sales.payment_receipt WHERE receipt_id = :id FOR UPDATE",
+            Map.of("id", id)).stream().findFirst()
             .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "ไม่พบรายการรับเงินนี้"));
-        long ticketId = row.getKey();
+        long ticketId = ((Number) row.get("ticket_id")).longValue();
         if (req != null && req.aiNumber() != null && !req.aiNumber().isBlank()) {
-            if (!"DEPOSIT".equals(row.getValue()) && !"BALANCE".equals(row.getValue())) {
+            if (!"DEPOSIT".equals(row.get("kind")) && !"BALANCE".equals(row.get("kind"))) {
                 throw new ApiException(HttpStatus.CONFLICT, "ใส่เลข AI ได้เฉพาะรายการรับเงินมัดจำหรือค่าสินค้า");
             }
-            requireUncovered(id);
+            if (row.get("ai_number") == null) {
+                requireUncovered(id);
+            }
         }
         write(RECEIPT, "sales.payment_receipt", "receipt_id", id, ticketId, req, actor);
         PaymentReceiptDto doc = receipt(ticketId, id);
