@@ -14250,8 +14250,8 @@ export const api = {
       return delay({ ticket: buildTicketDetail(ticket) });
     },
 
-    async confirmFinalPayment(id) {
-      return api.finance.confirmFinalPayment(id);
+    async confirmFinalPayment(id, options) {
+      return api.finance.confirmFinalPayment(id, options);
     },
 
     // Deal pipeline (V50): mirrors TicketService.updateStage/markLost/reopenDeal. Gates come from stageMeta

@@ -488,7 +488,7 @@ export const api = {
     markIrSent: (id) => apiRequest(API_ROUTES.tickets.action(id, 'ir-sent'), { method: 'POST' }),
     markShipping: (id) => apiRequest(API_ROUTES.tickets.action(id, 'shipping'), { method: 'POST' }),
     markGoodsReceived: (id) => apiRequest(API_ROUTES.tickets.action(id, 'goods-received'), { method: 'POST' }),
-    confirmFinalPayment: (id) => apiRequest(API_ROUTES.finance.action(id, 'final-payment'), { method: 'POST' }),
+    confirmFinalPayment: (id, options = {}) => apiRequest(withQuery(API_ROUTES.finance.action(id, 'final-payment'), duplicateQuery(options)), { method: 'POST' }),
     // Deal pipeline (V50): manual stage change / lost / reopen on the deal itself.
     updateStage: (id, payload) => apiRequest(API_ROUTES.tickets.action(id, 'stage'), { method: 'POST', body: payload }),
     markLost: (id, payload) => apiRequest(API_ROUTES.tickets.action(id, 'lost'), { method: 'POST', body: payload }),

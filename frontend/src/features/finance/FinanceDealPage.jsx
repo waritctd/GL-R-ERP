@@ -30,6 +30,7 @@ import { orderActions, pickPrimaryAction, recordPaymentForShortSlips } from './f
 import { PhoneDealHero, PhoneMoneyBand, PhoneSteps } from './FinanceDealPhone.jsx';
 import { ReceiptsPanel } from './ReceiptsPanel.jsx';
 import { ReversePaymentModal } from './ReversePaymentModal.jsx';
+import { PossibleDuplicateDialog } from './PossibleDuplicateDialog.jsx';
 import { hasNoDeposit } from './moneyMilestone.js';
 import { paymentPrefill } from './paymentPrefill.js';
 import { hasPaymentStatusWords, paymentStatusWords } from './paymentReversal.js';
@@ -725,17 +726,9 @@ export function FinanceDealPage({ user, showToast }) {
         />
       ) : null}
       {possibleDuplicate ? (
-        <ConfirmDialog
-          open
-          title="อาจซ้ำกับรายการที่อัปโหลดแล้ว"
-          confirmLabel="เป็นคนละรายการ บันทึกต่อ"
-          cancelLabel="ไม่บันทึก"
+        <PossibleDuplicateDialog
+          expressDocNo={possibleDuplicate.expressDocNo}
           busy={busy}
-          message={(
-            <p className="m-0 text-text-secondary leading-normal">
-              {'อาจซ้ำกับ ' + possibleDuplicate.expressDocNo + ' ที่อัปโหลดแล้ว — ยอดเท่ากันและวันที่ใกล้กันบนงานนี้ บันทึกต่อเฉพาะเมื่อเป็นเงินคนละรายการ'}
-            </p>
-          )}
           onConfirm={() => actionMutation.mutate({ call: possibleDuplicate.call, usedSlipId: possibleDuplicate.usedSlipId, options: { confirmPossibleDuplicate: true } })}
           onCancel={() => { setPossibleDuplicate(null); setFlow(null); }}
         />

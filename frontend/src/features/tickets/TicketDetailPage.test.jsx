@@ -459,6 +459,45 @@ describe('TicketDetailPage', () => {
     expect(screen.getAllByText(/PR-2026-0701/).length).toBeGreaterThan(0);
   });
 
+  it('asks before recording a final payment that looks like an uploaded one, then records it on yes', async () => {
+    api.tickets.get.mockResolvedValueOnce({
+      ticket: buildTicket({
+        summary: {
+          status: 'quotation_issued',
+          paymentStage: 'AWAITING_FINAL_PAYMENT',
+          amountPayable: 132500,
+          amountPaid: 100000,
+          amountOutstanding: 32500,
+        },
+      }),
+    });
+    api.tickets.actions.mockResolvedValueOnce({
+      currentState: {
+        lifecycle: 'ACTIVE',
+        salesStage: 'DELIVERY_SCHEDULING',
+        paymentStatus: 'AWAITING_FINAL_PAYMENT',
+        fulfillmentStatus: null,
+        status: 'quotation_issued',
+      },
+      availableActions: [{ action: 'FINAL_PAYMENT', kind: 'payment', label: 'ยืนยันชำระครบ' }],
+    });
+    const refusal = Object.assign(new Error('อาจซ้ำกับรายการที่อัปโหลดแล้ว'), {
+      status: 409, details: { code: 'POSSIBLE_DUPLICATE', expressDocNo: 'RE-TEST-0001' },
+    });
+    api.tickets.confirmFinalPayment.mockRejectedValueOnce(refusal).mockResolvedValue({ deal: { id: 701 } });
+
+    renderTicketDetailPage(accountUser);
+
+    fireEvent.click(await screen.findByRole('button', { name: 'ยืนยันชำระครบ (Final Payment)' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'ยืนยันชำระครบ' }));
+
+    expect(await screen.findByText(/อาจซ้ำกับ RE-TEST-0001 ที่อัปโหลดแล้ว/)).not.toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'เป็นคนละรายการ บันทึกต่อ' }));
+
+    await waitFor(() => expect(api.tickets.confirmFinalPayment).toHaveBeenLastCalledWith(701, { confirmPossibleDuplicate: true }));
+    await waitFor(() => expect(screen.queryByText(/อาจซ้ำกับ RE-TEST-0001/)).toBeNull());
+  });
+
   describe('sticky header primary CTA — verify-close', () => {
     // The CEO's close is irreversible, so the click only opens a confirm; verifyClose runs once, on
     // confirm. (The account's ticket-detail-confirm-close stays one click, not covered here.)
