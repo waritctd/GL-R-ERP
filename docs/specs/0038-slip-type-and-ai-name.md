@@ -1,7 +1,7 @@
 # 0038. A slip says what the money is, and who the AI is issued to (request #167, board SL1)
 
 **Date**: 2026-12-30
-**Status**: Proposed
+**Status**: Accepted (board SL1 approved 2026-12-30)
 
 ## Summary
 
