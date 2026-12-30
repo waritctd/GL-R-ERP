@@ -253,7 +253,8 @@ public class DeliveryRequestRepository {
                        AND s.source_invoice_number = r.invoice_number) AS invoice_slip_pending,
                    (d.deposit_notice_id IS NOT NULL
                      OR EXISTS (SELECT 1 FROM sales.payment_receipt pr WHERE pr.ticket_id = t.ticket_id AND pr.source = 'PRE_PORTAL')) AS has_deposit,
-                   d.ai_number
+                   COALESCE(d.ai_number, (SELECT pr.ai_number FROM sales.payment_receipt pr WHERE pr.ticket_id = t.ticket_id
+                       AND pr.kind = 'DEPOSIT' AND pr.ai_number IS NOT NULL ORDER BY pr.receipt_id DESC LIMIT 1)) AS ai_number
               FROM sales.delivery_request r
               JOIN sales.ticket t ON t.ticket_id = r.ticket_id
               LEFT JOIN sales.quotation q ON q.quotation_id = r.quotation_id

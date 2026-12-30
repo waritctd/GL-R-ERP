@@ -385,7 +385,7 @@ public class TicketRepository {
                     OR EXISTS (SELECT 1 FROM sales.delivery_request sdr WHERE sdr.ticket_id = t.ticket_id
                                AND sdr.invoice_number ILIKE :search)
                     OR EXISTS (SELECT 1 FROM sales.payment_receipt spr WHERE spr.ticket_id = t.ticket_id
-                               AND spr.receipt_ref ILIKE :search))
+                               AND (spr.receipt_ref ILIKE :search OR spr.ai_number ILIKE :search)))
             """);
     }
 
@@ -2395,7 +2395,7 @@ public class TicketRepository {
                 OR EXISTS (SELECT 1 FROM sales.receipt_import_row WHERE receipt_id = :r)
                 OR EXISTS (SELECT 1 FROM sales.receipt_import_allocation WHERE receipt_id = :r)
                 OR EXISTS (SELECT 1 FROM sales.payment_receipt
-                            WHERE receipt_id = :r AND (express_doc_no IS NOT NULL OR credit_note_id IS NOT NULL))
+                            WHERE receipt_id = :r AND (express_doc_no IS NOT NULL OR credit_note_id IS NOT NULL OR ai_number IS NOT NULL))
             """, Map.of("r", receiptId), Boolean.class));
     }
 
@@ -2601,17 +2601,21 @@ public class TicketRepository {
 
     public List<PaymentReceiptDto> findReceiptsByTicket(long ticketId) {
         return jdbc.query("""
-            SELECT r.receipt_id, r.ticket_id, r.kind, r.amount, r.currency,
-                   r.received_at, r.recorded_by,
+            SELECT pr.receipt_id, pr.ticket_id, pr.kind, pr.amount, pr.currency,
+                   pr.received_at, pr.recorded_by,
                    NULLIF(TRIM(CONCAT_WS(' ', e.first_name_th, e.last_name_th)), '') AS recorded_by_name,
-                   r.note, r.deposit_notice_id, r.receipt_ref, r.created_at, r.source, r.customer_name,
-                   r.express_done_at, r.express_done_by, r.split_from_receipt_id,
-                   NULLIF(TRIM(CONCAT_WS(' ', xe.first_name_th, xe.last_name_th)), '') AS express_done_by_name
-              FROM sales.payment_receipt r
-              JOIN hr.employee e ON e.employee_id = r.recorded_by
-              LEFT JOIN hr.employee xe ON xe.employee_id = r.express_done_by
-             WHERE r.ticket_id = :ticketId
-             ORDER BY r.received_at ASC, r.receipt_id ASC
+                   pr.note, pr.deposit_notice_id, pr.receipt_ref, pr.created_at, pr.source, pr.customer_name,
+                   pr.express_done_at, pr.express_done_by, pr.split_from_receipt_id,
+                   NULLIF(TRIM(CONCAT_WS(' ', xe.first_name_th, xe.last_name_th)), '') AS express_done_by_name,
+                   pr.ai_number, pr.ai_date, pr.ai_attachment_id,
+                   pr.kind IN ('DEPOSIT', 'BALANCE') AND dr.invoice_number IS NULL AND dn.id IS NULL AND rn.id IS NULL AS ai_open,
+                   COALESCE(dr.invoice_number, dn.ai_number, rn.ai_number) IS NOT NULL AS ai_superseded
+              FROM sales.payment_receipt pr
+              JOIN hr.employee e ON e.employee_id = pr.recorded_by
+              LEFT JOIN hr.employee xe ON xe.employee_id = pr.express_done_by
+            """ + th.co.glr.hr.salesdocuments.SalesDocumentsRepository.RECEIPT_COVER_JOINS + """
+             WHERE pr.ticket_id = :ticketId
+             ORDER BY pr.received_at ASC, pr.receipt_id ASC
             """,
             Map.of("ticketId", ticketId),
             (rs, rowNum) -> {
@@ -2635,7 +2639,12 @@ public class TicketRepository {
                     rs.getTimestamp("express_done_at") == null ? null : rs.getTimestamp("express_done_at").toInstant(),
                     (Long) rs.getObject("express_done_by"),
                     rs.getString("express_done_by_name"),
-                    rs.getObject("split_from_receipt_id", Long.class)
+                    rs.getObject("split_from_receipt_id", Long.class),
+                    rs.getString("ai_number"),
+                    rs.getObject("ai_date", java.time.LocalDate.class),
+                    rs.getObject("ai_attachment_id", Long.class),
+                    rs.getBoolean("ai_open"),
+                    rs.getBoolean("ai_superseded")
                 );
             });
     }
