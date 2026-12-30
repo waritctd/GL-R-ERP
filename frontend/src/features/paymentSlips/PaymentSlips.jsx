@@ -318,7 +318,7 @@ export function SlipActions({ slip, user, ticketId, amountDue, defaultNote, invo
       {pending && (canRecordMoney(user) || role === 'ceo') ? (
         <Link to={canRecordMoney(user) && slip?.id != null ? `/finance/deals/${ticketId}?slip=${slip.id}` : `/finance/deals/${ticketId}`} className="inline-flex items-center rounded-md bg-info px-4 py-2 mobile:min-h-11 text-sm font-bold text-surface no-underline">ยืนยันรับเงิน</Link>
       ) : null}
-      {sender && (!slip || returned) ? (
+      {sender && (!slip || (returned && slip.dealOpen !== false)) ? (
         <Button type="button" variant={variant ?? (role === 'account' ? 'secondary' : 'primary')} className="mobile:min-h-11" onClick={() => setModal('attach')}>{attachLabel}</Button>
       ) : null}
       <ErrorLine error={error} />
@@ -458,9 +458,14 @@ export function SlipQueue({ user }) {
 }
 
 /** Slips account sent back that the viewer has not replaced yet. */
-export function unresolvedReturns(slips) {
+export function unreplacedReturns(slips) {
   return slips.filter((s) => s.status === 'RETURNED'
     && !slips.some((n) => n.ticketId === s.ticketId && n.id > s.id && n.status !== 'WITHDRAWN' && n.status !== 'RETURNED'));
+}
+
+/** The ones still waiting to be re-sent: a closed job accepts no new slip. */
+export function unresolvedReturns(slips) {
+  return unreplacedReturns(slips).filter((s) => s.dealOpen !== false);
 }
 
 /** Sales today screen: a returned slip is work to do. */
