@@ -126,6 +126,16 @@ class DepositNoticeRepositoryDepositPercentIntegrationTest extends AbstractPostg
             new BigDecimal("2500")), depositNotices.findById(docId).orElseThrow().items(), "DRAFT");
         assertNotice(docId, "0", "0.00", "2500.00", english);
         assertThat(depositNotices.findById(docId).orElseThrow().depositPercent()).isEqualByComparingTo("0.25");
+
+        // an ISSUED notice keeps the rate it went out with, so an edit never changes the total under its number
+        jdbc.update("""
+            UPDATE sales.deposit_notice SET status = 'ISSUED', vat_percent = 0.07, vat_amount = 210.00,
+                   total_payable = 3210.00, deposit_amount = 3000.00, typed_total = NULL, deposit_percent = 0.30
+             WHERE deposit_notice_id = :id""", new MapSqlParameterSource("id", docId));
+        depositNotices.update(docId, new DepositNoticeDraftRequest("Test Co.", null, null, null,
+            "QTD" + english + "-" + quotationVersionSeq, new BigDecimal("0.30"), List.of("note"), null),
+            depositNotices.findById(docId).orElseThrow().items(), "ISSUED");
+        assertNotice(docId, "0.07", "210.00", "3210.00", english);
     }
 
     private long createNotice(long ticketId, String reference) {
