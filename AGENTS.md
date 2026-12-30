@@ -5,7 +5,7 @@ HR and Sales/CRM portal for GL&R, growing into an ERP. The UI is Thai. **This re
 ## Stack
 
 - **Language / Runtime**: Java 21 (`backend/`), JavaScript on Node 22 (`frontend/`, no TypeScript)
-- **Framework**: Spring Boot 4 with plain JDBC and Flyway on PostgreSQL 16; React 18, Vite 8, Tailwind 4
+- **Framework**: Spring Boot 4 with plain JDBC and Flyway on PostgreSQL 16; React 19, Vite 8, Tailwind 4
 - **Key dependencies**: TanStack Query, react-hook-form with zod, Apache POI and LibreOffice for documents, Vitest, Playwright
 - **Package manager**: Maven wrapper (`backend/mvnw`), npm (`frontend/`)
 - **Hosting**: Vercel builds the frontend from `main`. The backend image and Postgres run on the office server (`ops/onprem/README.md`)

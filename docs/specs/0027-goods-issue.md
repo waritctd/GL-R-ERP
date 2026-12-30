@@ -1,7 +1,7 @@
 # 0027. ใบจ่ายสินค้า (goods issue paper, F-WH-012(1))
 
 **Date**: 2026-12-16
-**Status**: In Progress
+**Status**: Accepted
 
 ## Summary
 

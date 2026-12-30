@@ -1,7 +1,7 @@
 # 0016. Import treasury: bank debt, factory payments, forward contracts, rates, price files
 
 **Date**: 2026-12-09
-**Status**: Proposed
+**Status**: In Progress
 
 ## Summary
 

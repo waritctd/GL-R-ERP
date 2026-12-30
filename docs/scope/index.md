@@ -47,7 +47,7 @@ Code pointers are short. `hr/<package>` means `backend/src/main/java/th/co/glr/h
 | 32 | Finance workspace and receipts import | Finance | existing |
 | 33 | Add on orders | Slice 1 | planned |
 | 34 | Document generators follow the quotation editor | Slice 2 | planned |
-| 35 | Weekly report replacement | Slice 3 | in-progress |
+| 35 | Weekly report replacement | Slice 3 | done |
 | 36 | Import adds or moves a line on a contacted factory | Slice 4 | in-progress |
 | 37 | Import treasury (การเงินนำเข้า) | Import and fulfilment | in-progress |
 | 38 | การขนส่ง tidy up: one switch, clear round names, lighter deal tab | Import and fulfilment | in-progress |
@@ -77,14 +77,14 @@ Code pointers are short. `hr/<package>` means `backend/src/main/java/th/co/glr/h
 | 62 | ยอดขายร้านค้าฝาก | Slice 14 | planned |
 | 63 | Stock count | Slice 14 | planned |
 | 64 | Stock and reservations to Excel | Slice 14 | planned |
-| 65 | Photos and PDF on แจ้งปัญหา / ขอฟีเจอร์ | Platform | in-progress |
+| 65 | Photos and PDF on แจ้งปัญหา / ขอฟีเจอร์ | Platform | done |
 
 ## Epics
 
-- [Platform](platform.md): features 1 to 9 existing, 65 in-progress.
+- [Platform](platform.md): features 1 to 9 existing, 65 done.
 - [HR](hr.md): features 10 to 15, all existing.
 - [Payroll](payroll.md): features 16 to 19, all existing.
-- [Sales](sales.md): features 20 to 26 existing, 33 and 34 planned, 35, 36 and 39 in progress, 40 to 43 done.
+- [Sales](sales.md): features 20 to 26 existing, 33 and 34 planned, 36 and 39 in progress, 35 and 40 to 43 done.
 - [Import and fulfilment](import-fulfilment.md): features 27 to 29 existing, 30, 37 and 38 in progress.
 - [Finance](finance.md): features 31 and 32, both existing.
 - [Speed and growth](performance.md): feature 44 in progress, 45 to 52 planned.

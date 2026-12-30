@@ -1,7 +1,7 @@
 # 0032. ใบยืมสินค้า and ใบรับคืนสินค้า (loans that are tracked until the goods are back)
 
 **Date**: 2026-12-24
-**Status**: Proposed
+**Status**: In Progress
 
 ## Summary
 

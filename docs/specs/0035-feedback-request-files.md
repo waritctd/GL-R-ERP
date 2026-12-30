@@ -1,7 +1,7 @@
 # 0035. Photos and PDF on แจ้งปัญหา / ขอฟีเจอร์
 
 **Date**: 2026-12-26
-**Status**: In Progress
+**Status**: Accepted
 
 ## Summary
 

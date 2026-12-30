@@ -43,7 +43,7 @@ Three calls are still open and belong in the spec: keep or drop the side preview
 
 ## Slice 3: Weekly report replacement
 
-### 35. Weekly report replacement · in-progress
+### 35. Weekly report replacement · done
 The portal writes the weekly sales report that reps now write by hand, so keeping deals current in the portal is all a rep has to do. Deal lists by date range and the receipts import already exist (features 21 and 32). Spec: [0003](../specs/0003-weekly-report-and-today.md)
 **Done when:** each rep's weekly report is produced from portal data with an expected payment date per deal, late dates are shown as slips and not as errors, the received amount matches the accounting receipts (every order counts, Ploy 2026-11-26), and managers and the CEO have a team view of every rep's report and of slipped payments. No quiet-job measure (Ploy, 2026-11-26).
 - [x] Design it (spec): `/architect weekly report replacement`
@@ -53,7 +53,7 @@ The portal writes the weekly sales report that reps now write by hand, so keepin
   - [x] Rep งานวันนี้ redesign
   - [x] Manager งานวันนี้ redesign
 - [x] Verify it: real-app walk on a demo database, rep and manager, desktop and phone (2026-11-26)
-- [ ] Test it: `/test weekly report replacement`
+- [x] Test it: `/test weekly report replacement`
 
 ## Slice 4: Import corrects factory lines
 
