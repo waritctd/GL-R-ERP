@@ -1257,10 +1257,18 @@ public class LeaveService {
     }
 
     /**
-     * §5.3.5 VACATION carry-forward: returns (computing and memoizing on first need) the
-     * grant {@code earnedYear} produces for {@code earnedYear + 1} -- i.e. {@code earnedYear}'s own
-     * unused quota, capped so it can never itself have been inflated by a still-live carry-in from
-     * {@code earnedYear - 1} (see the non-accumulation note below).
+     * §5.3.5 VACATION carry-forward: returns the grant {@code earnedYear} produces for {@code
+     * earnedYear + 1} -- i.e. {@code earnedYear}'s own unused quota, capped so it can never itself
+     * have been inflated by a still-live carry-in from {@code earnedYear - 1} (see the
+     * non-accumulation note below).
+     *
+     * <p><b>{@code hr.leave_carryover} is a stored copy, not a frozen result.</b> Usage is recomputed
+     * from the recorded requests on every call and the row is rewritten when it differs, because
+     * {@code earnedYear}'s usage can still change after the year ends (a pending request rejected or
+     * cancelled, a day recorded late). The one thing kept from an existing row is {@code
+     * own_quota_days}, so a later change to the quota setting does not rewrite a past year's
+     * entitlement. Splits already recorded on {@code earnedYear + 1} requests are never touched; if
+     * the grant shrinks below what they used, {@link #carriedInRemaining} stops at zero.
      *
      * <p><b>Availability gates, both fail CLOSED (return ZERO, write nothing):</b>
      * <ul>
@@ -1268,10 +1276,8 @@ public class LeaveService {
      *       back -- see that constant's Javadoc. Recursion bottoms out here.</li>
      *   <li>{@code earnedYear} has not fully elapsed yet ({@code LocalDate.now(clock).getYear() <=
      *       earnedYear}): the year's final usage is not yet knowable (an employee could still take
-     *       more of that year's VACATION days before it ends), so nothing is computed OR persisted
-     *       -- a grant written too early would be too generous if more days are used afterward, and
-     *       there would be no cleanup job to correct it (see hr.leave_carryover's structural-expiry
-     *       design). Known edge case, stated plainly: an employee who files a VACATION request
+     *       more of that year's VACATION days before it ends), so nothing is computed OR persisted.
+     *       Known edge case, stated plainly: an employee who files a VACATION request
      *       dated in January of {@code earnedYear + 1} while the clock is still in December of
      *       {@code earnedYear} (VACATION's 3-day advance notice allows this) will see zero carry-in
      *       from a year that, calendar-wise, has already answered the question -- the carry-in
@@ -1315,7 +1321,7 @@ public class LeaveService {
      * min(6, max(0, 6-6)) = 0.00}. {@code carriedIn} is still computed and still persisted into {@code
      * hr.leave_carryover.carried_in_days}/{@code used_days} below (audit-trail inputs, unread by any
      * query), and the recursive call still walks the chain backward
-     * so every earlier year's grant is memoized before this one needs it.
+     * so every earlier year's row is brought up to date too.
      *
      * <p><b>Pro-rated first year DOES carry forward.</b> §5.3.5 says "ปีใด" ("whatever
      * year"), with no carve-out for a first, pro-rated year, and the pro-ration rule (see
@@ -1339,25 +1345,30 @@ public class LeaveService {
         if (earnedYear < CARRY_FORWARD_BASELINE_YEAR) {
             return BigDecimal.ZERO;
         }
-        Optional<BigDecimal> existing = leaveRepository.findCarryover(employeeId, leaveType.code(), earnedYear);
-        if (existing.isPresent()) {
-            return existing.get();
-        }
         if (LocalDate.now(clock).getYear() <= earnedYear) {
             return BigDecimal.ZERO;
         }
-        // carriedIn/used are still computed and persisted as the audit-trail inputs
-        // hr.leave_carryover.carried_in_days/used_days always were (see that table's V127 column comments) -- and the
-        // recursive call still walks the chain backward, memoizing every earlier year's grant.
+        // carriedIn/used are persisted as the audit-trail inputs hr.leave_carryover.carried_in_days/used_days (see
+        // that table's V127 column comments).
         BigDecimal carriedIn = ensureCarryoverGrant(employeeId, leaveType, earnedYear - 1);
-        BigDecimal ownQuota = employeeAnnualQuota(leaveType, employeeId, LocalDate.of(earnedYear, 12, 31));
+        Optional<LeaveRepository.CarryoverRow> stored =
+            leaveRepository.findCarryover(employeeId, leaveType.code(), earnedYear);
+        BigDecimal ownQuota = stored.map(LeaveRepository.CarryoverRow::ownQuotaDays)
+            .orElseGet(() -> employeeAnnualQuota(leaveType, employeeId, LocalDate.of(earnedYear, 12, 31)));
         BigDecimal used = leaveRepository.sumUsedDays(employeeId, leaveType.code(), earnedYear, ACTIVE_QUOTA_STATUSES);
-        // §5.3.5 pool choice (V161): carryOut now reads the RECORDED consumption of THIS year's own pool specifically
+        // §5.3.5 pool choice (V161): carryOut reads the RECORDED consumption of THIS year's own pool specifically
         // (ownUsed), not the aggregate `used` above -- see this method's Javadoc.
         BigDecimal ownUsed = leaveRepository.sumOwnQuotaDaysUsed(employeeId, leaveType.code(), earnedYear, ACTIVE_QUOTA_STATUSES);
         BigDecimal carryOut = ownQuota.subtract(ownUsed).max(BigDecimal.ZERO).min(ownQuota);
-        leaveRepository.insertCarryoverIfAbsent(
-            employeeId, leaveType.code(), earnedYear, earnedYear + 1, ownQuota, used, carriedIn, carryOut);
+        boolean unchanged = stored.isPresent()
+            && stored.get().usedDays().compareTo(used) == 0
+            && stored.get().carriedInDays().compareTo(carriedIn) == 0
+            && stored.get().carriedDays().compareTo(carryOut) == 0;
+        // Write only on a difference, so an ordinary balance read takes no row lock.
+        if (!unchanged) {
+            leaveRepository.upsertCarryover(
+                employeeId, leaveType.code(), earnedYear, earnedYear + 1, ownQuota, used, carriedIn, carryOut);
+        }
         return carryOut;
     }
 
