@@ -165,6 +165,10 @@ class LeaveVacationCarryForwardIntegrationTest extends AbstractPostgresIntegrati
         assertThat(balance.carriedInDays()).isEqualByComparingTo("2.00");
         assertThat(balance.carriedInRemainingDays()).isEqualByComparingTo("0.00");
         assertThat(balance.remainingDays()).isEqualByComparingTo("3.00");
+        // The 3 carried days 2025 no longer backs come out of 2026's own quota, here and in what 2027 receives.
+        assertThat(balance.ownQuotaRemainingDays()).isEqualByComparingTo("3.00");
+        assertThat(vacationBalance(serviceAt("2027-06-01"), employeeId, 2027).carriedInDays())
+            .isEqualByComparingTo("3.00");
     }
 
     @Test
