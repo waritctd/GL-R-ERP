@@ -199,6 +199,9 @@ public class PayrollService {
         requireRole(actor, PAYROLL_EDIT_ROLES);
         LocalDate month = normalizeMonth(request.payrollMonth());
         requireNotHistorical(month);
+        // Before the figures are read: waits for overtime approvals already under way for this month, and holds
+        // later ones until the period is committed, so they see it PROCESSED and roll to the next month.
+        payrollRepository.lockOvertimeMonth(month);
         PayrollPeriodDto preview = preview(month, safeInputs(request.inputs()), actor);
         requireEveryDailyRateEmployeeHasDaysWorked(preview.lines());
         long periodId = payrollRepository.saveProcessedPeriod(month, actor.employeeId(), preview.lines());

@@ -773,8 +773,8 @@ export function PayrollPage({ user, showToast }) {
   // does not need a period id: it recomputes from findActiveEmployees() and saves regardless. With no
   // period loaded, `adjustments` is `{}` so `payload().inputs` is `[]`, and every HR-entered value
   // (special pays, non-taxable income, student loan, legal execution, unpaid-leave days, withholding
-  // override) would commit as zero. `status = 'PROCESSED'` is one-way and OvertimeService
-  // #requirePayrollMonthOpen then refuses OT approval for that month.
+  // override) would commit as zero. `status = 'PROCESSED'` is one-way, and OT approved for that
+  // month afterwards is paid in a later one (OvertimeService#resolvePayrollMonth).
   //
   // MUST guard on `!(period?.lineCount > 0)`, NOT `!period?.id`: PayrollService#preview builds its
   // DTO with `id: null` and `currentOrPreview` falls back to preview for any never-processed month,
@@ -2309,7 +2309,7 @@ export function PayrollPage({ user, showToast }) {
               การดำเนินการนี้ไม่สามารถย้อนกลับได้
             </p>
             <p className="confirm-dialog-message text-text-secondary leading-normal">
-              หลังยืนยัน การอนุมัติ OT ของเดือนนี้จะปิดทันที และไม่มีทางยกเลิกการประมวลผล
+              หลังยืนยัน OT ที่อนุมัติหลังจากนี้จะจ่ายในงวดถัดไป และไม่มีทางยกเลิกการประมวลผล
             </p>
             <p className="confirm-dialog-message text-text-secondary leading-normal">
               รายได้รวม {formatMoney(period?.totalGross)} · เงินหักรวม {formatMoney(period?.totalDeductions)} · ยอดโอนสุทธิ {formatMoney(period?.totalNet)}

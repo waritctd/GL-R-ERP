@@ -12,6 +12,7 @@ import java.util.Optional;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Repository;
+import th.co.glr.hr.payroll.PayrollRepository;
 import th.co.glr.hr.approval.PendingApproverSql;
 import th.co.glr.hr.employee.ManagerApproverRepository;
 
@@ -33,6 +34,14 @@ public class OvertimeRepository {
             )
             """, Map.of("employeeId", employeeId), Boolean.class);
         return Boolean.TRUE.equals(exists);
+    }
+
+    /** Holds payroll processing off this month until the caller's transaction ends, so the status read that follows
+     * stays true until the overtime row is committed. Shared: overtime writes do not block each other. */
+    public void lockPayrollMonth(LocalDate payrollMonth) {
+        int objId = payrollMonth.getYear() * 100 + payrollMonth.getMonthValue();
+        jdbc.query("SELECT pg_advisory_xact_lock_shared(:classId, :objId)",
+            Map.of("classId", PayrollRepository.OVERTIME_LOCK_CLASS_ID, "objId", objId), (rs, rowNum) -> 0);
     }
 
     /** True once payroll has been run for the month. Approved overtime is picked up by
@@ -426,6 +435,15 @@ public class OvertimeRepository {
             .addValue("id", id)
             .addValue("reviewedById", reviewedById)
             .addValue("reviewerNote", cleanNote(reviewerNote)));
+    }
+
+    /** Called after an approval's own guarded update, in the same transaction, which already holds the row. */
+    public void updatePayrollMonth(long id, LocalDate payrollMonth) {
+        jdbc.update("""
+            UPDATE hr.overtime_request
+               SET payroll_month = :payrollMonth
+             WHERE overtime_request_id = :id
+            """, Map.of("id", id, "payrollMonth", payrollMonth));
     }
 
     public int reject(long id, Long reviewedById, String reviewerNote) {

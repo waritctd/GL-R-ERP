@@ -20,8 +20,8 @@ import th.co.glr.hr.support.AbstractPostgresIntegrationTest;
 
 /**
  * §5.3.5 VACATION carry-forward: real-Postgres coverage of {@code
- * hr.leave_carryover} and {@link LeaveService#ensureCarryoverGrant}. The lazy memoization
- * (SELECT-then-INSERT-if-absent, keyed by a real calendar clock crossing a real year boundary) and
+ * hr.leave_carryover} and {@link LeaveService#ensureCarryoverGrant}. The lazily stored copy
+ * (recomputed and upserted, keyed by a real calendar clock crossing a real year boundary) and
  * the non-accumulation CHECK constraint ({@code chk_lc_carried_days_bounded_by_own_quota}) are
  * exactly what Mockito cannot reach -- see {@code LeaveServiceTest} for the unrelated gates this
  * class does not re-prove.
@@ -133,6 +133,63 @@ class LeaveVacationCarryForwardIntegrationTest extends AbstractPostgresIntegrati
         assertThat((BigDecimal) row.get("used_days")).isEqualByComparingTo("0.00");
         assertThat((BigDecimal) row.get("carried_in_days")).isEqualByComparingTo("2.00");
         assertThat((BigDecimal) row.get("carried_days")).isEqualByComparingTo("6.00");
+    }
+
+    @Test
+    void rejectingAPendingRequestAfterTheFirstReadGivesTheCarryOverDaysBack() {
+        long employeeId = insertEmployee("CF-REJECT-001");
+        LeaveRequestDto december = serviceAt("2025-12-01").submit(
+            submitRequest(employeeId, "VACATION", "2025-12-29", "2025-12-30"), employee(employeeId));
+        assertThat(vacationBalance(serviceAt("2026-01-02"), employeeId, 2026).carriedInDays())
+            .isEqualByComparingTo("4.00");
+
+        jdbc.update("UPDATE hr.leave_request SET status = 'REJECTED' WHERE leave_request_id = :id",
+            new MapSqlParameterSource("id", december.id()));
+
+        assertThat(vacationBalance(serviceAt("2026-01-02"), employeeId, 2026).carriedInDays())
+            .isEqualByComparingTo("6.00");
+    }
+
+    @Test
+    void aPreviousYearDayRecordedAfterTheFirstReadLowersTheCarryOverAndTheRemainderStopsAtZero() {
+        long employeeId = insertEmployee("CF-LATE-001");
+        // Takes 5 of the 6 days carried in from an untouched 2025.
+        serviceAt("2026-07-01").submit(
+            submitRequest(employeeId, "VACATION", "2026-07-13", "2026-07-17"), employee(employeeId));
+
+        // 4 days of 2025 are recorded only now, so 2025 really left 2 days.
+        serviceAt("2025-05-01").submit(
+            submitRequest(employeeId, "VACATION", "2025-06-02", "2025-06-05"), employee(employeeId));
+
+        LeaveBalanceDto balance = vacationBalance(serviceAt("2026-07-01"), employeeId, 2026);
+        assertThat(balance.carriedInDays()).isEqualByComparingTo("2.00");
+        assertThat(balance.carriedInRemainingDays()).isEqualByComparingTo("0.00");
+        assertThat(balance.remainingDays()).isEqualByComparingTo("3.00");
+        // The 3 carried days 2025 no longer backs come out of 2026's own quota, here and in what 2027 receives.
+        assertThat(balance.ownQuotaRemainingDays()).isEqualByComparingTo("3.00");
+        assertThat(vacationBalance(serviceAt("2027-06-01"), employeeId, 2027).carriedInDays())
+            .isEqualByComparingTo("3.00");
+    }
+
+    @Test
+    void aStoredRowWithStaleUsageCorrectsItselfAndKeepsItsRecordedEntitlement() {
+        long employeeId = insertEmployee("CF-STALE-001");
+        // Own quota 5.00 differs from today's 6.00: a later quota change must not rewrite 2025.
+        jdbc.update("""
+            INSERT INTO hr.leave_carryover (employee_id, leave_type_code, earned_year, usable_year,
+                own_quota_days, used_days, carried_in_days, carried_days)
+            VALUES (:id, 'VACATION', 2025, 2026, 5.00, 2.00, 0.00, 3.00)
+            """, new MapSqlParameterSource("id", employeeId));
+
+        assertThat(vacationBalance(serviceAt("2026-07-01"), employeeId, 2026).carriedInDays())
+            .isEqualByComparingTo("5.00");
+
+        Map<String, Object> row = jdbc.queryForMap(
+            "SELECT own_quota_days, used_days, carried_days FROM hr.leave_carryover WHERE employee_id = :id",
+            new MapSqlParameterSource("id", employeeId));
+        assertThat((BigDecimal) row.get("own_quota_days")).isEqualByComparingTo("5.00");
+        assertThat((BigDecimal) row.get("used_days")).isEqualByComparingTo("0.00");
+        assertThat((BigDecimal) row.get("carried_days")).isEqualByComparingTo("5.00");
     }
 
     // --- helpers ------------------------------------------------------------

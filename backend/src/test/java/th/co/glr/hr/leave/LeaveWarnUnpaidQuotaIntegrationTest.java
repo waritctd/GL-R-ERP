@@ -49,8 +49,9 @@ class LeaveWarnUnpaidQuotaIntegrationTest extends AbstractPostgresIntegrationTes
         // §5.3.5 VACATION carry-forward (V127): pin 2025's carry-OUT to ZERO so 2026's quota is exactly the flat 6.00
         // annual figure, not 6.00 + an unused-2025 carry-in -- carry-forward arithmetic is exercised elsewhere; this
         // test is about unpaid-by-rule exclusion specifically.
-        leaveRepository.insertCarryoverIfAbsent(
-            employeeId, "VACATION", 2025, 2026, new BigDecimal("6.00"), BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO);
+        // A recorded 2025 entitlement of zero: usage is recomputed on read, the entitlement is kept.
+        leaveRepository.upsertCarryover(
+            employeeId, "VACATION", 2025, 2026, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO);
 
         // Request 1: 1 working day, filed with ZERO days' notice (today == FIXED_NOW's date, well inside VACATION's
         // real 3-working-day requirement) -- fires ADVANCE_NOTICE, WARN_UNPAID_ALL.

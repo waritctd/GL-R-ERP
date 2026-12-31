@@ -8,6 +8,7 @@ import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -25,6 +26,7 @@ import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 import org.springframework.http.HttpStatus;
 import th.co.glr.hr.attendance.daily.AttendanceDailyService;
 import th.co.glr.hr.attendance.schedule.HolidayCalendar;
@@ -130,33 +132,25 @@ class OvertimeServiceTest {
     }
 
     // Payroll derives overtime by payroll_month and writes a period once, so a request landing in a processed
-    // month would be approved and then never paid.
+    // month rolls to the next one.
     @Test
-    void retroactiveOvertimeIntoProcessedPayrollMonthIsRejected() {
+    void overtimeForAProcessedPayrollMonthIsFiledIntoTheNextMonth() {
         SubmitOvertimeRequest request = backdatedSubmit(2, "Filed late after the customer escalation closed");
+        LocalDate workMonth = request.workDate().withDayOfMonth(1);
         when(overtimeRepository.employeeExists(10L)).thenReturn(true);
-        when(overtimeRepository.payrollMonthProcessed(request.workDate().withDayOfMonth(1))).thenReturn(true);
+        when(overtimeRepository.payrollMonthProcessed(workMonth)).thenReturn(true);
+        when(overtimeRepository.create(eq(10L), eq(10L), eq(request), eq(120), eq(OvertimeDayType.WORKDAY), eq(workMonth.plusMonths(1)), isNull()))
+            .thenReturn(55L);
+        when(overtimeRepository.findById(55L)).thenReturn(Optional.of(requestDto(55L, 10L, "SUBMITTED")));
 
-        assertThatThrownBy(() -> overtimeService.submit(request, user("employee", 10L)))
-            .isInstanceOf(ApiException.class)
-            .extracting(exception -> ((ApiException) exception).getStatus())
-            .isEqualTo(HttpStatus.CONFLICT);
-    }
+        assertThat(overtimeService.submit(request, user("employee", 10L)).id()).isEqualTo(55L);
 
-    // A request filed before the cut-off can still reach approval after payroll has run.
-    @Test
-    void managerApprovalIntoProcessedPayrollMonthIsRejected() {
-        OvertimeRequestDto submitted = requestDto(78L, 10L, "SUBMITTED");
-        when(overtimeRepository.findById(78L)).thenReturn(Optional.of(submitted));
-        when(overtimeRepository.findEmployeeAccess(10L)).thenReturn(Optional.of(new OvertimeEmployeeAccess(10L, 99L, 5L, true, false)));
-        when(overtimeRepository.payrollMonthProcessed(submitted.workDate().withDayOfMonth(1))).thenReturn(true);
-
-        assertThatThrownBy(() -> overtimeService.approve(78L, new ApproveOvertimeRequest("ok", null), manager(99L, 5L)))
-            .isInstanceOf(ApiException.class)
-            .extracting(exception -> ((ApiException) exception).getStatus())
-            .isEqualTo(HttpStatus.CONFLICT);
-        verify(overtimeRepository, never())
-            .managerApprove(anyLong(), anyLong(), any(OvertimeCalculation.class), any(BigDecimal.class), anyString());
+        // Each month is locked before its status is read, so payroll cannot close it in between.
+        InOrder order = inOrder(overtimeRepository);
+        order.verify(overtimeRepository).lockPayrollMonth(workMonth);
+        order.verify(overtimeRepository).payrollMonthProcessed(workMonth);
+        order.verify(overtimeRepository).lockPayrollMonth(workMonth.plusMonths(1));
+        order.verify(overtimeRepository).payrollMonthProcessed(workMonth.plusMonths(1));
     }
 
     @Test

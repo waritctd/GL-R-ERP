@@ -628,12 +628,16 @@ public class LeaveRepository {
             ));
     }
 
-    /** §5.3.5 VACATION carry-forward: the persisted grant for, if LeaveService#ensureCarryoverGrant has already
-     * computed and memoized it -- Optional.empty means "not computed yet", NOT "computed as zero". A computed-zero
-     * grant is still a present row (carried_days = 0.00). */
-    public Optional<BigDecimal> findCarryover(long employeeId, String leaveTypeCode, int earnedYear) {
-        List<BigDecimal> rows = jdbc.query("""
-            SELECT carried_days
+    /** §5.3.5 VACATION carry-forward: one hr.leave_carryover row as stored. */
+    public record CarryoverRow(
+            BigDecimal ownQuotaDays, BigDecimal usedDays, BigDecimal carriedInDays, BigDecimal carriedDays) {
+    }
+
+    /** The stored row for this earned year, if LeaveService#ensureCarryoverGrant has written one. Its usage figures
+     * may be out of date; that method recomputes them. */
+    public Optional<CarryoverRow> findCarryover(long employeeId, String leaveTypeCode, int earnedYear) {
+        List<CarryoverRow> rows = jdbc.query("""
+            SELECT own_quota_days, used_days, carried_in_days, carried_days
               FROM hr.leave_carryover
              WHERE employee_id = :employeeId
                AND leave_type_code = :leaveTypeCode
@@ -642,12 +646,17 @@ public class LeaveRepository {
             .addValue("employeeId", employeeId)
             .addValue("leaveTypeCode", leaveTypeCode)
             .addValue("earnedYear", earnedYear),
-            (rs, rowNum) -> rs.getObject("carried_days", BigDecimal.class));
+            (rs, rowNum) -> new CarryoverRow(
+                rs.getObject("own_quota_days", BigDecimal.class),
+                rs.getObject("used_days", BigDecimal.class),
+                rs.getObject("carried_in_days", BigDecimal.class),
+                rs.getObject("carried_days", BigDecimal.class)));
         return rows.isEmpty() ? Optional.empty() : Optional.of(rows.get(0));
     }
 
-    /** §5.3.5 VACATION carry-forward (V127): memoizes a just-computed grant. See LeaveService#ensureCarryoverGrant. */
-    public void insertCarryoverIfAbsent(
+    /** §5.3.5 VACATION carry-forward (V127): stores a computed grant, refreshing an existing row's usage and grant.
+     * own_quota_days is set only on insert. One statement, so concurrent readers cannot collide on the key. */
+    public void upsertCarryover(
             long employeeId, String leaveTypeCode, int earnedYear, int usableYear,
             BigDecimal ownQuotaDays, BigDecimal usedDays, BigDecimal carriedInDays, BigDecimal carriedDays) {
         jdbc.update("""
@@ -659,7 +668,11 @@ public class LeaveRepository {
                 :employeeId, :leaveTypeCode, :earnedYear, :usableYear,
                 :ownQuotaDays, :usedDays, :carriedInDays, :carriedDays
             )
-            ON CONFLICT (employee_id, leave_type_code, earned_year) DO NOTHING
+            ON CONFLICT (employee_id, leave_type_code, earned_year) DO UPDATE
+               SET used_days = EXCLUDED.used_days,
+                   carried_in_days = EXCLUDED.carried_in_days,
+                   carried_days = EXCLUDED.carried_days,
+                   computed_at = now()
             """, new MapSqlParameterSource()
             .addValue("employeeId", employeeId)
             .addValue("leaveTypeCode", leaveTypeCode)

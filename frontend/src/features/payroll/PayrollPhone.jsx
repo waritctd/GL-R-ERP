@@ -311,7 +311,7 @@ export function PayrollPhoneActions({
           <PhoneSection title="ยืนยันประมวลผลเงินเดือน" meta="ขั้นตอนสุดท้าย">
             <PhoneCard className={cn(PHONE_PAD, 'border-danger-border')}>
               <p className="m-0 text-md font-bold">ยืนยันประมวลผลเงินเดือนรอบ {monthName} สำหรับพนักงาน {period?.lineCount || 0} คน? การดำเนินการนี้ไม่สามารถย้อนกลับได้</p>
-              <p className="m-0 text-sm text-text-muted">หลังยืนยัน การอนุมัติ OT ของเดือนนี้จะปิดทันที และไม่มีทางยกเลิกการประมวลผล</p>
+              <p className="m-0 text-sm text-text-muted">หลังยืนยัน OT ที่อนุมัติหลังจากนี้จะจ่ายในงวดถัดไป และไม่มีทางยกเลิกการประมวลผล</p>
               <PhoneKv label="รายได้รวม">{formatMoney(totals.gross)}</PhoneKv>
               <PhoneKv label="เงินหักรวม">{formatMoney(totals.deductions)}</PhoneKv>
               <PhoneKv label="ยอดโอนสุทธิ">{formatMoney(totals.net)}</PhoneKv>

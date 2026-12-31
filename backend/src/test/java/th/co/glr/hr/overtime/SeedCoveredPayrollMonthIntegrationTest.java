@@ -14,6 +14,8 @@ import java.time.ZoneOffset;
 import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
@@ -27,6 +29,7 @@ import th.co.glr.hr.config.AppProperties;
 import th.co.glr.hr.employee.ManagerApproverRepository;
 import th.co.glr.hr.notification.CeoApproverRepository;
 import th.co.glr.hr.notification.NotificationService;
+import th.co.glr.hr.payroll.PayrollRepository;
 import th.co.glr.hr.support.AbstractPostgresIntegrationTest;
 
 /** V114: proves that a payroll month can be closed to overtime WITHOUT ever being marked PROCESSED in this
@@ -116,7 +119,79 @@ class SeedCoveredPayrollMonthIntegrationTest extends AbstractPostgresIntegration
         assertThat(payrollMonthOf(id)).isEqualTo(LocalDate.parse("2026-07-01"));
     }
 
+    // --- a PROCESSED month rolls forward instead of refusing -----------
+
+    @Test
+    void submitForAProcessedMonthRollsPastEveryProcessedMonthIntoTheNextYear() {
+        insertProcessedPeriod("2026-10-01");
+        insertProcessedPeriod("2026-11-01");
+        insertProcessedPeriod("2026-12-01");
+
+        long id = overtimeService.submit(backdated(LocalDate.parse("2026-10-28")), employee(staff)).id();
+
+        assertThat(payrollMonthOf(id)).isEqualTo(LocalDate.parse("2027-01-01"));
+    }
+
+    @Test
+    void eachApprovalStepMovesOvertimeOutOfAMonthProcessedSinceTheLastOne() {
+        long id = overtimeService.submit(backdated(LocalDate.parse("2026-12-28")), employee(staff)).id();
+        assertThat(payrollMonthOf(id)).isEqualTo(LocalDate.parse("2026-12-01"));
+
+        insertProcessedPeriod("2026-12-01");
+        overtimeService.approve(id, new ApproveOvertimeRequest("ok", null), directManager());
+        assertThat(payrollMonthOf(id)).isEqualTo(LocalDate.parse("2027-01-01"));
+
+        insertProcessedPeriod("2027-01-01");
+        overtimeService.approve(id, new ApproveOvertimeRequest("ok", null), ceo());
+        assertThat(payrollMonthOf(id)).isEqualTo(LocalDate.parse("2027-02-01"));
+
+        // Payroll reads by payroll_month, so running December or January again cannot pay it a second time.
+        PayrollRepository payroll = new PayrollRepository(jdbc);
+        assertThat(payroll.findApprovedOvertimePayByEmployee(LocalDate.parse("2026-12-01"))).isEmpty();
+        assertThat(payroll.findApprovedOvertimePayByEmployee(LocalDate.parse("2027-01-01"))).isEmpty();
+        assertThat(payroll.findApprovedOvertimePayByEmployee(LocalDate.parse("2027-02-01"))).containsKey(staff);
+    }
+
+    /** Payroll takes its month lock exclusively; submit and approve take it shared, on the same key. */
+    @Test
+    void payrollProcessingAndOvertimeApprovalExcludeEachOtherOnAMonth() {
+        LocalDate month = LocalDate.parse("2026-12-01");
+        PayrollRepository payroll = new PayrollRepository(jdbc);
+
+        assertThat(secondTransactionBlocks(() -> payroll.lockOvertimeMonth(month),
+            () -> overtimeRepository.lockPayrollMonth(month))).isTrue();
+        assertThat(secondTransactionBlocks(() -> overtimeRepository.lockPayrollMonth(month),
+            () -> payroll.lockOvertimeMonth(month))).isTrue();
+        assertThat(secondTransactionBlocks(() -> overtimeRepository.lockPayrollMonth(month),
+            () -> overtimeRepository.lockPayrollMonth(month))).isFalse();
+    }
+
     // --- helpers -------------------------------------------------------
+
+    private boolean secondTransactionBlocks(Runnable first, Runnable second) {
+        return Boolean.TRUE.equals(transactionTemplate.execute(outer -> {
+            first.run();
+            CompletableFuture<Void> other = CompletableFuture.runAsync(() ->
+                transactionTemplate.executeWithoutResult(inner -> {
+                    jdbc.getJdbcTemplate().execute("SET LOCAL lock_timeout = '500ms'");
+                    second.run();
+                }));
+            try {
+                other.join();
+                return false;
+            } catch (CompletionException blocked) {
+                return true;
+            }
+        }));
+    }
+
+    private void insertProcessedPeriod(String month) {
+        LocalDate start = LocalDate.parse(month);
+        jdbc.update("""
+            INSERT INTO hr.payroll_period (payroll_month, period_start, period_end, pay_date, status)
+            VALUES (:start, :start, :end, :end, 'PROCESSED')
+            """, Map.of("start", start, "end", start.withDayOfMonth(start.lengthOfMonth())));
+    }
 
     private SubmitOvertimeRequest backdated(LocalDate workDate) {
         OffsetDateTime startAt = workDate.atTime(18, 0).atOffset(ZoneOffset.ofHours(7));

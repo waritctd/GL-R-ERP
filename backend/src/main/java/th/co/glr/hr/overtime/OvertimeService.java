@@ -146,14 +146,10 @@ public class OvertimeService {
         validatePlannedWindow(request);
         validateRetroactiveWindow(request);
         // Not inside validateRetroactiveWindow: that returns early for a work date that is today or
-        // later, so a closed payroll month would only be refused for BACKDATED submissions. Checked
-        // here for every submit, otherwise same-day OT in a closed month would sail past submit
-        // and be refused a stage later at manager approval -- surfacing the error to the wrong
-        // person, after the request had already entered the queue.
-        requirePayrollMonthOpen(request.workDate());
+        // later, and every submit needs a month that can still pay it.
+        LocalDate payrollMonth = resolvePayrollMonth(request.workDate());
 
         int plannedMinutes = minutesBetween(request.plannedStartAt(), request.plannedEndAt());
-        LocalDate payrollMonth = request.workDate().withDayOfMonth(1);
         // SECURITY: request.dayType() is unauthenticated client input and is deliberately never
         // used to set pay -- trusting it would let a caller self-declare HOLIDAY (3.00x) on an
         // ordinary Tuesday and get paid double what the
@@ -215,7 +211,7 @@ public class OvertimeService {
             Long actorEmployeeId,
             OvertimeRequestDto existing) {
         requireManager(existing.employeeId(), user);
-        requirePayrollMonthOpen(existing.workDate());
+        LocalDate payrollMonth = resolvePayrollMonth(existing.workDate());
 
         // The approver's DECISION -- see ApproveOvertimeRequest's Javadoc.
         OvertimeDayType approverDayType = parseOvertimeDayType(request == null ? null : request.dayType());
@@ -225,6 +221,7 @@ public class OvertimeService {
         if (updated != 1) {
             throw new ApiException(HttpStatus.CONFLICT, "คำขอทำงานล่วงเวลานี้ได้รับการพิจารณาไปแล้ว");
         }
+        overtimeRepository.updatePayrollMonth(id, payrollMonth);
         OvertimeRequestDto after = requireRequest(id);
         auditService.record(user, "MANAGER_APPROVE_OVERTIME_REQUEST", "overtime_request", id, existing, after);
         notifyManagerApproved(after);
@@ -240,7 +237,7 @@ public class OvertimeService {
             Long actorEmployeeId,
             OvertimeRequestDto existing) {
         requireCeoForManagerlessRequest(user);
-        requirePayrollMonthOpen(existing.workDate());
+        LocalDate payrollMonth = resolvePayrollMonth(existing.workDate());
 
         // See managerApprove's identical comment -- same authorized-decision treatment for the manager-less route,
         // which is this class's one-step equivalent of that same stage.
@@ -251,6 +248,7 @@ public class OvertimeService {
         if (updated != 1) {
             throw new ApiException(HttpStatus.CONFLICT, "คำขอทำงานล่วงเวลานี้ได้รับการพิจารณาไปแล้ว");
         }
+        overtimeRepository.updatePayrollMonth(id, payrollMonth);
         OvertimeRequestDto after = requireRequest(id);
         auditService.record(user, "CEO_DIRECT_APPROVE_OVERTIME_REQUEST", "overtime_request", id, existing, after);
         notifyCeoApproved(after);
@@ -265,7 +263,7 @@ public class OvertimeService {
             Long actorEmployeeId,
             OvertimeRequestDto existing) {
         requireCeo(user);
-        requirePayrollMonthOpen(existing.workDate());
+        LocalDate payrollMonth = resolvePayrollMonth(existing.workDate());
 
         // request.dayType() is DELIBERATELY never read here. day_type/pay_rate_multiplier were
         // already computed and frozen at managerApprove, on the two-stage route this method is the
@@ -277,6 +275,7 @@ public class OvertimeService {
         if (updated != 1) {
             throw new ApiException(HttpStatus.CONFLICT, "คำขอทำงานล่วงเวลานี้ได้รับการพิจารณาไปแล้ว");
         }
+        overtimeRepository.updatePayrollMonth(id, payrollMonth);
         OvertimeRequestDto after = requireRequest(id);
         auditService.record(user, "CEO_APPROVE_OVERTIME_REQUEST", "overtime_request", id, existing, after);
         notifyCeoApproved(after);
@@ -696,17 +695,17 @@ public class OvertimeService {
         }
     }
 
-    /** Refuses to touch a work date whose payroll month is closed, for either of two distinct reasons -- an HR
-     * reader needs to tell them apart, so each gets its own Thai message: Already processed in this system. */
-    private void requirePayrollMonthOpen(LocalDate workDate) {
+    /**
+     * The payroll month that pays overtime worked on {@code workDate}: its own month, or the next one not yet
+     * PROCESSED. A processed period is written once, so a request left in one would be approved and never paid.
+     * Called at submit and again at every approval, inside the writing transaction; each month is locked before
+     * it is read, so payroll cannot close it before the row is committed.
+     *
+     * <p>A work month covered by the year-to-date seed was paid outside the system and is refused, never rolled.
+     * Day type, multiplier and salary basis keep following the work date.
+     */
+    private LocalDate resolvePayrollMonth(LocalDate workDate) {
         LocalDate payrollMonth = workDate.withDayOfMonth(1);
-        if (overtimeRepository.payrollMonthProcessed(payrollMonth)) {
-            throw new ApiException(
-                HttpStatus.CONFLICT,
-                "งวดเงินเดือน " + payrollMonth.getYear() + "-" + payrollMonth.getMonthValue()
-                    + " ได้ประมวลผลไปแล้ว จึงไม่สามารถจ่ายค่าล่วงเวลานี้ได้อีก"
-            );
-        }
         if (overtimeRepository.payrollMonthSeedCovered(payrollMonth)) {
             throw new ApiException(
                 HttpStatus.CONFLICT,
@@ -714,6 +713,12 @@ public class OvertimeService {
                     + " ถูกจ่ายนอกระบบไปแล้วและได้ยื่นแบบภาษีแล้ว จึงไม่สามารถยื่นหรืออนุมัติค่าล่วงเวลาในงวดนี้ได้"
             );
         }
+        overtimeRepository.lockPayrollMonth(payrollMonth);
+        while (overtimeRepository.payrollMonthProcessed(payrollMonth)) {
+            payrollMonth = payrollMonth.plusMonths(1);
+            overtimeRepository.lockPayrollMonth(payrollMonth);
+        }
+        return payrollMonth;
     }
 
     private void requireManager(long employeeId, UserPrincipal user) {

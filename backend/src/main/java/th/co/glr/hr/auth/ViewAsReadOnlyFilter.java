@@ -21,7 +21,7 @@ import org.springframework.web.filter.OncePerRequestFilter;
  * sends mail or notifications, allocates a number or stores a document. The only GET writes are two
  * derived-state self-heals that happen identically when the employee opens the page themselves:
  * {@code BillingNoteRepository.settle()} flips fully-paid ISSUED notes to SETTLED, and {@code
- * LeaveRepository.insertCarryoverIfAbsent} is {@code INSERT ... ON CONFLICT DO NOTHING}. Refusing
+ * LeaveRepository.upsertCarryover} stores the carry-over recomputed from recorded leave. Refusing
  * them would hide leave balances, which the owner needs to see.
  *
  * <p>The allowlisted POSTs are render/compute calls whose services persist nothing (the ล.ย.01 draft
