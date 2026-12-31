@@ -326,7 +326,7 @@ public class DepositNoticeService {
         if ("ISSUED".equals(doc.status())) {
             BigDecimal netReceived = tickets.netDepositReceived(doc.ticketId());
             if (updated.depositAmount().compareTo(doc.depositAmount()) < 0 && updated.depositAmount().compareTo(
-                    netReceived.divide(BigDecimal.ONE.add(VAT_RATE), 2, RoundingMode.HALF_UP)) < 0) {
+                    netReceived.divide(BigDecimal.ONE.add(updated.vatPercent()), 2, RoundingMode.HALF_UP)) < 0) {
                 throw new ApiException(HttpStatus.CONFLICT, "ลดยอดมัดจำต่ำกว่าที่รับชำระแล้วไม่ได้ (รับแล้ว ฿"
                     + String.format(java.util.Locale.US, "%,.2f", netReceived) + ") — ให้ฝ่ายบัญชีบันทึกคืนเงินก่อน");
             }
@@ -598,6 +598,9 @@ public class DepositNoticeService {
         // TicketService.requireActive).
         requireActiveLifecycle(s);
 
+        // re-read under the lock: the stored figures are what the document prints and what account is told
+        DepositNoticeDto issuing = docs.restateDraftVat(requireDraft(docId)) ? requireDraft(docId) : doc;
+
         String docNumber = docs.issue(docId, actor.id(), actor.name(), expectedUpdatedAt)
             .orElseThrow(() -> new ApiException(HttpStatus.CONFLICT,
                 "ใบแจ้งรับมัดจำนี้ถูกออกไปแล้วโดยผู้ใช้อื่น กรุณาโหลดข้อมูลใหม่แล้วลองอีกครั้ง"));
@@ -641,8 +644,8 @@ public class DepositNoticeService {
         //     / createDraft's own comments on the new pricing-request chain), and a raw blank in the
         //     sentence reads as a rendering bug rather than "no name on file".
         //  2. Account matches this notice against a BANK TRANSFER, which is the deposit PLUS 7% VAT
-        //     (doc.totalPayable()) -- not the pre-VAT depositAmount alone. Both figures come straight
-        //     off the `doc` snapshot fetched by requireDraft() above the precondition checks, which
+        //     (issuing.totalPayable()) -- not the pre-VAT depositAmount alone. Both figures come straight
+        //     off the `issuing` snapshot taken under the deal lock above the precondition checks, which
         //     docs.issue() does not touch (it only writes doc_number/status/issued_by/updated_at), so
         //     this is exactly what DepositNoticePdfRenderer prints as "ขอรับเงินมัดจำ"/"รวมเป็นเงินที่
         //     ต้องชำระ" -- no new arithmetic. The title (TICKET_EVENT_TITLES' DEPOSIT_NOTICE_ISSUED
@@ -651,8 +654,8 @@ public class DepositNoticeService {
             ? "ไม่ระบุลูกค้า" : doc.customerName().trim();
         notifications.notifyByRole("account", doc.ticketId(), TicketEventKind.DEPOSIT_NOTICE_ISSUED,
             "ออกใบแจ้งรับมัดจำ " + docNumber + (isRevision ? " (ฉบับแก้ไข)" : "") + " แล้ว งาน " + s.code()
-                + " ลูกค้า " + accountCustomerName + " ยอดมัดจำ " + ThaiText.money(doc.depositAmount()) + " บาท"
-                + " (ยอดชำระรวม VAT " + ThaiText.money(doc.totalPayable()) + " บาท)");
+                + " ลูกค้า " + accountCustomerName + " ยอดมัดจำ " + ThaiText.money(issuing.depositAmount()) + " บาท"
+                + " (ยอดชำระรวม VAT " + ThaiText.money(issuing.totalPayable()) + " บาท)");
 
         return docs.findById(docId).orElseThrow();
     }
@@ -1335,9 +1338,16 @@ public class DepositNoticeService {
             defaultDepositReference = refs.defaultRef();
             depositReferenceOptions = refs.options();
         }
+        // An English job's balance carries no VAT (owner rule), whatever the notice it deducts was issued with. VAT such
+        // a notice did charge is money already paid off the quotation, so it is deducted too, never past the goods.
+        boolean vatFree = tickets.payableIsVatFree(ticketId);
+        if (vatFree && latestIssued != null && latestIssued.totalPayable() != null) {
+            depositAmount = latestIssued.totalPayable().min(itemsTotal).max(depositAmount);
+        }
         return new ResolvedRemainingInvoice(items, depositAmount, legacyReference(latestIssued), List.of(),
             defaultDepositReference, depositReferenceOptions, List.of(), null, null,
-            latestIssued != null ? latestIssued.id() : null);
+            latestIssued != null ? latestIssued.id() : null,
+            vatFree ? BigDecimal.ZERO : null, null);
     }
 
     /** Legacy path (no accepted quotation): the reference defaults to the latest ISSUED deposit notice's own. */

@@ -73,7 +73,7 @@ public class PriceCalcConfigRepository {
             Map.of("country", country), Integer.class);
         int nextVersion = (maxVersion != null ? maxVersion : 0) + 1;
 
-        LocalDate from = effectiveFrom != null ? effectiveFrom : LocalDate.now();
+        LocalDate from = effectiveFrom != null ? effectiveFrom : LocalDate.now(java.time.ZoneId.of("Asia/Bangkok"));
         jdbc.update("""
             INSERT INTO sales.price_calc_config
                 (version, country,

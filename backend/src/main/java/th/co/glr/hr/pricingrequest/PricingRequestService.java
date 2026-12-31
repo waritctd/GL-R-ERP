@@ -309,7 +309,7 @@ public class PricingRequestService {
         // Re-check against the PERSISTED recipientContactId, not a request payload — submit() takes no body, so this
         // is the only re-validation point.
         validateRecipientContactBelongsToCustomer(summary.recipientContactId(), ticket, summary.partyId());
-        if (summary.requiredDate() != null && summary.requiredDate().isBefore(LocalDate.now())) {
+        if (summary.requiredDate() != null && summary.requiredDate().isBefore(LocalDate.now(java.time.ZoneId.of("Asia/Bangkok")))) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "วันที่ต้องการต้องไม่ใช่วันที่ผ่านมาแล้ว");
         }
         // Re-check item identity against the PERSISTED items, not the createDraft/updateDraft payload that produced

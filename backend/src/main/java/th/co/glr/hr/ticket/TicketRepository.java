@@ -544,14 +544,16 @@ public class TicketRepository {
         return Boolean.TRUE.equals(result);
     }
 
+    java.time.Clock clock = java.time.Clock.systemUTC(); // package-private: tests fix "now"
+
     public String nextTicketCode() {
         long seq = jdbc.queryForObject("SELECT nextval('sales.ticket_code_seq')", Map.of(), Long.class);
-        return "DL-" + Year.now() + "-" + String.format("%04d", seq);
+        return "DL-" + Year.now(clock.withZone(BANGKOK)) + "-" + String.format("%04d", seq);
     }
 
     public String nextQuotationCode() {
         long seq = jdbc.queryForObject("SELECT nextval('sales.quotation_code_seq')", Map.of(), Long.class);
-        return "QT-" + Year.now() + "-" + String.format("%04d", seq);
+        return "QT-" + Year.now(clock.withZone(BANGKOK)) + "-" + String.format("%04d", seq);
     }
 
     /** May {@code employeeId} own a deal? Same predicate as the print-name / owner picker's option list. */
@@ -2571,22 +2573,28 @@ public class TicketRepository {
      * the remaining invoice's grand_total -- because each tax invoice rounds its own VAT, so the sum may sit a satang
      * away from the deal's computed total. The deposit part is the invoice's FROZEN pre-VAT deposit_deduction made
      * VAT-inclusive (the notice's exact total_payable when the deduction equals the notice amount, else
-     * ROUND(deduction * 1.07, 2); no stored deduction -> the linked notice's total; no notice -> 0), so receipts and notice edits cannot move it.
+     * ROUND(deduction * (1 + the notice's rate, or 1.07 / 1 without a notice), 2); no stored deduction -> the linked notice's total; no notice -> 0), so receipts and notice edits cannot move it.
      * Trailing comma included; VAT-inclusive variant only (the ex-VAT figure stays the quotation's subtotal).
      */
     private static String issuedDocumentsPayable(String ticketIdRef) {
-        return "(SELECT COALESCE(CASE WHEN ri.deposit_deduction IS NULL OR ri.deposit_deduction = dn.deposit_amount"
-            + " THEN dn.total_payable"
-            // An EN quotation carries no VAT, so its deduction takes none either. Read the language, not the rounded VAT.
-            + " ELSE ROUND(ri.deposit_deduction * CASE WHEN ri.deposit_notice_id IS NULL AND ri.vat_amount = 0 AND COALESCE("
-            // the quotation the invoice cites; only an invoice that cites none follows the deal's answered one
+        // An EN quotation carries no VAT. From a grand total of 1 baht up, a stored VAT of 0 proves it (7% would round
+        // to more than 0), so a later quotation cannot change an issued invoice. Below that a Thai 100% deposit looks the
+        // same, so read the language: of the quotation the invoice cites, else the deal's, as payableIsVatFree picks it.
+        String vatFree = "(ri.vat_amount = 0 AND (ri.grand_total >= 1 OR COALESCE("
             + " (SELECT COALESCE(cq.document_language, 'TH') FROM sales.quotation cq WHERE cq.quotation_id = ri.customer_quotation_id),"
-            + " (SELECT q.document_language"
-            + " FROM sales.quotation q WHERE q.ticket_id = ri.ticket_id AND " + ANSWERED_QUOTATION_SQL
-            + " ORDER BY CASE WHEN q.doc_status = 'ACCEPTED' THEN 0 ELSE 1 END,"
+            + " (SELECT q.document_language FROM sales.quotation q WHERE q.ticket_id = ri.ticket_id"
+            + " AND (" + ANSWERED_QUOTATION_SQL + " OR q.doc_status IN ('ISSUED','SENT'))"
+            + " ORDER BY CASE WHEN " + ANSWERED_QUOTATION_SQL + " THEN 0 ELSE 1 END,"
+            + " CASE WHEN q.doc_status = 'ACCEPTED' THEN 0 ELSE 1 END,"
             + " CASE q.recipient_type WHEN 'BUYER' THEN 0 WHEN 'OWNER' THEN 1 ELSE 2 END,"
-            + " q.accepted_at DESC NULLS LAST, q.issued_at DESC, q.quotation_id DESC LIMIT 1)) = 'EN'"
-            + " THEN 1 ELSE 1.07 END, 2)"
+            + " CASE WHEN " + ANSWERED_QUOTATION_SQL + " THEN q.accepted_at END DESC NULLS LAST,"
+            + " q.issued_at DESC, q.quotation_id DESC LIMIT 1), 'TH') = 'EN'))";
+        // A VAT-free invoice's deduction is already the whole of the money taken off (VAT a notice charged included).
+        return "(SELECT COALESCE(CASE WHEN ri.deposit_deduction IS NULL"
+            + " OR (ri.deposit_deduction = dn.deposit_amount AND NOT " + vatFree + ")"
+            + " THEN dn.total_payable"
+            + " ELSE ROUND(ri.deposit_deduction * CASE WHEN " + vatFree + " THEN 1"
+            + " WHEN dn.deposit_notice_id IS NOT NULL THEN 1 + dn.vat_percent ELSE 1.07 END, 2)"
             + " END, 0)"
             + " + ri.grand_total FROM sales.remaining_invoice ri"
             + " LEFT JOIN sales.deposit_notice dn ON dn.deposit_notice_id = ri.deposit_notice_id"
@@ -3499,7 +3507,8 @@ public class TicketRepository {
     /** The deal-level facts that stop an order confirmation being undone; see {@code DealQuotationService#undoRefusal}. */
     public record UndoFacts(boolean bidOrSplit, boolean nonDraftDepositNotice, boolean paymentReceipt,
                             boolean remainingInvoice, boolean importRequest, boolean deliveryRecord,
-                            boolean manualStockDecision, boolean prePortalSettledByExpress) {}
+                            boolean manualStockDecision, boolean prePortalSettledByExpress,
+                            boolean goodsIssue, boolean undoneDelivery) {}
 
     /** One read of every downstream row an undo must not orphan. "Bid or split" = the bid path wrote its
      * BID_OUTCOME_RECORDED right AFTER the promotion event in the same transaction (DealPartyService#recordBidOutcome),
@@ -3533,10 +3542,15 @@ public class TicketRepository {
                         AND e.event_id > COALESCE((SELECT MAX(event_id) FROM sales.ticket_event
                                                     WHERE ticket_id = :t AND kind = 'DEAL_PROMOTED_FROM_QUOTATION'), 0))
                OR EXISTS(SELECT 1 FROM sales.ticket WHERE ticket_id = :t
-                          AND procurement_source_decided_at IS NOT NULL)) AS manual_stock
+                          AND procurement_source_decided_at IS NOT NULL)) AS manual_stock,
+              -- Both point at a delivery round the undo would delete, and neither is ever thrown away.
+              EXISTS(SELECT 1 FROM sales.goods_issue WHERE ticket_id = :t) AS goods_issue,
+              EXISTS(SELECT 1 FROM sales.delivery_record_undone WHERE ticket_id = :t
+                      AND delivery_request_id IS NOT NULL) AS undone_delivery
             """, Map.of("t", ticketId), (rs, n) -> new UndoFacts(rs.getBoolean("bid_or_split"), rs.getBoolean("notice"),
                 rs.getBoolean("receipt"), rs.getBoolean("invoice"), rs.getBoolean("import_req"),
-                rs.getBoolean("delivery"), rs.getBoolean("manual_stock"), rs.getBoolean("pre_portal_settled")));
+                rs.getBoolean("delivery"), rs.getBoolean("manual_stock"), rs.getBoolean("pre_portal_settled"),
+                rs.getBoolean("goods_issue"), rs.getBoolean("undone_delivery")));
     }
 
     /** A delivery round already forwarded to the invoice issuer (or invoiced): an undo never touches one. */

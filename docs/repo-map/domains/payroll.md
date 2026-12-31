@@ -53,7 +53,6 @@ synced: develop@fe5138dd
 - `backend/src/main/java/th/co/glr/hr/payroll/declaration/TaxAllowanceDeclarationRepository.java`
 - `backend/src/main/java/th/co/glr/hr/payroll/declaration/TaxAllowanceDeclarationService.java`
 - `backend/src/main/java/th/co/glr/hr/payroll/declaration/TaxAllowanceDeclarationStatus.java`
-- `backend/src/main/java/th/co/glr/hr/payroll/declaration/TaxAllowanceExpiryWorker.java`
 - `backend/src/main/java/th/co/glr/hr/payroll/declaration/loryor01/LorYor01FormAssembler.java`
 - `backend/src/main/java/th/co/glr/hr/payroll/declaration/loryor01/LorYor01FormData.java`
 - `backend/src/main/java/th/co/glr/hr/payroll/declaration/loryor01/LorYor01Renderer.java`

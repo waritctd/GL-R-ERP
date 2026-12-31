@@ -46,9 +46,10 @@ function Field({ label, hint, children }) {
 
 /** The number on the line that the total uses: จ่ายจริง, or the ordered quantity while จ่ายจริง is 0 (as the server does). */
 const paidQty = (l) => (Number(l.qtyIssued) > 0 ? Number(l.qtyIssued) : Number(l.qtyOrdered) || 0);
-const previewTotals = (lines) => {
+// vatFree: an English job carries no VAT (GoodsIssueService#issue); the prefill says so.
+const previewTotals = (lines, vatFree) => {
   const net = lines.reduce((n, l) => n + (num(l.unitPrice) == null ? 0 : r2(Number(l.unitPrice) * paidQty(l))), 0);
-  const vat = r2(net * 0.07);
+  const vat = vatFree ? 0 : r2(net * 0.07);
   return { net: r2(net), vat, total: r2(net + vat) };
 };
 
@@ -111,7 +112,8 @@ function GoodsIssueFields({ jobId, start, onClose, onIssued }) {
   const set = (patch) => setD((cur) => ({ ...cur, ...patch }));
   const setLine = (i, patch) => setD((cur) => ({ ...cur, lines: cur.lines.map((l, x) => (x === i ? { ...l, ...patch } : l)) }));
   const priced = d.lines.filter((l) => num(l.unitPrice) != null).length;
-  const totals = previewTotals(d.lines);
+  const vatFree = start?.vatFree === true;
+  const totals = previewTotals(d.lines, vatFree);
   const blocked = (jobId != null && !d.customerName.trim()) ? 'ใส่ชื่อลูกค้า'
     : d.lines.some((l) => !l.description.trim() || !(Number(l.qtyOrdered) > 0)) ? 'ทุกรายการต้องมีรายละเอียดและจำนวนสั่ง'
       : d.lines.some((l) => Number(l.qtyIssued || 0) > Number(l.qtyOrdered)) ? 'จ่ายจริงต้องไม่เกินจำนวนสั่ง'
@@ -174,7 +176,7 @@ function GoodsIssueFields({ jobId, start, onClose, onIssued }) {
       </div>
       <Field label="หมายเหตุท้ายใบ"><input className={FIELD} value={d.note} maxLength={500} data-testid="gi-note" onChange={(e) => set({ note: e.target.value })} /></Field>
       <div className="grid justify-items-end gap-0.5 text-sm" data-testid="gi-totals">
-        <span>มูลค่ารวม {formatMoney(totals.net)}</span><span>ภาษีมูลค่าเพิ่ม 7% {formatMoney(totals.vat)}</span><b>สุทธิ {formatMoney(totals.total)}</b>
+        <span>มูลค่ารวม {formatMoney(totals.net)}</span><span>ภาษีมูลค่าเพิ่ม {vatFree ? '0%' : '7%'} {formatMoney(totals.vat)}</span><b>สุทธิ {formatMoney(totals.total)}</b>
         <small className="text-text-muted">ตัวอย่างจากที่กรอก ยอดจริงคิดที่ระบบตอนออกใบ</small>
       </div>
       {error ? <p role="alert" className="m-0 text-sm text-danger" data-testid="gi-error">{error}</p> : null}

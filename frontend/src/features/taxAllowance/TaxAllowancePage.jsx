@@ -190,7 +190,16 @@ export function TaxAllowancePage({ user, showToast }) {
   // selectResumableDeclaration's own doc comment for why WITHDRAWN specifically and why this must never feed
   // statusInfo/canStartEdit/evidenceMode, all of which stay keyed on `current` alone below.
   const resumable = useMemo(() => selectResumableDeclaration(declarations), [declarations]);
-  const statusInfo = useMemo(() => taxAllowanceStatusInfo(current), [current]);
+  // A filing withdrawn this year is still the employee's draft, even while a carried declaration applies to payroll.
+  const withdrawnDraft = current && Number(current.taxYear) < taxYear ? resumable : null;
+  const withdrawnDraftId = withdrawnDraft?.declarationId ?? null;
+  const statusInfo = useMemo(() => {
+    const info = taxAllowanceStatusInfo(current);
+    // The server sends an earlier year's declaration when it still applies to this one.
+    return current && Number(current.taxYear) < taxYear
+      ? { ...info, label: `${info.label} · ยกมาจากปีภาษี ${Number(current.taxYear) + 543}` }
+      : info;
+  }, [current, taxYear]);
   const canStartEdit = EDITABLE_STATUS_KEYS.has(statusInfo.key) && isCurrentYear;
   // Kept SEPARATE from `canStartEdit` rather than folded into it, because the two differ in what they mean for
   // the prefill below: a revisable declaration is one HR has already accepted, so it must keep showing what was
@@ -212,12 +221,12 @@ export function TaxAllowancePage({ user, showToast }) {
     // there is exactly what the manifest's own `evidenceMode === 'staging'` gate exists to prevent.
     // `isLoading` rather than `isPending`: a disabled query stays pending forever.
     if (declarationsQuery.isLoading) return;
-    setEditing(statusInfo.key === 'NONE' && isCurrentYear);
+    setEditing((statusInfo.key === 'NONE' || withdrawnDraftId !== null) && isCurrentYear);
     // A different declaration (or none) is now current -- any staged-but-unsent evidence belonged to whatever was
     // being edited a moment ago; carrying it forward across an identity change would attach it to the wrong
     // declaration once flushed.
     setStagedEvidence({});
-  }, [statusInfo.key, current?.declarationId, isCurrentYear, declarationsQuery.isLoading]);
+  }, [statusInfo.key, current?.declarationId, withdrawnDraftId, isCurrentYear, declarationsQuery.isLoading]);
 
   // `taxYear` is in the dep list ALONGSIDE `current`: when neither the old year nor the new one has
   // a declaration, `current` is `null` before AND after the switch, so a memo keyed on `current`
@@ -260,12 +269,13 @@ export function TaxAllowancePage({ user, showToast }) {
   // `defaultAllowanceValues` composes them per slot: anything the declaration already holds wins,
   // and the prefill only reaches slots the employee left blank.
   const headerPrefillAllowed = canStartEdit || editing;
+  const prefillSource = (editing && withdrawnDraft) || (current ?? resumable);
   // The disable below has to sit immediately above the DEPENDENCY ARRAY, not above the `useMemo` call:
   // exhaustive-deps reports on the array's own line, and this call no longer fits on one.
   const defaultValues = useMemo(
-    () => defaultAllowanceValues(current ?? resumable, headerPrefillAllowed ? headerPrefill : null),
+    () => defaultAllowanceValues(prefillSource, headerPrefillAllowed ? headerPrefill : null),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [current, resumable, taxYear, headerPrefillAllowed, headerPrefill],
+    [prefillSource, taxYear, headerPrefillAllowed, headerPrefill],
   );
 
   /**

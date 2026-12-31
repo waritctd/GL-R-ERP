@@ -1813,7 +1813,7 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         UserPrincipal manager = actor(createEmployee(employees, "หัวหน้าคลัง ใบจ่าย", "wh-mgr-gi@glr.co.th", "WH", "คลังสินค้า", "ผู้จัดการ"), "warehouse");
         UserPrincipal importer = actor(createEmployee(employees, "พนักงานนำเข้า ใบจ่าย", "imp-gi@glr.co.th", "IMP", "นำเข้า", null), "import");
         var gi = transactional(new th.co.glr.hr.goodsissue.GoodsIssueService(new th.co.glr.hr.goodsissue.GoodsIssueRepository(jdbc),
-            ticketService, rounds, new th.co.glr.hr.auth.EmployeeAuthRepository(jdbc)));
+            ticketService, rounds, new th.co.glr.hr.auth.EmployeeAuthRepository(jdbc), new th.co.glr.hr.ticket.TicketRepository(jdbc)));
         var trips = transactional(new th.co.glr.hr.deliverytrip.DeliveryTripService(new th.co.glr.hr.deliverytrip.DeliveryTripRepository(jdbc),
             rounds, new th.co.glr.hr.auth.EmployeeAuthRepository(jdbc), new NotificationRepository(jdbc, SalesNotificationMailer.NO_OP), transactionManager));
         long[] job = sentRound("IV2612-GI1", false);
@@ -1960,6 +1960,21 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         assertThat(gi.jobs("%", manager)).isEmpty();
         refusal(() -> gi.jobs(null, warehouse), HttpStatus.FORBIDDEN);
         refusal(() -> gi.jobs(null, salesActor), HttpStatus.FORBIDDEN);
+
+        // The rate is the round's own quotation's: an English quotation elsewhere on the job does not strip a Thai round.
+        jdbc.update("""
+            INSERT INTO sales.quotation (ticket_id, number, issued_by, origin, doc_status, quotation_version, document_language)
+            SELECT ticket_id, 'QT-GI-EN-OTHER', issued_by, 'DEAL_DIRECT', 'ACCEPTED', 99, 'EN'
+              FROM sales.quotation WHERE ticket_id = :t LIMIT 1""", Map.of("t", job[0]));
+        assertThat(gi.prefill(job[1], manager).vatFree()).isFalse();
+        assertThat(gi.issue(form, manager).vatAmount()).isPositive();
+
+        // Owner rule 2026-12-30: the same job quoted in English carries no VAT, on the form and on the paper.
+        jdbc.update("UPDATE sales.quotation SET document_language = 'EN' WHERE ticket_id = :t", Map.of("t", job[0]));
+        assertThat(gi.prefill(job[1], manager).vatFree()).isTrue();
+        var english = gi.issue(form, manager);
+        assertThat(english.vatAmount()).isEqualByComparingTo("0");
+        assertThat(english.totalAmount()).isEqualByComparingTo(expectedNet);
 
         // A cancelled request gets none; nothing above moved goods, stage, delivery records or the queue.
         assertThat(world.get().subList(0, 3)).isEqualTo(before.subList(0, 3));
@@ -2675,6 +2690,61 @@ class DeliveryRequestIntegrationTest extends AbstractDealDirectQuotationIntegrat
         DealQuotationDtos.DealQuotationDto quote = approved(ticketId, draft(), salesActor);
         quotationService.confirmOrderFromDirectQuotation(quote.id(), salesActor, Set.of());
         return ticketId;
+    }
+
+    // ── The order confirmation undo and the issuer's send back must answer in Thai, never with a database error ──
+
+    private void assertUndoConfirmationRefused(long ticketId, String messagePart) {
+        long quotationId = rounds.list(ticketId, salesActor).approvedQuotations().get(0).id();
+        assertThat(refusal(() -> transactional(quotationService).undoOrderConfirmation(quotationId, null, null, salesActor),
+            HttpStatus.CONFLICT).getMessage()).contains(messagePart);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM sales.delivery_request WHERE ticket_id = :t", Map.of("t", ticketId), Integer.class)).isEqualTo(1);
+    }
+
+    @Test
+    void undoConfirmation_isRefusedOnceAGoodsIssuePaperExists_evenACancelledOne() {
+        UserPrincipal manager = plannerNamed("wh-mgr-undo-gi@glr.co.th");
+        var gi = transactional(new th.co.glr.hr.goodsissue.GoodsIssueService(new th.co.glr.hr.goodsissue.GoodsIssueRepository(jdbc),
+            ticketService, rounds, new th.co.glr.hr.auth.EmployeeAuthRepository(jdbc), new th.co.glr.hr.ticket.TicketRepository(jdbc)));
+        long ticketId = confirmedDeal();
+        long rid = rounds.createDraft(ticketId, null, salesActor).id();
+        rounds.send(picked(rid), null, salesActor);
+        long paper = gi.issue(gi.prefill(rid, manager), manager).id();
+        assertUndoConfirmationRefused(ticketId, "ใบจ่ายสินค้า");
+
+        gi.cancel(paper, "ออกผิดรอบส่งของ", manager);
+        assertUndoConfirmationRefused(ticketId, "ใบจ่ายสินค้า");
+    }
+
+    @Test
+    void undoConfirmation_isRefusedWhenAnUndoneDeliveryIsArchived() {
+        UserPrincipal manager = plannerNamed("wh-mgr-undo-arch@glr.co.th");
+        UserPrincipal issuer = issuer("issuer-undo-arch@glr.co.th");
+        long ticketId = confirmedDeal();
+        long rid = rounds.createDraft(ticketId, null, salesActor).id();
+        rounds.send(picked(rid), null, salesActor);
+        rounds.forward(rid, warehouse);
+        rounds.recordDelivery(rid, new th.co.glr.hr.ticket.RoundDeliveryRequest(null, true, null, "คุณลูกค้า", null, "ส่งก่อนออกใบกำกับ"), manager);
+        rounds.undoLatestDelivery(rid, manager);
+        rounds.sendBackForwarded(rid, new DeliveryRequestDtos.IssuerReturnRequest("ยอดไม่ตรง"), issuer);
+
+        assertUndoConfirmationRefused(ticketId, "ยกเลิกการบันทึกส่งของ");
+    }
+
+    @Test
+    void issuerSendBack_isRefusedWhileAnotherRequestOfTheJobIsOpen() throws Exception {
+        UserPrincipal issuer = issuer("issuer-back-open@glr.co.th");
+        long ticketId = confirmedDeal();
+        long first = rounds.createDraft(ticketId, null, salesActor).id();
+        rounds.send(picked(first), null, salesActor);
+        jdbc.update("UPDATE sales.delivery_request_line SET qty = qty / 2 WHERE delivery_request_id = :id", Map.of("id", first));
+        rounds.forward(first, warehouse);
+        invoice(first, "IV2612-OPEN1", "1000", issuer);
+        rounds.createDraft(ticketId, null, salesActor);
+        rounds.voidInvoice(first, new DeliveryRequestDtos.VoidInvoiceRequest("ชื่อผิด"), issuer);
+
+        assertThat(refusal(() -> rounds.sendBackForwarded(first, new DeliveryRequestDtos.IssuerReturnRequest("ชื่อผิด"), issuer),
+            HttpStatus.CONFLICT).getMessage()).contains("ครั้งที่ 2");
     }
 
     // ── spec 0014: the tax invoice customer of each round ──────────────────────────────────

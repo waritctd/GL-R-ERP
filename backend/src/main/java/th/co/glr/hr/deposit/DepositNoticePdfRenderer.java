@@ -46,6 +46,10 @@ public class DepositNoticePdfRenderer {
         DocumentSheet.num(sh, DEPOSIT + d, 8, m.depositAmount());
         DocumentSheet.num(sh, VAT + d, 8, m.vatAmount());
         DocumentSheet.num(sh, TOTAL + d, 8, m.totalPayable());
+        // No VAT (an English quotation): no VAT row -- its label, the template's own 0.07 and the amount.
+        if (m.vatAmount().signum() == 0) {
+            for (int col : new int[] {4, 7, 8}) DocumentSheet.str(sh, VAT + d, col, "");
+        }
         DocumentSheet.preparer(sh, PREPARER + d, m.preparerName(), m.preparerSignature());
         DocumentSheet.signatureDate(sh, SIGDATE + d, m.issueDate());
 
@@ -132,7 +136,8 @@ public class DepositNoticePdfRenderer {
         sb.append("<table class='summary'><tbody>")
           .append("<tr><td class='label'>รวมเป็นเงิน</td><td class='val'>").append(fmt2(doc.subtotal())).append(" บาท</td></tr>")
           .append("<tr><td class='label'>ขอรับเงินมัดจำ (").append(depositPctStr).append(")</td><td class='val'>").append(fmt2(doc.depositAmount())).append(" บาท</td></tr>")
-          .append("<tr><td class='label'>ภาษีมูลค่าเพิ่ม 7%</td><td class='val'>").append(fmt2(doc.vatAmount())).append(" บาท</td></tr>")
+          .append(doc.vatAmount().signum() == 0 ? ""
+              : "<tr><td class='label'>ภาษีมูลค่าเพิ่ม 7%</td><td class='val'>" + fmt2(doc.vatAmount()) + " บาท</td></tr>")
           .append("<tr style='border-top:2px solid #1e3a5f;'><td class='label'><strong>รวมเป็นเงินที่ต้องชำระ</strong></td>")
           .append("<td class='val'><strong>").append(fmt2(doc.totalPayable())).append(" บาท</strong></td></tr>")
           .append("</tbody></table><div style='clear:both;'></div>");

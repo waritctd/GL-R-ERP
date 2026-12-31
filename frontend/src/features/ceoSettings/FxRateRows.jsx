@@ -6,7 +6,7 @@ import { Button } from '../../components/common/Button.jsx';
 import { Icon } from '../../components/common/Icon.jsx';
 import { PhoneChips } from '../../components/common/phone.jsx';
 import { useIsMobile } from '../../hooks/useIsMobile.js';
-import { formatThaiDate } from '../../utils/format.js';
+import { bangkokTodayIso, formatThaiDate } from '../../utils/format.js';
 
 // Mirrors FxResolver.MAX_RATE_AGE_DAYS.
 const FX_RATE_MAX_AGE_DAYS = 7;
@@ -14,13 +14,13 @@ const MARGIN_MAX_PCT = 20; // mirrors UpdateFxMarginRequest
 const RATE_ERROR = 'กรุณากรอกอัตราแลกเปลี่ยนที่ถูกต้อง';
 
 // Mirrors FxResolver.resolve(): refused only when STRICTLY more than FX_RATE_MAX_AGE_DAYS old, so this stays `>`. Both
-// dates are UTC midnight because the backend compares against its own LocalDate.now(), and the server runs in UTC.
+// dates are Bangkok calendar days, as FxResolver compares, held at UTC midnight only for the subtraction.
 // Advisory only: the backend's check is the one that counts.
 function isFxRateStale(effectiveDate) {
   if (!effectiveDate) return false;
   const effectiveMs = Date.parse(`${effectiveDate}T00:00:00Z`);
   if (Number.isNaN(effectiveMs)) return false;
-  const todayIso = new Date().toISOString().slice(0, 10);
+  const todayIso = bangkokTodayIso();
   const ageDays = Math.round((Date.parse(`${todayIso}T00:00:00Z`) - effectiveMs) / 86400000);
   return ageDays > FX_RATE_MAX_AGE_DAYS;
 }

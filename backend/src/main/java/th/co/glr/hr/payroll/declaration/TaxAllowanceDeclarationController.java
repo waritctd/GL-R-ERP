@@ -155,7 +155,7 @@ public class TaxAllowanceDeclarationController {
         return service.apply(id, user);
     }
 
-    /** Yearly expiry (decision #10), the mirror of the scheduled sweep: EXPIRED -> APPROVED, new deadline. */
+    /** EXPIRED -> APPROVED, for declarations expired before the no-expiry ruling (2026-12-30). */
     @PostMapping("/declarations/{id}/reverify")
     @PreAuthorize("hasRole('HR')")
     public TaxAllowanceDeclarationDto reverify(@PathVariable long id, HttpSession session) {

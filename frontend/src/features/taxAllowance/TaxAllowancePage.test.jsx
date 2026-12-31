@@ -145,6 +145,23 @@ describe('TaxAllowancePage', () => {
       expect(screen.queryByRole('button', { name: 'แก้ไข / ยื่นฉบับใหม่' })).toBeNull();
     });
 
+    it('a filing withdrawn this year comes back editable over the carried declaration', async () => {
+      api.payroll.getMyTaxAllowanceDeclarations.mockResolvedValue({ items: [
+        declaration({
+          declarationId: 56, status: 'WITHDRAWN', taxYear: currentYear,
+          allowances: { lifeInsuranceAllowance: 25000 },
+        }),
+        applied({ taxYear: currentYear - 1 }),
+      ] });
+      renderPage();
+
+      // Still told the earlier one applies, and already in edit mode with what they had typed.
+      expect(await screen.findByText(/ยกมาจากปีภาษี/)).not.toBeNull();
+      expect(await screen.findByRole('button', { name: 'ยกเลิกการแก้ไข' })).not.toBeNull();
+      fireEvent.click(screen.getByRole('button', { name: /ข้อ 7/ }));
+      expect((await screen.findByLabelText('จำนวนเงิน')).value).toMatch(/^25,?000/);
+    });
+
     it('a past tax year is still read-only — revising applies to the current year only', async () => {
       api.payroll.getMyTaxAllowanceDeclarations.mockResolvedValue({ items: [applied()] });
       renderPage({ entry: `/tax-allowance?year=${currentYear - 1}` });

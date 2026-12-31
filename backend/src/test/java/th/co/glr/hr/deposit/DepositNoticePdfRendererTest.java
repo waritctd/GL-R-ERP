@@ -65,4 +65,18 @@ class DepositNoticePdfRendererTest {
             assertThat(num(sh, TOTAL, 8)).isCloseTo(396.33, within(0.0001));       // I47
         }
     }
+
+    // An English quotation carries no VAT: the notice prints no VAT row (label, the template's 0.07 and the amount).
+    @Test
+    void aNoticeWithNoVatPrintsNoVatRow() throws Exception {
+        var m = new DepositNoticeRenderModel(LocalDate.of(2026, 10, 28), "GLRD69999", "Test Co., Ltd.", null, null,
+            "99 Test Road", "Sample Tower", "QT-TEST-0001", twoItems(), new BigDecimal("10000.00"),
+            new BigDecimal("0.30"), new BigDecimal("3000.00"), new BigDecimal("0.00"), new BigDecimal("3000.00"),
+            "Test Preparer");
+        try (Workbook wb = render(m)) {
+            Sheet sh = wb.getSheetAt(0);
+            for (int col : new int[] {4, 7, 8}) assertThat(sh.getRow(VAT).getCell(col).toString()).isEmpty();
+            assertThat(num(sh, TOTAL, 8)).isCloseTo(3000.00, within(0.0001));
+        }
+    }
 }

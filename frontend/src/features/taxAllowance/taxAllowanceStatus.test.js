@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  applicablePayrollMonth, hasAllowanceDisagreement, resolvePayrollAllowance,
+  applicablePayrollMonth, hasAllowanceDisagreement, resolvePayrollAllowance, taxAllowanceStatusInfo,
 } from './taxAllowanceStatus.js';
 
 // Guards `resolvePayrollAllowance`/`applicablePayrollMonth` against
@@ -33,6 +33,16 @@ describe('resolvePayrollAllowance', () => {
     expect(resolvePayrollAllowance(items, 1, 2026, today)).toBeNull();
   });
 
+  it('carries an earlier year row forward until a row of this year is in force', () => {
+    const carried = { ...row({ effectiveMonth: 11 }), taxYear: 2025 };
+    const later = { ...row({ effectiveMonth: 9 }), taxYear: 2026 };
+    expect(resolvePayrollAllowance([carried, later], 1, 2026, today))
+      .toEqual({ applying: carried, carriedFromYear: 2025 });
+    expect(resolvePayrollAllowance([carried, later], 1, 2026, new Date(2026, 8, 1))).toEqual({ applying: later });
+    expect(taxAllowanceStatusInfo(null, { applying: carried, carriedFromYear: 2025 }))
+      .toEqual({ label: 'ใช้แบบจากปีภาษี 2568', tone: 'success', key: 'CARRIED' });
+  });
+
   it('falls back to EXPIRED when every qualifying candidate is EXPIRED_UNVERIFIED', () => {
     const items = [
       row({ employeeId: 1, effectiveMonth: 1, verificationStatus: 'EXPIRED_UNVERIFIED' }),
@@ -45,6 +55,13 @@ describe('resolvePayrollAllowance', () => {
 
 describe('hasAllowanceDisagreement (F4) — the one predicate both register surfaces now share', () => {
   const declaration = { allowances: { spouseAllowance: 50000 } };
+
+  it('false against a row carried from an earlier year', () => {
+    const carried = {
+      verificationStatus: 'VERIFIED', carriedFromYear: 2025, allowances: { spouseAllowance: 60000 },
+    };
+    expect(hasAllowanceDisagreement({ ...declaration, taxYear: 2026 }, carried)).toBe(false);
+  });
 
   it('true when an APPLYING payroll row differs from the declared total', () => {
     const applying = { verificationStatus: 'VERIFIED', allowances: { spouseAllowance: 60000 } };

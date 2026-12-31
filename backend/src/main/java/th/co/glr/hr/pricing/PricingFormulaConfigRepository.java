@@ -99,7 +99,7 @@ public class PricingFormulaConfigRepository {
             "SELECT COALESCE(MAX(version), 0) FROM sales.pricing_formula_config", Map.of(), Integer.class);
         int nextVersion = (maxVersion != null ? maxVersion : 0) + 1;
 
-        LocalDate effectiveFrom = request.effectiveFrom() != null ? request.effectiveFrom() : LocalDate.now();
+        LocalDate effectiveFrom = request.effectiveFrom() != null ? request.effectiveFrom() : LocalDate.now(java.time.ZoneId.of("Asia/Bangkok"));
 
         long formulaConfigId = jdbc.queryForObject("""
             INSERT INTO sales.pricing_formula_config

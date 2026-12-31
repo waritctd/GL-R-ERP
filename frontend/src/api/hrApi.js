@@ -269,6 +269,9 @@ export const api = {
       // §5.3.5 pool choice (V161): LeaveController's multipart endpoint resolves this the same way as every other
       // query param here -- Spring binds the string to LeaveQuotaPoolPreference via Enum.valueOf.
       if (payload.quotaPoolPreference) formData.append('quotaPoolPreference', payload.quotaPoolPreference);
+      if (payload.purposeCode) formData.append('purposeCode', payload.purposeCode);
+      // false is a real answer (not emergency); null/undefined means the type has no such question.
+      if (typeof payload.requestedAsEmergency === 'boolean') formData.append('requestedAsEmergency', String(payload.requestedAsEmergency));
       if (payload.attachmentFile) formData.append('attachment', payload.attachmentFile);
       // Every submission from LeaveRequestPage.jsx's payload always sets `attachmentFile` (null when
       // no file was chosen), so `hasOwnProperty('attachmentFile')` above is ALWAYS true and every
@@ -485,7 +488,7 @@ export const api = {
     markIrSent: (id) => apiRequest(API_ROUTES.tickets.action(id, 'ir-sent'), { method: 'POST' }),
     markShipping: (id) => apiRequest(API_ROUTES.tickets.action(id, 'shipping'), { method: 'POST' }),
     markGoodsReceived: (id) => apiRequest(API_ROUTES.tickets.action(id, 'goods-received'), { method: 'POST' }),
-    confirmFinalPayment: (id) => apiRequest(API_ROUTES.finance.action(id, 'final-payment'), { method: 'POST' }),
+    confirmFinalPayment: (id, options = {}) => apiRequest(withQuery(API_ROUTES.finance.action(id, 'final-payment'), duplicateQuery(options)), { method: 'POST' }),
     // Deal pipeline (V50): manual stage change / lost / reopen on the deal itself.
     updateStage: (id, payload) => apiRequest(API_ROUTES.tickets.action(id, 'stage'), { method: 'POST', body: payload }),
     markLost: (id, payload) => apiRequest(API_ROUTES.tickets.action(id, 'lost'), { method: 'POST', body: payload }),
@@ -1431,6 +1434,8 @@ export const api = {
       formData.append('transportFee', String(payload.transportFee ?? 0));
       formData.append('cutFee', String(payload.cutFee ?? 0));
       formData.append('shortfall', String(payload.shortfall ?? 0));
+      formData.append('withholdingTax', String(payload.withholdingTax ?? 0));
+      formData.append('overpayment', String(payload.overpayment ?? 0));
       if (payload.invoiceAttachment) formData.append('invoiceAttachment', payload.invoiceAttachment);
       const res = await apiFetch(API_ROUTES.commissions.create, {
         method: 'POST',
@@ -1606,8 +1611,8 @@ export const api = {
     // before the whole-year ruling and never applied can still reach this endpoint.
     applyTaxAllowanceDeclaration: (id) =>
       apiRequest(API_ROUTES.payroll.taxAllowanceDeclarations.apply(id), { method: 'POST' }),
-    // Yearly expiry: HR-only mirror of the scheduled expiry sweep (EXPIRED -> APPROVED, a fresh
-    // deadline). Mirrors TaxAllowanceDeclarationService#reverify.
+    // HR only: EXPIRED -> APPROVED. Nothing expires on its own any more, so this only reaches rows
+    // expired before 2026-12-30. Mirrors TaxAllowanceDeclarationService#reverify.
     reverifyTaxAllowanceDeclaration: (id) =>
       apiRequest(API_ROUTES.payroll.taxAllowanceDeclarations.reverify(id), { method: 'POST' }),
     // Caps metadata, sourced from the backend so the UI never hardcodes a ค่าลดหย่อน cap.

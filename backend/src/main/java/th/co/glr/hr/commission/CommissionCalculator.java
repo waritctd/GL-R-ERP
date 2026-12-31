@@ -9,7 +9,7 @@ import org.springframework.stereotype.Component;
 
 @Component
 public class CommissionCalculator {
-    private static final BigDecimal VAT_DIVISOR = new BigDecimal("1.07");
+    static final BigDecimal VAT_DIVISOR = new BigDecimal("1.07");
     private static final BigDecimal ONE_HUNDRED = new BigDecimal("100");
     private static final int MONEY_SCALE = 2;
     // V148 (per-item stock-commission weighting): storage precision for the frozen blended weight -- see
@@ -103,7 +103,8 @@ public class CommissionCalculator {
 
     /**
      * {@code monthlyTierBase = SUM(actual_received
-     * &times; weight_multiplier) &divide; 1.07}, dividing exactly once at {@link
+     * &times; weight_multiplier) &divide; 1.07} (a no-VAT line enters the sum grossed up, see
+     * {@link CommissionRecord#tierReceived}), dividing exactly once at {@link
      * #TIER_BASE_SCALE} decimal places. {@code weightedActualReceived} is the raw, pre-division
      * sum (real cash times each receipt's weight multiplier) -- see {@link
      * CommissionRepository#sumActiveWeightedActualReceived}. This intentionally does NOT round to

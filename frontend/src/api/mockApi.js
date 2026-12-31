@@ -2388,25 +2388,37 @@ function mockEchoOnlyDepositItems(supplied, stored = []) {
   });
 }
 
+// DepositNoticeRepository#vatRate: none when the quotation the notice references is English; a reference that names no
+// quotation follows the deal's approved quotation, as the balance invoice and credit note do.
+function mockDepositVatRate(doc) {
+  // DepositNoticeRepository#update: an issued notice keeps the rate it went out with.
+  if (doc.status === 'ISSUED' && doc.vatPercent != null) return doc.vatPercent;
+  const referenced = mockDealQuotations.find((q) => q.ticketId === doc.ticketId && q.number === doc.reference);
+  if (referenced) return referenced.documentLanguage === 'EN' ? 0 : 0.07;
+  return mockApprovedQuotationsOf(doc.ticketId)
+    .some((a) => mockDealQuotations.find((q) => q.id === a.id)?.documentLanguage === 'EN') ? 0 : 0.07;
+}
+
 function buildMockDoc(doc) {
+  const vatRate = mockDepositVatRate(doc);
   const items = doc.items ?? [];
   const depositPct = doc.depositPercent ?? 0.5;
   // The subtotal is the sum of the per-line 2 dp amounts (a line's stored amount, else net x qty).
   const subtotal = round2(items.reduce((s, it) => s + round2(it.amount ?? (Number(it.netUnitPrice) || 0) * (Number(it.qty) || 0)), 0));
   // feedback #88 (DepositNoticeRepository#typedDepositAmounts): a typed total wins and the percent follows it.
-  const gross    = round2(subtotal + round2(subtotal * 0.07));
+  const gross    = round2(subtotal + round2(subtotal * vatRate));
   const typed    = doc.typedTotal != null ? round2(Number(doc.typedTotal)) : null;
   // As DepositNoticeRepository#depositAmounts: the percent of the VAT-inclusive total, VAT backed out of it.
   const total    = typed ?? round2(gross * depositPct);
-  const vat      = round2((total * 0.07) / 1.07);
+  const vat      = round2((total * vatRate) / (1 + vatRate));
   const deposit  = round2(total - vat);
   const percent  = typed != null && gross > 0 ? Math.round((typed / gross) * 10000) / 10000 : doc.depositPercent;
-  return { ...doc, depositPercent: percent, typedTotal: typed, subtotal, depositAmount: deposit, vatAmount: vat, totalPayable: total };
+  return { ...doc, depositPercent: percent, typedTotal: typed, subtotal, depositAmount: deposit, vatPercent: vatRate, vatAmount: vat, totalPayable: total };
 }
 
 // DepositNoticeRepository#typedDepositAmounts' limit: 0 < typed <= the quotation's VAT-inclusive total, else 400.
-function requireMockTypedWithin(subtotal, typed) {
-  const gross = round2(subtotal + round2(subtotal * 0.07));
+function requireMockTypedWithin({ subtotal, vatPercent }, typed) {
+  const gross = round2(subtotal + round2(subtotal * vatPercent));
   const total = round2(Number(typed));
   if (!(total > 0) || total > gross) {
     fail(`ยอดมัดจำต้องมากกว่า 0 และไม่เกินยอดรวมใบเสนอราคา (฿${gross.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })})`, 400);
@@ -2430,7 +2442,7 @@ ${doc.projectName ? `<div>โครงการ: ${doc.projectName}</div>` : ''}
 <table><thead><tr><th>ลำดับ</th><th>รายละเอียด</th><th>จำนวน</th><th>หน่วย</th><th>ราคา/หน่วย</th><th>ราคาสุทธิ</th><th>เป็นเงิน</th></tr></thead><tbody>${rows}</tbody></table>
 <table class="sum"><tr><td>รวมเป็นเงิน</td><td style="text-align:right">${money(doc.subtotal)} บาท</td></tr>
 <tr><td>มัดจำ ${depositPct}%</td><td style="text-align:right">${money(doc.depositAmount)} บาท</td></tr>
-<tr><td>VAT 7% (จากมัดจำ)</td><td style="text-align:right">${money(doc.vatAmount)} บาท</td></tr>
+${doc.vatPercent === 0 ? '' : `<tr><td>VAT 7% (จากมัดจำ)</td><td style="text-align:right">${money(doc.vatAmount)} บาท</td></tr>`}
 <tr style="font-weight:bold;border-top:2px solid #1e3a5f"><td>รวมต้องชำระ</td><td style="text-align:right">${money(doc.totalPayable)} บาท</td></tr></table>
 <div style="clear:both"></div>
 ${doc.notes?.length ? `<div style="margin-top:20px;font-size:12px"><strong>หมายเหตุ:</strong><ol>${doc.notes.map(n=>`<li>${n}</li>`).join('')}</ol></div>` : ''}
@@ -4083,7 +4095,6 @@ function promoteTaxAllowanceDeclaration(row, actor) {
   row.appliedAt = new Date().toISOString();
   row.appliedById = actor.employeeId;
   row.appliedEffectiveMonth = 1;
-  row.expiresOn = `${row.taxYear}-12-31`;
 
   const employee = db.employees.find((item) => item.id === row.employeeId);
   db.employeeTaxAllowances = db.employeeTaxAllowances.filter(
@@ -4104,7 +4115,7 @@ function promoteTaxAllowanceDeclaration(row, actor) {
     verificationStatus: 'VERIFIED',
     verifiedById: actor.employeeId,
     verifiedAt: row.appliedAt,
-    verificationDeadline: row.expiresOn,
+    verificationDeadline: null,
   };
   if (existing) Object.assign(existing, promoted);
   else db.employeeTaxAllowances.push(promoted);
@@ -5592,6 +5603,12 @@ function mockGoodsIssueFor(id, user) {
   const wide = user.role === 'warehouse' || ['ceo', 'sales_manager', 'account'].includes(user.role);
   if (user.role === 'import' || (!wide && (g.ticketId == null || findTicketRaw(g.ticketId)?.createdById !== user.id))) fail('ไม่มีสิทธิ์เข้าถึงใบจ่ายสินค้า', 403);
   return g;
+}
+
+// GoodsIssueService#vatFree: the round's own quotation decides; a round that names none follows the job's approved one.
+function mockGoodsIssueVatFree(round) {
+  const quotation = mockDealQuotations.find((q) => q.id === round.quotationId);
+  return quotation ? quotation.documentLanguage === 'EN' : mockCreditVatPercent(round.ticketId) === 0;
 }
 
 function mockRoundOf(rid) {
@@ -7578,7 +7595,7 @@ const MOCK_VAT_DIVISOR = 1.07;
 // Mirrors ONLY CommissionCalculator.calculateInvoice's subtraction formula -- arithmetic over the caller's OWN
 // input fields (gross minus each deduction, plus overpayment), not policy. The VAT strip below uses
 // MOCK_VAT_DIVISOR (see above), not a re-import of the deleted commissionCalc.js.
-function mockInvoiceCalculation(payload) {
+function mockInvoiceCalculation(payload, vatFree = false) {
   const actualReceived = round2(
     Number(payload.grossAmount || 0)
     - Number(payload.bankFees || 0)
@@ -7591,7 +7608,8 @@ function mockInvoiceCalculation(payload) {
   );
   return {
     actualReceived,
-    commissionableBase: round2(actualReceived / MOCK_VAT_DIVISOR),
+    // CommissionService#forJob: an English job carries no VAT, so the base is the amount received.
+    commissionableBase: vatFree ? actualReceived : round2(actualReceived / MOCK_VAT_DIVISOR),
   };
 }
 
@@ -14242,8 +14260,8 @@ export const api = {
       return delay({ ticket: buildTicketDetail(ticket) });
     },
 
-    async confirmFinalPayment(id) {
-      return api.finance.confirmFinalPayment(id);
+    async confirmFinalPayment(id, options) {
+      return api.finance.confirmFinalPayment(id, options);
     },
 
     // Deal pipeline (V50): mirrors TicketService.updateStage/markLost/reopenDeal. Gates come from stageMeta
@@ -16327,7 +16345,8 @@ export const api = {
       }
       const id = Math.max(0, ...db.commissions.map((item) => item.id)) + 1;
       const salesRepId = Number(payload.salesRepId || user.id);
-      const calc = mockInvoiceCalculation(payload);
+      const calc = mockInvoiceCalculation(payload,
+        payload.sourceTicketId != null && mockCreditVatPercent(Number(payload.sourceTicketId)) === 0);
       const record = {
         id,
         sourceTicketId: payload.sourceTicketId ?? null,
@@ -16339,6 +16358,7 @@ export const api = {
         payrollMonth: `${commissionMonth(payload.invoiceDate)}-01`,
         actualReceived: calc.actualReceived,
         commissionableBase: calc.commissionableBase,
+        vatFree: calc.actualReceived !== 0 && calc.commissionableBase === calc.actualReceived,
         weightMultiplier: 1,
         approvedById: null,
         approvedAt: null,
@@ -16424,7 +16444,7 @@ export const api = {
         : dealPayableAmountSnapshot;
       const dealAmountMismatch = commissionDealMismatch(effectiveGrossAmount, dealPayableAmountSnapshot);
       const id = Math.max(0, ...db.commissions.map((item) => item.id)) + 1;
-      const calc = mockInvoiceCalculation({ ...payload, grossAmount: effectiveGrossAmount });
+      const calc = mockInvoiceCalculation({ ...payload, grossAmount: effectiveGrossAmount }, mockCreditVatPercent(ticketId) === 0);
       const record = {
         id,
         sourceTicketId: ticketId,
@@ -16436,6 +16456,7 @@ export const api = {
         payrollMonth: `${commissionMonth(payload.invoiceDate)}-01`,
         actualReceived: calc.actualReceived,
         commissionableBase: calc.commissionableBase,
+        vatFree: calc.actualReceived !== 0 && calc.commissionableBase === calc.actualReceived,
         weightMultiplier: 1,
         approvedById: null,
         approvedAt: null,
@@ -16545,7 +16566,8 @@ export const api = {
         if (![1, 2, 3].includes(weight)) fail('weightMultiplier ต้องเป็น 1, 2 หรือ 3', 400);
         record.weightMultiplier = weight;
       }
-      const calc = mockInvoiceCalculation(record.invoiceDetails);
+      // a stored line keeps the VAT treatment it was created with (CommissionRecord#vatFree)
+      const calc = mockInvoiceCalculation(record.invoiceDetails, record.vatFree === true);
       db.commissions
         .filter((item) => item.invoiceDetails.id === record.invoiceDetails.id && !['VOID', 'REJECTED'].includes(item.status))
         .forEach((item) => {
@@ -17079,9 +17101,17 @@ export const api = {
     async getTaxAllowances(year) {
       hasRole('hr', 'ceo');
       const taxYear = year ? Number(year) : new Date().getFullYear();
-      const items = db.employeeTaxAllowances
-        .filter((row) => row.taxYear === taxYear)
-        .sort((a, b) => (a.employeeCode || '').localeCompare(b.employeeCode || '') || a.effectiveMonth - b.effectiveMonth);
+      // Also the earlier year's rows that carry forward, for anyone with no row covering the whole year.
+      const rows = db.employeeTaxAllowances;
+      const items = rows
+        .filter((row) => {
+          if (row.taxYear === taxYear) return true;
+          const own = rows.filter((other) => other.employeeId === row.employeeId);
+          const prior = Math.max(...own.map((other) => other.taxYear).filter((year) => year < taxYear));
+          return row.taxYear === prior && !own.some((other) => other.taxYear === taxYear && other.effectiveMonth === 1);
+        })
+        .sort((a, b) => (a.employeeCode || '').localeCompare(b.employeeCode || '')
+          || a.taxYear - b.taxYear || a.effectiveMonth - b.effectiveMonth);
       return delay({ taxYear, items });
     },
     async saveTaxAllowances() {
@@ -17103,10 +17133,20 @@ export const api = {
       const user = requireSession();
       if (!user.employeeId) fail('บัญชีผู้ใช้นี้ยังไม่ได้ผูกกับข้อมูลพนักงาน กรุณาติดต่อฝ่ายบุคคล', 400);
       const taxYear = year ? Number(year) : new Date().getFullYear();
-      const items = db.taxAllowanceDeclarations
-        .filter((row) => row.employeeId === user.employeeId && row.taxYear === taxYear)
-        .sort((a, b) => new Date(b.submittedAt) - new Date(a.submittedAt))
-        .map(taxAllowanceDeclarationPublic);
+      const mine = db.taxAllowanceDeclarations.filter((row) => row.employeeId === user.employeeId);
+      const rows = mine
+        .filter((row) => row.taxYear === taxYear)
+        .sort((a, b) => new Date(b.submittedAt) - new Date(a.submittedAt));
+      // TaxAllowanceDeclarationRepository#findCarriedInto.
+      if (rows.every((row) => row.status === 'WITHDRAWN' || row.status === 'SUPERSEDED')) {
+        const allowances = db.employeeTaxAllowances.filter((row) => row.employeeId === user.employeeId);
+        const year = Math.max(...allowances.map((row) => row.taxYear).filter((value) => value <= taxYear));
+        const carried = year < taxYear
+          && allowances.some((row) => row.taxYear === year && row.verificationStatus !== 'EXPIRED_UNVERIFIED')
+          && mine.find((row) => row.taxYear === year && row.status === 'APPROVED' && row.appliedAt);
+        if (carried) rows.push(carried);
+      }
+      const items = rows.map(taxAllowanceDeclarationPublic);
       // `headerPrefill` rides on this envelope and NOT on the declaration DTO, matching the real response — see
       // MyTaxAllowanceDeclarationsResponse. getTaxAllowanceDeclarations (HR's register, below) must therefore NEVER
       // grow one: that would be a bulk tax-ID export.
@@ -20517,6 +20557,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
         deliveryRequestId: rid, customerName: buyer.name, customerTaxId: round.invoiceCustomerTaxId ?? null, customerAddress: buyer.address,
         contactName: contact ? [contact.name, contact.phone].filter(Boolean).join(' ') : null, projectRef: ticket.code, qtNumber: mockApprovedQuotationsOf(ticket.id).find((q) => q.id === round.quotationId)?.number ?? null,
         salespersonName: ticket.createdByName ?? null, invoiceNumber: round.invoiceNumber ?? null, paymentTerms: 'UNSPECIFIED', creditDays: null, note: null,
+        vatFree: mockGoodsIssueVatFree(round),
         lines: round.lines.map((l) => {
           const item = (ticket.items ?? []).find((i) => i.id === l.itemId);
           return { itemId: l.itemId, itemCode: item?.model ?? null, description: item ? mockItemDescription(item) : '', boxes: null, qtyOrdered: l.qty, qtyIssued: 0, unitPrice: item?.approvedPrice ?? null, packPrice: null, note: null };
@@ -20556,7 +20597,8 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
         net = moneyValue(net + amount);
         return { lineNo: i + 1, itemId: l.itemId ?? null, itemCode: l.itemCode || null, description: String(l.description).trim(), boxes: l.boxes === '' ? null : l.boxes ?? null, qtyOrdered: ordered, qtyIssued: issued, unitPrice: price, packPrice: l.packPrice === '' ? null : l.packPrice ?? null, amount, note: l.note || null };
       });
-      const vat = moneyValue(net * 0.07);
+      // GoodsIssueService#issue: no VAT for an English quotation.
+      const vat = round && mockGoodsIssueVatFree(round) ? 0 : moneyValue(net * 0.07);
       const ym = bangkokTodayIso().slice(2, 4) + bangkokTodayIso().slice(5, 7);
       const counters = (db.goodsIssueCounters ??= {});
       counters[ym] = (counters[ym] ?? 0) + 1;
@@ -21752,6 +21794,14 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       // AttachmentController#upload: accounting may add only the AI file, on any deal.
       const aiFile = requireSession().role === 'account' && String(attachType).toUpperCase() === 'AI_DOCUMENT';
       const user = aiFile ? requireSession() : requireAttachmentTicketAccess(ticketId, { write: true }).user;
+      // AttachmentController#UPLOAD_TYPES: every other type is written by its own flow.
+      if (!['PO', 'OTHER', 'AI_DOCUMENT'].includes(String(attachType ?? 'OTHER').toUpperCase())) {
+        fail('แนบไฟล์ประเภทนี้จากหน้านี้ไม่ได้', 400);
+      }
+      if (quotationId) {
+        const onThisDeal = findTicketRaw(Number(ticketId))?.quotations?.some((q) => q.id === Number(quotationId));
+        if (!onThisDeal) fail('ใบเสนอราคานี้ไม่ใช่ของงานนี้', 400);
+      }
       const attachment = {
         id: mockAttachSeq++, ticketId: Number(ticketId),
         quotationId: quotationId ? Number(quotationId) : null,
@@ -22122,7 +22172,7 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
       }
       // only after every refusal: a refused save (the line check below included) changes nothing, the preparer included
       const nextItems = payload.items?.length ? mockEchoOnlyDepositItems(payload.items, doc.items) : doc.items;
-      if (typedNext != null) requireMockTypedWithin(buildMockDoc({ ...doc, items: nextItems, typedTotal: null }).subtotal, typedNext);
+      if (typedNext != null) requireMockTypedWithin(buildMockDoc({ ...doc, items: nextItems, typedTotal: null }), typedNext);
       applyMockPreparer(doc, findTicketRaw(doc.ticketId), payload.preparerId);
       Object.assign(doc, {
         typedTotal:      typedNext,
@@ -22187,6 +22237,8 @@ ${titles.length} เรื่องที่เกี่ยวกับงาน
         fail('ใบแจ้งรับมัดจำนี้ถูกแก้ไขโดยผู้ใช้อื่น กรุณาโหลดข้อมูลใหม่แล้วลองอีกครั้ง', 409);
       }
 
+      // DepositNoticeRepository#restateDraftVat: the figures follow the rate that applies at issue.
+      Object.assign(doc, buildMockDoc(doc));
       const thaiYear = new Date().getFullYear() + 543;
       doc.docNumber = `GLRD${String(thaiYear).slice(-2)}${String(mockDocNumberSeq++).padStart(3,'0')}`;
       doc.issueDate = new Date().toISOString().slice(0, 10);

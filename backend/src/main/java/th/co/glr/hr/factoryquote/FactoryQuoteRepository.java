@@ -5,6 +5,7 @@ import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.time.LocalDate;
 import java.time.Year;
+import java.time.ZoneId;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -38,7 +39,7 @@ public class FactoryQuoteRepository {
 
     public String nextQuoteCode() {
         Long seq = jdbc.queryForObject("SELECT nextval('sales.factory_quote_code_seq')", Map.of(), Long.class);
-        return "FQ-" + Year.now() + "-" + String.format("%04d", seq == null ? 0 : seq);
+        return "FQ-" + Year.now(ZoneId.of("Asia/Bangkok")) + "-" + String.format("%04d", seq == null ? 0 : seq);
     }
 
     /** {@code defaultCurrency} is seeded from the lines' Sales-requested currency; null = THB. */

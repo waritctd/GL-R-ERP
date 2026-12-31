@@ -5,6 +5,7 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.LocalDate;
 import java.time.Period;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -214,7 +215,7 @@ public class EmployeeRepository {
         boolean active = EmployeeStatus.active(defaultText(request.statusId(), "ACT"));
 
         String employeeCode = hasText(request.code()) ? request.code().trim() : employeeCodes.nextEmployeeCode();
-        LocalDate hireDate = request.hireDate() == null ? LocalDate.now() : request.hireDate();
+        LocalDate hireDate = request.hireDate() == null ? LocalDate.now(ZoneId.of("Asia/Bangkok")) : request.hireDate();
 
         MapSqlParameterSource params = new MapSqlParameterSource()
             .addValue("employeeCode", employeeCode)
@@ -414,7 +415,7 @@ public class EmployeeRepository {
             rs.getString("title_th"),
             genderLabel(rs.getString("gender")),
             birthDate,
-            birthDate == null ? null : Period.between(birthDate, LocalDate.now()).getYears(),
+            birthDate == null ? null : Period.between(birthDate, LocalDate.now(ZoneId.of("Asia/Bangkok"))).getYears(),
             rs.getString("nationality"),
             rs.getString("marital_status"),
             rs.getString("email"),
@@ -633,7 +634,7 @@ public class EmployeeRepository {
             return;
         }
 
-        LocalDate today = LocalDate.now();
+        LocalDate today = LocalDate.now(ZoneId.of("Asia/Bangkok"));
         jdbc.update("""
             UPDATE hr.employee_assignment
                SET is_current = FALSE,

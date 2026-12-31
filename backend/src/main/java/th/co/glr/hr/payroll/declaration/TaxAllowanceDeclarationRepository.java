@@ -91,6 +91,24 @@ public class TaxAllowanceDeclarationRepository {
             this::mapRow);
     }
 
+    /**
+     * The earlier year's declaration that still feeds payroll in {@code taxYear}: the approved one behind the newest
+     * row in {@code hr.employee_tax_allowance} (see {@code PayrollRepository#findTaxAllowancesByEmployee}).
+     */
+    public Optional<TaxAllowanceDeclarationDto> findCarriedInto(long employeeId, int taxYear) {
+        return jdbc.query(
+            "SELECT " + SELECT_COLUMNS + FROM_JOIN
+                + " WHERE d.employee_id = :employeeId AND d.tax_year < :taxYear"
+                + " AND d.status = 'APPROVED' AND d.applied_at IS NOT NULL"
+                + " AND d.tax_year = (SELECT MAX(a.tax_year) FROM hr.employee_tax_allowance a"
+                + "                    WHERE a.employee_id = :employeeId AND a.tax_year <= :taxYear)"
+                + " AND EXISTS (SELECT 1 FROM hr.employee_tax_allowance a"
+                + "              WHERE a.employee_id = :employeeId AND a.tax_year = d.tax_year"
+                + "                AND a.verification_status <> 'EXPIRED_UNVERIFIED')",
+            Map.of("employeeId", employeeId, "taxYear", taxYear),
+            this::mapRow).stream().findFirst();
+    }
+
     /** HR/CEO register: every declaration, optionally filtered by tax year and/or status. */
     public List<TaxAllowanceDeclarationDto> findRegister(Integer taxYear, TaxAllowanceDeclarationStatus status) {
         StringBuilder sql = new StringBuilder("SELECT " + SELECT_COLUMNS + FROM_JOIN + " WHERE 1 = 1");
@@ -304,68 +322,32 @@ public class TaxAllowanceDeclarationRepository {
                 .addValue("reviewerNote", reviewerNote));
     }
 
-    /** Conditional flag-the-declaration-applied step. expiresOn is also set here (2026-08-01, the yearly-expiry PR)
-     * — the SAME value TaxAllowanceDeclarationService#apply passes to the parent table's
-     * setTaxAllowanceVerificationDeadline, so the two never drift apart. */
-    public int markApplied(long declarationId, long appliedById, LocalDate expiresOn) {
+    /** Conditional flag-the-declaration-applied step. */
+    public int markApplied(long declarationId, long appliedById) {
         return jdbc.update("""
             UPDATE hr.tax_allowance_declaration
                SET applied_at = now(), applied_by_id = :appliedById,
-                   applied_effective_month = 1,
-                   expires_on = :expiresOn
+                   applied_effective_month = 1
              WHERE declaration_id = :id AND status = 'APPROVED' AND applied_at IS NULL
             """,
             new MapSqlParameterSource()
                 .addValue("id", declarationId)
-                .addValue("appliedById", appliedById)
-                .addValue("expiresOn", expiresOn));
-    }
-
-    // Yearly expiry (2026-08-01) ----------------------------------------------------------- See
-    // TaxAllowanceDeclarationService#expireOverdueVerifications for the full sweep and TaxAllowanceExpiryWorker
-    // for the @Scheduled trigger.
-
-    /** One row eligible for the expiry sweep: applied, still APPROVED, past its expires_on date. */
-    public record ExpirySweepCandidate(long declarationId, long employeeId, int taxYear) {}
-
-    public List<ExpirySweepCandidate> findExpirySweepCandidates(LocalDate asOf) {
-        return jdbc.query("""
-            SELECT declaration_id, employee_id, tax_year
-              FROM hr.tax_allowance_declaration
-             WHERE status = 'APPROVED' AND applied_at IS NOT NULL
-               AND expires_on IS NOT NULL AND expires_on < :asOf
-            """,
-            Map.of("asOf", asOf),
-            (rs, rowNum) -> new ExpirySweepCandidate(
-                rs.getLong("declaration_id"), rs.getLong("employee_id"), rs.getInt("tax_year")));
-    }
-
-    /** Conditional APPROVED -> EXPIRED. Guarded by the same status = 'APPROVED' AND applied_at IS NOT NULL shape
-     * #findExpirySweepCandidates selects on, so a second sweep run over the same row matches zero rows instead of
-     * re-stamping expired_at — the idempotency the sweep needs with no extra bookkeeping. */
-    public int expireApplied(long declarationId) {
-        return jdbc.update("""
-            UPDATE hr.tax_allowance_declaration
-               SET status = 'EXPIRED', expired_at = now()
-             WHERE declaration_id = :id AND status = 'APPROVED' AND applied_at IS NOT NULL
-            """,
-            Map.of("id", declarationId));
+                .addValue("appliedById", appliedById));
     }
 
     /** Conditional EXPIRED -> APPROVED (the reverify mirror). expired_at is cleared back to NULL in the SAME
      * statement -- required by chk_tad_expired_consistent, which demands (status = 'EXPIRED') = (expired_at IS NOT
      * NULL) on every row, including this one the moment it stops being EXPIRED. */
-    public int reverify(long declarationId, long reverifiedById, LocalDate newExpiresOn) {
+    public int reverify(long declarationId, long reverifiedById) {
         return jdbc.update("""
             UPDATE hr.tax_allowance_declaration
                SET status = 'APPROVED', reverified_at = now(), reverified_by_id = :reverifiedById,
-                   expired_at = NULL, expires_on = :newExpiresOn
+                   expired_at = NULL, expires_on = NULL
              WHERE declaration_id = :id AND status = 'EXPIRED'
             """,
             new MapSqlParameterSource()
                 .addValue("id", declarationId)
-                .addValue("reverifiedById", reverifiedById)
-                .addValue("newExpiresOn", newExpiresOn));
+                .addValue("reverifiedById", reverifiedById));
     }
 
     // Evidence attachments -------- The download gate itself lives ENTIRELY in the service -- this repository only
@@ -571,7 +553,9 @@ public class TaxAllowanceDeclarationRepository {
             rs.getObject("applied_at", OffsetDateTime.class),
             nullableLong(rs, "applied_by_id"),
             (Integer) rs.getObject("applied_effective_month"),
-            rs.getObject("expires_on", LocalDate.class),
+            // Only an EXPIRED row has a real expiry date. Rows applied before the no-expiry ruling still hold a
+            // year-end expires_on that must not be shown as a deadline.
+            "EXPIRED".equals(rs.getString("status")) ? rs.getObject("expires_on", LocalDate.class) : null,
             rs.getObject("expired_at", OffsetDateTime.class),
             rs.getObject("reverified_at", OffsetDateTime.class),
             nullableLong(rs, "reverified_by_id"),

@@ -117,6 +117,40 @@ class AttachmentTicketAccessIntegrationTest extends AbstractPostgresIntegrationT
         }
     }
 
+    /** The generic upload takes only the types the screens send. INVOICE would pass the close gate without
+     * CommissionService#createFromDeal; the rest belong to the delivery-round and slip services. */
+    @Test
+    void theGenericUploadRefusesServiceOwnedTypesAndAnotherDealsQuotation() {
+        for (String type : List.of("INVOICE", "invoice", "SYSTEM_DOC", "PAYMENT_PROOF", "DELIVERY_PROOF",
+                "PAYMENT_SLIP_ADDRESS", "SIGNED_QUOTATION", "ANYTHING")) {
+            assertBadRequest(() -> controller.upload(ticketId, pdfFile(), type, null, sessionFor(salesOwner)));
+        }
+        for (String type : List.of("PO", "other", "AI_DOCUMENT")) {
+            assertThat(controller.upload(ticketId, pdfFile(), type, null, sessionFor(salesOwner)).get("attachment")
+                .attachType()).isEqualTo(type.toUpperCase());
+        }
+
+        long otherTicket = insertTicket(salesOwner.id(), assignee.id());
+        long own = insertQuotation(ticketId);
+        long foreign = insertQuotation(otherTicket);
+        assertBadRequest(() -> controller.upload(ticketId, pdfFile(), "OTHER", foreign, sessionFor(salesOwner)));
+        assertThat(controller.upload(ticketId, pdfFile(), "OTHER", own, sessionFor(salesOwner)).get("attachment")
+            .quotationId()).isEqualTo(own);
+    }
+
+    private long insertQuotation(long onTicket) {
+        return jdbc.queryForObject("""
+            INSERT INTO sales.quotation (ticket_id, number, issued_by)
+            VALUES (:t, :n, :u) RETURNING quotation_id
+            """, Map.of("t", onTicket, "n", "Q-" + UUID.randomUUID().toString().substring(0, 8), "u", salesOwner.id()),
+            Long.class);
+    }
+
+    private void assertBadRequest(org.assertj.core.api.ThrowableAssert.ThrowingCallable call) {
+        assertThatThrownBy(call).isInstanceOfSatisfying(ApiException.class,
+            e -> assertThat(e.getStatus()).isEqualTo(HttpStatus.BAD_REQUEST));
+    }
+
     // ── dead deals (owner ruling 2026-11-04): import / account may READ the documents of a lost or cancelled deal
     // that still has THEIR issued document (IR / deposit notice) -- the link in the lost/cancelled notice -- and
     // nothing else is widened: not the other role's document, not hr, not a non-owner rep, not any write ──────

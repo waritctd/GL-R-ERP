@@ -24,6 +24,8 @@ public final class PayrollReconciliationDtos {
         String employeeName,
         PayrollTaxAllowanceInput allowances,
         // ล.ย.01 effective dating (V93): which dated declaration this row is, and the evidence behind it.
+        // Below the listed year when the row is carried forward from an earlier one.
+        int taxYear,
         int effectiveMonth,
         String documentReference,
         OffsetDateTime updatedAt,

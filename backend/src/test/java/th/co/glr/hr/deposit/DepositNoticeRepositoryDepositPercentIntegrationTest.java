@@ -99,6 +99,61 @@ class DepositNoticeRepositoryDepositPercentIntegrationTest extends AbstractPostg
         assertGoverning(ticketId, accepted, false, "0.30");
     }
 
+    // Owner rule 2026-12-30: an English quotation carries no VAT, so its notice grosses nothing up and backs none out.
+    @Test
+    void anEnglishQuotationsNoticeCarriesNoVat_onCreateAndOnSave_thaiStaysAtSeven() {
+        long thai = newBareTicket();
+        insertOriginTaggedQuotation(thai, "DEAL_DIRECT", "APPROVED", (short) 30);
+        assertNotice(createNotice(thai, "QTD" + thai + "-" + quotationVersionSeq), "0.07", "210.00", "3210.00", thai);
+
+        long english = newBareTicket();
+        long quotationId = insertOriginTaggedQuotation(english, "DEAL_DIRECT", "APPROVED", (short) 30);
+        jdbc.update("UPDATE sales.quotation SET document_language = 'EN' WHERE quotation_id = :id",
+            new MapSqlParameterSource("id", quotationId));
+        // a free-text reference (a PO number) still follows the quotation the balance invoice follows (a SENT one too)
+        jdbc.update("UPDATE sales.quotation SET doc_status = 'SENT' WHERE quotation_id = :id",
+            new MapSqlParameterSource("id", quotationId));
+        assertThat(tickets.payableIsVatFree(english)).isTrue();
+        assertNotice(createNotice(english, "PO-TEST-1"), "0", "0.00", "3000.00", english);
+        jdbc.update("UPDATE sales.quotation SET doc_status = 'ISSUED' WHERE quotation_id = :id",
+            new MapSqlParameterSource("id", quotationId));
+        long docId = createNotice(english, "QTD" + english + "-" + quotationVersionSeq);
+        assertNotice(docId, "0", "0.00", "3000.00", english);
+
+        // a typed total is checked against, and shown as a percent of, the VAT-free quotation total
+        depositNotices.update(docId, new DepositNoticeDraftRequest("Test Co.", null, null, null,
+            "QTD" + english + "-" + quotationVersionSeq, new BigDecimal("0.30"), null, null, null, null, null, null,
+            new BigDecimal("2500")), depositNotices.findById(docId).orElseThrow().items(), "DRAFT");
+        assertNotice(docId, "0", "0.00", "2500.00", english);
+        assertThat(depositNotices.findById(docId).orElseThrow().depositPercent()).isEqualByComparingTo("0.25");
+
+        // an ISSUED notice keeps the rate it went out with, so an edit never changes the total under its number
+        jdbc.update("""
+            UPDATE sales.deposit_notice SET status = 'ISSUED', vat_percent = 0.07, vat_amount = 210.00,
+                   total_payable = 3210.00, deposit_amount = 3000.00, typed_total = NULL, deposit_percent = 0.30
+             WHERE deposit_notice_id = :id""", new MapSqlParameterSource("id", docId));
+        depositNotices.update(docId, new DepositNoticeDraftRequest("Test Co.", null, null, null,
+            "QTD" + english + "-" + quotationVersionSeq, new BigDecimal("0.30"), List.of("note"), null),
+            depositNotices.findById(docId).orElseThrow().items(), "ISSUED");
+        assertNotice(docId, "0.07", "210.00", "3210.00", english);
+    }
+
+    private long createNotice(long ticketId, String reference) {
+        List<DepositNoticeItemRequest> items = List.of(new DepositNoticeItemRequest(1, "Tile", BigDecimal.ONE, "PIECE",
+            new BigDecimal("10000.00"), null, new BigDecimal("10000.00"), null));
+        return depositNotices.createDraft(ticketId, new DepositNoticeDraftRequest("Test Co.", null, null, null,
+            reference, new BigDecimal("0.30"), null, items), items, "Sales");
+    }
+
+    private void assertNotice(long docId, String vatPercent, String vat, String total, long ticketId) {
+        DepositNoticeDto doc = depositNotices.findById(docId).orElseThrow();
+        assertThat(doc.ticketId()).isEqualTo(ticketId);
+        assertThat(doc.vatPercent()).isEqualByComparingTo(vatPercent);
+        assertThat(doc.vatAmount()).isEqualByComparingTo(vat);
+        assertThat(doc.totalPayable()).isEqualByComparingTo(total);
+        assertThat(doc.depositAmount().add(doc.vatAmount())).isEqualByComparingTo(total);
+    }
+
     private void assertGoverning(long ticketId, long quotationId, boolean legacy, String depositPercent) {
         DepositNoticeRepository.GoverningQuotation governing =
             depositNotices.findGoverningQuotation(ticketId).orElseThrow();

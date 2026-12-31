@@ -20,7 +20,16 @@ public final class GoodsIssueDtos {
     public record GoodsIssueRequest(Long deliveryRequestId, String customerName, String customerTaxId, String customerAddress,
                                     String contactName, String projectRef, String qtNumber, String salespersonName,
                                     String invoiceNumber, String paymentTerms, Integer creditDays, String note,
-                                    List<LineInput> lines) {}
+                                    List<LineInput> lines,
+                                    /** Served by prefill only (an English job: no VAT). Ignored on issue, which decides itself. */
+                                    Boolean vatFree) {
+        public GoodsIssueRequest(Long deliveryRequestId, String customerName, String customerTaxId, String customerAddress,
+                                 String contactName, String projectRef, String qtNumber, String salespersonName,
+                                 String invoiceNumber, String paymentTerms, Integer creditDays, String note, List<LineInput> lines) {
+            this(deliveryRequestId, customerName, customerTaxId, customerAddress, contactName, projectRef, qtNumber,
+                salespersonName, invoiceNumber, paymentTerms, creditDays, note, lines, null);
+        }
+    }
 
     public record Line(int lineNo, Long itemId, String itemCode, String description, BigDecimal boxes, BigDecimal qtyOrdered,
                        BigDecimal qtyIssued, BigDecimal unitPrice, BigDecimal packPrice, BigDecimal amount, String note) {}

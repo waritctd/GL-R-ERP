@@ -5,6 +5,7 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.LocalDate;
 import java.time.Year;
+import java.time.ZoneId;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -32,7 +33,7 @@ public class PricingDecisionRepository {
 
     public String nextDecisionCode() {
         Long seq = jdbc.queryForObject("SELECT nextval('sales.pricing_decision_code_seq')", Map.of(), Long.class);
-        return "PCD-" + Year.now() + "-" + String.format("%04d", seq == null ? 0 : seq);
+        return "PCD-" + Year.now(ZoneId.of("Asia/Bangkok")) + "-" + String.format("%04d", seq == null ? 0 : seq);
     }
 
     /** Serializes every mutating operation on a given pricing request against every other one (create-review,

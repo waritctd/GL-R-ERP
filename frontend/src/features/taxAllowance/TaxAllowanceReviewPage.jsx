@@ -236,7 +236,8 @@ export function TaxAllowanceReviewPage({ user, showToast }) {
     // of whether a declaration exists, since the two can disagree even when both are present.
     function buildRow(employeeId, employeeCode, employeeName, declaration) {
       const payrollResolution = resolvePayrollAllowance(payrollAllowances, employeeId, taxYear);
-      const payrollAllowance = payrollResolution?.applying ?? payrollResolution?.expired ?? null;
+      const resolved = payrollResolution?.applying ?? payrollResolution?.expired ?? null;
+      const payrollAllowance = resolved && { ...resolved, carriedFromYear: payrollResolution.carriedFromYear };
       // Sourced from the ONE shared predicate (taxAllowanceStatus.js) that TaxAllowanceBreakdown's
       // own expanded-row flag also reads, rather than an inline copy that can drift from it (see
       // that function's doc comment: an EXPIRED_UNVERIFIED `payrollAllowance` is excluded).
@@ -469,7 +470,7 @@ export function TaxAllowanceReviewPage({ user, showToast }) {
       <ConfirmDialog
         open={!!reverifyTarget}
         title="ยืนยันแบบแจ้งใหม่"
-        message={reverifyTarget ? `ยืนยันแบบแจ้งของ ${reverifyTarget.employeeName} ใหม่ (ต่ออายุอีก 1 ปี)` : ''}
+        message={reverifyTarget ? `ยืนยันแบบแจ้งของ ${reverifyTarget.employeeName} ใหม่ ให้กลับมาใช้กับเงินเดือน` : ''}
         busy={reverifyMutation.isPending}
         onConfirm={() => reverifyMutation.mutate(reverifyTarget.declaration.declarationId)}
         onCancel={() => setReverifyTarget(null)}

@@ -7,7 +7,6 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
-import java.time.Year;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -21,6 +20,8 @@ import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
 import th.co.glr.hr.commission.CommissionRepository;
+import th.co.glr.hr.dealquotation.WastageCalculator;
+import th.co.glr.hr.ticket.TicketRepository;
 import th.co.glr.hr.dealquotation.DealQuotationRenderAdapter;
 import th.co.glr.hr.ticket.QuotationRenderer;
 
@@ -250,6 +251,21 @@ public class DepositNoticeRepository {
             }).stream().findFirst();
     }
 
+    /** The notice's VAT rate: that of the quotation its reference names on this deal, else (a PO number, no
+     * reference) of the quotation the deal's payable follows, the same rule the balance invoice, credit note and
+     * commission use. An English quotation carries none (WastageCalculator#vatRateFor). */
+    private BigDecimal vatRate(long ticketId, String reference) {
+        List<String> language = jdbc.queryForList("""
+            SELECT document_language FROM sales.quotation
+             WHERE ticket_id = :ticketId AND number = :reference
+             ORDER BY quotation_id DESC LIMIT 1
+            """, new MapSqlParameterSource().addValue("ticketId", ticketId).addValue("reference", reference), String.class);
+        if (language.isEmpty()) {
+            return new TicketRepository(jdbc).payableIsVatFree(ticketId) ? BigDecimal.ZERO : WastageCalculator.vatRateFor(null);
+        }
+        return WastageCalculator.vatRateFor(language.get(0));
+    }
+
     record DepositAmounts(BigDecimal deposit, BigDecimal vat, BigDecimal total) {
     }
 
@@ -303,7 +319,7 @@ public class DepositNoticeRepository {
     public long createDraft(long ticketId, DepositNoticeDraftRequest req, List<DepositNoticeItemRequest> items,
                             String preparerName, IssueNames names) {
         BigDecimal depositPct = req.depositPercent() != null ? req.depositPercent() : new BigDecimal("0.50");
-        BigDecimal vatPct = new BigDecimal("0.07");
+        BigDecimal vatPct = vatRate(ticketId, req.reference());
 
         BigDecimal subtotal = items.stream()
             .map(DepositNoticeRepository::lineAmount)
@@ -386,7 +402,13 @@ public class DepositNoticeRepository {
     public void update(long docId, DepositNoticeDraftRequest req, List<DepositNoticeItemDto> storedItems,
             String expectedStatus, IssueNames names) {
         BigDecimal depositPct = req.depositPercent();
-        BigDecimal vatPct = new BigDecimal("0.07");
+        // An issued notice keeps the rate it went out with: a notes edit must not change the total under its number.
+        BigDecimal vatPct = "ISSUED".equals(expectedStatus)
+            ? jdbc.queryForObject("SELECT vat_percent FROM sales.deposit_notice WHERE deposit_notice_id = :id",
+                Map.of("id", docId), BigDecimal.class)
+            : jdbc.queryForList("SELECT ticket_id FROM sales.deposit_notice WHERE deposit_notice_id = :id",
+                    Map.of("id", docId), Long.class).stream().findFirst()
+                .map(ticketId -> vatRate(ticketId, req.reference())).orElseGet(() -> WastageCalculator.vatRateFor(null));
         List<DepositNoticeItemRequest> items = req.items() != null ? req.items() : List.of();
 
         // No items in the request (null or empty) keeps the stored lines (they are only replaced
@@ -426,6 +448,7 @@ public class DepositNoticeRepository {
                 typed_total      = :typedTotal,
                 subtotal         = :subtotal,
                 deposit_amount   = :depositAmount,
+                vat_percent      = :vatPercent,
                 vat_amount       = :vatAmount,
                 total_payable    = :totalPayable,
                 notes            = :notes,
@@ -450,6 +473,7 @@ public class DepositNoticeRepository {
                 .addValue("typedTotal",      typed)
                 .addValue("subtotal",        subtotal)
                 .addValue("depositAmount",   deposit)
+                .addValue("vatPercent",      vatPct)
                 .addValue("vatAmount",       vat)
                 .addValue("totalPayable",    total)
                 .addValue("notes",           notesArr)
@@ -470,6 +494,31 @@ public class DepositNoticeRepository {
             jdbc.update("DELETE FROM sales.deposit_notice_item WHERE deposit_notice_id = :id", Map.of("id", docId));
             insertItems(docId, items);
         }
+    }
+
+    /** A draft saved under another VAT rate than the one that applies now is recalculated before it takes its number:
+     * the percent, or a typed total, stays and VAT is backed out again. Leaves updated_at alone, so issue()'s stale-save
+     * check still compares against what the caller read. True when the figures changed. */
+    boolean restateDraftVat(DepositNoticeDto doc) {
+        BigDecimal vatPct = vatRate(doc.ticketId(), doc.reference());
+        if (vatPct.compareTo(doc.vatPercent()) == 0) {
+            return false;
+        }
+        BigDecimal percent = doc.depositPercent();
+        DepositAmounts amounts;
+        if (doc.typedTotal() != null) {
+            amounts = typedDepositAmounts(doc.subtotal(), doc.typedTotal(), vatPct);
+            percent = typedPercent(doc.subtotal(), amounts.total(), vatPct);
+        } else {
+            amounts = depositAmounts(doc.subtotal(), percent, vatPct);
+        }
+        return jdbc.update("""
+            UPDATE sales.deposit_notice SET deposit_percent = :percent, deposit_amount = :deposit,
+                   vat_percent = :vatPercent, vat_amount = :vat, total_payable = :total
+             WHERE deposit_notice_id = :id AND status = 'DRAFT'
+            """, new MapSqlParameterSource().addValue("id", doc.id()).addValue("percent", percent)
+                .addValue("deposit", amounts.deposit()).addValue("vatPercent", vatPct)
+                .addValue("vat", amounts.vat()).addValue("total", amounts.total())) == 1;
     }
 
     /** Assigns the doc number and flips the row to ISSUED — but only if it is still DRAFT at the moment this UPDATE
@@ -507,15 +556,19 @@ public class DepositNoticeRepository {
             """, Map.of("id", docId, "t", ticketId), String.class);
     }
 
+    java.time.Clock clock = java.time.Clock.systemUTC(); // package-private: tests fix "now"
+
     @Transactional
     public Optional<String> issue(long docId, long actorId, String actorName, java.time.OffsetDateTime expectedUpdatedAt) {
-        int thaiYear = Year.now().getValue() + 543;
+        // One reading of the clock, so the number series and the issue date cannot fall in different years.
+        LocalDate today = LocalDate.now(clock.withZone(java.time.ZoneId.of("Asia/Bangkok")));
+        int thaiYear = today.getYear() + 543;
         String docNumber = nextDocNumber("DEPOSIT_NOTICE", thaiYear);
 
         int rows = jdbc.update("""
             UPDATE sales.deposit_notice SET
                 doc_number     = :num,
-                issue_date     = CURRENT_DATE,
+                issue_date     = :today,
                 status         = 'ISSUED',
                 issued_by_id   = :actorId,
                 issued_by_name = :actorName,
@@ -525,7 +578,7 @@ public class DepositNoticeRepository {
                AND (CAST(:expectedUpdatedAt AS timestamptz) IS NULL OR updated_at = :expectedUpdatedAt)
             """,
             new MapSqlParameterSource()
-                .addValue("num", docNumber).addValue("actorId", actorId).addValue("actorName", actorName)
+                .addValue("num", docNumber).addValue("today", today).addValue("actorId", actorId).addValue("actorName", actorName)
                 .addValue("id", docId).addValue("expectedUpdatedAt", expectedUpdatedAt));
 
         if (rows == 0) {

@@ -8,6 +8,7 @@ import static org.mockito.Mockito.when;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
@@ -26,7 +27,7 @@ class FxResolverTest {
      * it. */
     @Test
     void staleRate_refusedForBothManualAndBotSources_sameFixtureExceptSource() {
-        LocalDate staleDate = LocalDate.now().minusDays(8);
+        LocalDate staleDate = LocalDate.now(ZoneId.of("Asia/Bangkok")).minusDays(8);
 
         // derive the expected substring from FxResolver.MAX_RATE_AGE_DAYS rather than hardcoding "7", so this
         // assertion and the production message cannot silently drift apart the way they used to (the constant changing
@@ -61,7 +62,7 @@ class FxResolverTest {
      * loosen the window. */
     @Test
     void rateExactlySevenDaysOld_isStillAccepted_boundaryIsMoreThanSevenNotSevenOrMore() {
-        FxRateDto exactlyAWeekOld = fxRate(CURRENCY, "MANUAL", LocalDate.now().minusDays(7), null);
+        FxRateDto exactlyAWeekOld = fxRate(CURRENCY, "MANUAL", LocalDate.now(ZoneId.of("Asia/Bangkok")).minusDays(7), null);
         when(fxRates.findByCurrency(CURRENCY)).thenReturn(Optional.of(exactlyAWeekOld));
 
         assertThat(FxResolver.resolve(fxRates, CURRENCY).source()).isEqualTo("MANUAL");

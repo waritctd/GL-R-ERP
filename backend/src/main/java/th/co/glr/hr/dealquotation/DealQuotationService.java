@@ -2435,6 +2435,12 @@ public class DealQuotationService {
 
     /** The refusals for a document or money record that already exists. */
     private static String documentRefusal(TicketRepository.UndoFacts f) {
+        if (f.goodsIssue()) {
+            return "ออกใบจ่ายสินค้าแล้ว (รวมฉบับที่ยกเลิก) จึงยกเลิกการยืนยันคำสั่งซื้อไม่ได้";
+        }
+        if (f.undoneDelivery()) {
+            return "งานนี้มีประวัติการยกเลิกการบันทึกส่งของ ซึ่งระบบต้องเก็บไว้ จึงยกเลิกการยืนยันคำสั่งซื้อไม่ได้";
+        }
         if (f.nonDraftDepositNotice()) {
             return "ออกใบแจ้งรับมัดจำแล้ว จึงยกเลิกการยืนยันคำสั่งซื้อไม่ได้";
         }
