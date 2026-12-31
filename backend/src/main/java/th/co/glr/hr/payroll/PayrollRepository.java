@@ -780,6 +780,17 @@ public class PayrollRepository {
             Map.of("classId", DRAFT_LOCK_CLASS_ID, "objId", objId), (rs, rowNum) -> 0);
     }
 
+    /** Keeps overtime out of a month while it is being processed: #lockOvertimeMonth takes this exclusively for the
+     * whole processing transaction, OvertimeRepository#lockPayrollMonth takes it shared around each submit and
+     * approval. */
+    public static final int OVERTIME_LOCK_CLASS_ID = 0x4F54504D; // "OTPM", arbitrary but stable
+
+    public void lockOvertimeMonth(LocalDate payrollMonth) {
+        int objId = payrollMonth.getYear() * 100 + payrollMonth.getMonthValue();
+        jdbc.query("SELECT pg_advisory_xact_lock(:classId, :objId)",
+            Map.of("classId", OVERTIME_LOCK_CLASS_ID, "objId", objId), (rs, rowNum) -> 0);
+    }
+
     /** One draft row, both its typed input AND its optimistic-concurrency identity, from the SAME database read --
      * see #findInputDraftRows for why this matters. */
     public record DraftRow(PayrollEmployeeInputRequest input, DraftRowVersion version) {}

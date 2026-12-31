@@ -132,7 +132,7 @@ class OvertimeDayTypeDerivedFromCalendarIntegrationTest extends AbstractPostgres
     }
 
     // Case 3: the calendar can change between submit and approval (HR corrects it), same shape of problem
-    // requirePayrollMonthOpen already guards against for the payroll-month gate. Proves the design choice to
+    // resolvePayrollMonth handles for the payroll month. Proves the design choice to
     // re-derive AND FREEZE at approval (OvertimeService#calculate), not only at submit.
 
     /** The other half of "runs once": once manager approval has frozen the value, the final CEO sign-off must NOT
