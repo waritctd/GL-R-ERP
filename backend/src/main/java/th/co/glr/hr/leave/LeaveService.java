@@ -1239,11 +1239,21 @@ public class LeaveService {
     }
 
     /** §5.3.5 pool split: how much of year's OWN annual quota remains after every ACTIVE-status request's
-     * already-recorded own_quota_days for that year. */
+     * already-recorded own_quota_days for that year, and after any #carriedInOverspend. */
     private BigDecimal ownQuotaRemaining(long employeeId, LeaveTypeDto leaveType, int year, LocalDate asOf) {
         BigDecimal quota = employeeAnnualQuota(leaveType, employeeId, asOf);
         BigDecimal used = leaveRepository.sumOwnQuotaDaysUsed(employeeId, leaveType.code(), year, ACTIVE_QUOTA_STATUSES);
-        return quota.subtract(used).max(BigDecimal.ZERO);
+        BigDecimal overspend = carriedInOverspend(employeeId, leaveType, year, carryInDays(employeeId, leaveType, year));
+        return quota.subtract(used).subtract(overspend).max(BigDecimal.ZERO);
+    }
+
+    /** Days recorded against year's carry-in that carriedIn no longer covers, which happens when the previous
+     * year's usage grows after they were taken. The recorded splits stay as they are; the excess counts against
+     * year's own quota. */
+    private BigDecimal carriedInOverspend(long employeeId, LeaveTypeDto leaveType, int year, BigDecimal carriedIn) {
+        return leaveRepository.sumCarriedInDaysUsed(employeeId, leaveType.code(), year, ACTIVE_QUOTA_STATUSES)
+            .subtract(carriedIn)
+            .max(BigDecimal.ZERO);
     }
 
     /** §5.3.5 VACATION carry-forward (V127): the carry-in available for leaveType in usableYear -- always
@@ -1268,7 +1278,8 @@ public class LeaveService {
      * cancelled, a day recorded late). The one thing kept from an existing row is {@code
      * own_quota_days}, so a later change to the quota setting does not rewrite a past year's
      * entitlement. Splits already recorded on {@code earnedYear + 1} requests are never touched; if
-     * the grant shrinks below what they used, {@link #carriedInRemaining} stops at zero.
+     * the grant shrinks below what they used, {@link #carriedInRemaining} stops at zero and the excess
+     * counts against that year's own quota ({@link #carriedInOverspend}).
      *
      * <p><b>Availability gates, both fail CLOSED (return ZERO, write nothing):</b>
      * <ul>
@@ -1359,7 +1370,8 @@ public class LeaveService {
         // §5.3.5 pool choice (V161): carryOut reads the RECORDED consumption of THIS year's own pool specifically
         // (ownUsed), not the aggregate `used` above -- see this method's Javadoc.
         BigDecimal ownUsed = leaveRepository.sumOwnQuotaDaysUsed(employeeId, leaveType.code(), earnedYear, ACTIVE_QUOTA_STATUSES);
-        BigDecimal carryOut = ownQuota.subtract(ownUsed).max(BigDecimal.ZERO).min(ownQuota);
+        BigDecimal overspend = carriedInOverspend(employeeId, leaveType, earnedYear, carriedIn);
+        BigDecimal carryOut = ownQuota.subtract(ownUsed).subtract(overspend).max(BigDecimal.ZERO).min(ownQuota);
         boolean unchanged = stored.isPresent()
             && stored.get().usedDays().compareTo(used) == 0
             && stored.get().carriedInDays().compareTo(carriedIn) == 0
