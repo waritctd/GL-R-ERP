@@ -2309,7 +2309,7 @@ export function PayrollPage({ user, showToast }) {
               การดำเนินการนี้ไม่สามารถย้อนกลับได้
             </p>
             <p className="confirm-dialog-message text-text-secondary leading-normal">
-              หลังยืนยัน การอนุมัติ OT ของเดือนนี้จะปิดทันที และไม่มีทางยกเลิกการประมวลผล
+              หลังยืนยัน OT ที่อนุมัติหลังจากนี้จะจ่ายในงวดถัดไป และไม่มีทางยกเลิกการประมวลผล
             </p>
             <p className="confirm-dialog-message text-text-secondary leading-normal">
               รายได้รวม {formatMoney(period?.totalGross)} · เงินหักรวม {formatMoney(period?.totalDeductions)} · ยอดโอนสุทธิ {formatMoney(period?.totalNet)}
