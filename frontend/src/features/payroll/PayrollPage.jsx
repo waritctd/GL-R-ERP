@@ -773,8 +773,8 @@ export function PayrollPage({ user, showToast }) {
   // does not need a period id: it recomputes from findActiveEmployees() and saves regardless. With no
   // period loaded, `adjustments` is `{}` so `payload().inputs` is `[]`, and every HR-entered value
   // (special pays, non-taxable income, student loan, legal execution, unpaid-leave days, withholding
-  // override) would commit as zero. `status = 'PROCESSED'` is one-way and OvertimeService
-  // #requirePayrollMonthOpen then refuses OT approval for that month.
+  // override) would commit as zero. `status = 'PROCESSED'` is one-way, and OT approved for that
+  // month afterwards is paid in a later one (OvertimeService#resolvePayrollMonth).
   //
   // MUST guard on `!(period?.lineCount > 0)`, NOT `!period?.id`: PayrollService#preview builds its
   // DTO with `id: null` and `currentOrPreview` falls back to preview for any never-processed month,

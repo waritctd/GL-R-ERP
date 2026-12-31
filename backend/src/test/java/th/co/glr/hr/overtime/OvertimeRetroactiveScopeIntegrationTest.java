@@ -84,19 +84,16 @@ class OvertimeRetroactiveScopeIntegrationTest extends AbstractPostgresIntegratio
         assertThat(storedCountFor(factoryStaff)).isZero();
     }
 
-    /** The payroll lock, proved against a real hr.payroll_period row rather than a stub: overtime that could never
-     * be paid must not be accepted in the first place. */
+    /** Proved against a real hr.payroll_period row rather than a stub: overtime for a processed month is accepted
+     * and filed into the next month, so it can still be paid. */
     @Test
-    void retroactiveOvertimeIsRefusedOnceItsPayrollMonthHasBeenProcessed() {
+    void retroactiveOvertimeForAProcessedPayrollMonthIsFiledIntoTheNextMonth() {
         LocalDate workDate = bangkokToday().minusDays(3);
         insertProcessedPeriod(workDate.withDayOfMonth(1));
 
-        assertThatThrownBy(() -> service.submit(backdated(null, 3, LATE_REASON), employee(salesStaff)))
-            .isInstanceOf(ApiException.class)
-            .extracting(exception -> ((ApiException) exception).getStatus())
-            .isEqualTo(HttpStatus.CONFLICT);
+        OvertimeRequestDto created = service.submit(backdated(null, 3, LATE_REASON), employee(salesStaff));
 
-        assertThat(storedCountFor(salesStaff)).isZero();
+        assertThat(created.payrollMonth()).isEqualTo(workDate.withDayOfMonth(1).plusMonths(1));
     }
 
     // --- fixtures -----------------------------------------------------------

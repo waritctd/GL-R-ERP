@@ -1476,10 +1476,9 @@ public class CommissionService {
     /**
      * Refuses to write/advance a commission against a payroll month that can never be paid, for
      * either of two distinct reasons -- the person seeing the error needs to tell them apart, so
-     * each gets its own Thai message. Mirrors {@code OvertimeService#requirePayrollMonthOpen}
-     * exactly (same two facts, same two repository checks, same posture) -- see that method's
-     * Javadoc for the full rationale on why a seed-covered month is never {@code PROCESSED} and
-     * therefore needs its own check.
+     * each gets its own Thai message. A seed-covered
+     * month is never {@code PROCESSED} (it was paid outside the system) and therefore needs its
+     * own check.
      *
      * <p>Rule: REFUSE (409), never roll forward.
      * Rolling a commission's payroll month forward to the next open month would change which month
