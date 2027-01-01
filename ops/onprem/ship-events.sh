@@ -3,8 +3,9 @@
 # minute. See README.md "Error alerts (AWS)".
 #   ./ship-events.sh                    ship new events, then send Heartbeat = 1
 #   ./ship-events.sh --metric BackupOk  only send that metric = 1 (backup.sh uses this)
-# Only code leaves the office: templates, class names and stack frames. Never add message, exception_message,
-# first_frame or thread to the query below: they can hold a name, a salary or an ID number.
+#   ./ship-events.sh --upload FILE KEY  only put an encrypted file in the backup bucket (backup.sh uses this)
+# Of an event, only code leaves the office: templates, class names and stack frames. Never add message,
+# exception_message, first_frame or thread to the query below: they can hold a name, a salary or an ID number.
 #   ENV_FILE    where the GLR_AWS_* settings are (default .env next to this script)
 #   STATE_DIR   keeps the id of the last event sent (default ~/.glr-ship-events)
 #   PSQL_CMD    psql on the live database, reading SQL from stdin (overridable for tests)
@@ -13,18 +14,13 @@ set -euo pipefail
 umask 077
 
 here="$(cd "$(dirname "$0")" && pwd)"
-ENV_FILE="${ENV_FILE:-$here/.env}"
+. "$here/settings.sh"
 STATE_DIR="${STATE_DIR:-$HOME/.glr-ship-events}"
 PSQL_CMD="${PSQL_CMD:-docker compose --project-directory $here exec -T db psql -U postgres -d hris}"
 AWS_BIN="${AWS_BIN-$(command -v aws || true)}"
 
 die() { echo "ship-events: $(date '+%F %T') $*" >&2; exit 1; }
 
-# Read line by line, never sourced: .env holds other secrets and text that is not shell.
-setting() {
-  [ -r "$ENV_FILE" ] || return 0
-  sed -n "s/^$1=//p" "$ENV_FILE" | tail -1 | tr -d '\r' | sed -e 's/^"\(.*\)"$/\1/' -e "s/^'\(.*\)'\$/\1/"
-}
 needed() { # $1 = setting, $2 = the characters it may hold
   local value; value="$(setting "$1")"
   [[ "$value" =~ ^[$2]+$ ]] || die "$1 is missing or malformed in $ENV_FILE"
@@ -33,9 +29,12 @@ needed() { # $1 = setting, $2 = the characters it may hold
 
 key="$(setting GLR_AWS_ACCESS_KEY_ID)"
 secret="$(setting GLR_AWS_SECRET_ACCESS_KEY)"
-[ -n "$key" ] && [ -n "$secret" ] || exit 0   # not set up yet
+if [ -z "$key" ] || [ -z "$secret" ]; then
+  # Leaving quietly here would make a backup that was never uploaded look fine.
+  [ "${1:-}" != --upload ] || die "cannot upload: the two AWS keys are not both set in $ENV_FILE"
+  exit 0   # not set up yet
+fi
 region="$(needed GLR_AWS_REGION 'a-z0-9-')"
-namespace="$(needed GLR_AWS_METRIC_NAMESPACE 'A-Za-z0-9/_.#-')"
 
 # The key goes to curl on stdin and to aws in the environment, so it never shows in the process list.
 signed_curl() { # $1 = service name for the signature, rest = curl arguments
@@ -70,6 +69,30 @@ send_metric() { # $1 = metric name, always with the value 1
   fi
 }
 
+upload() { # $1 = file, $2 = object key
+  if [ -n "$AWS_BIN" ]; then
+    aws_cli s3api put-object --bucket "$bucket" --key "$2" --body "$1" > /dev/null
+    return
+  fi
+  local sum answer
+  # curl signs the hash in this header; without it S3 gets UNSIGNED-PAYLOAD and does not check the file itself.
+  sum="$(sha256sum < "$1" | cut -d ' ' -f 1)" || return 1
+  # 45 minutes a file: two of them still fit in the 2 hours that cron gives backup.sh.
+  answer="$(signed_curl s3 --max-time 2700 -H "x-amz-content-sha256: $sum" --upload-file "$1" \
+    --write-out '\n%{http_code}' "https://$bucket.s3.$region.amazonaws.com/$2")" \
+    && [[ "${answer##*$'\n'}" == 2?? ]] || { printf '%s\n' "$answer" >&2; return 1; }   # a redirect is a failure too
+}
+
+if [ "${1:-}" = --upload ]; then
+  [ $# = 3 ] && [ -s "$2" ] || die "--upload needs a file that is not empty and an object key"
+  # Only .gpg on purpose: an unencrypted backup must never leave the office.
+  [[ "$2" == *.gpg && "$3" =~ ^[A-Za-z0-9/_.-]+\.gpg$ ]] || die "--upload only takes an encrypted .gpg file"
+  bucket="$(needed GLR_AWS_BACKUP_BUCKET 'a-z0-9-')"
+  upload "$2" "$3" || die "could not upload $3"
+  exit 0
+fi
+
+namespace="$(needed GLR_AWS_METRIC_NAMESPACE 'A-Za-z0-9/_.#-')"
 if [ "${1:-}" = --metric ]; then
   [[ "${2:-}" =~ ^[A-Za-z]+$ ]] || die "--metric needs a metric name"
   send_metric "$2" || die "could not send the metric $2"

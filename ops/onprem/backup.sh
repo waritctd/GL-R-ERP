@@ -1,52 +1,123 @@
 #!/usr/bin/env bash
-# Nightly backup of the on-prem stack to the SMB share: a pg_dump of the db container plus a tar
-# of the uploads volume (attachments stored on disk). See README.md "Backups".
-#   BACKUP_DIR     where backups go (default /mnt/glr-backup; must be a mountpoint unless REQUIRE_MOUNT=0)
-#   KEEP_DAYS      prune backups older than this, only after a fully successful run (default 30)
+# Nightly backup of the on-prem stack: a pg_dump of the db container plus a tar of the uploads volume
+# (attachments stored on disk). It goes to the SMB share and, encrypted, to AWS S3. Each destination makes its
+# own copy from the running stack, so one that is down cannot stop the other. See README.md "Backups".
+# S3 is on when GLR_AWS_BACKUP_BUCKET is set in .env; GLR_BACKUP_PASSPHRASE encrypts that copy.
+#   BACKUP_DIR     where backups go (default /mnt/glr-backup; must be a mountpoint unless REQUIRE_MOUNT=0);
+#                  set but empty = no share, S3 only
+#   KEEP_DAYS      prune backups on the share older than this, only after both files were saved there (default 30)
+#   STAGING_DIR    holds the S3 copy until it is uploaded, always emptied (default ~/.glr-backup-staging)
+#   STAGING_MIN_FREE_MB  no S3 copy when that disk has less free: Postgres lives on it too (default 5120)
 #   DUMP_CMD       writes a custom-format dump to stdout (overridable for tests)
 #   VERIFY_CMD     reads a dump on stdin, fails if it is unreadable (overridable for tests)
 #   UPLOADS_CMD    writes a .tgz of /app/uploads (backend container) to stdout (overridable for tests)
+#   UPLOAD_CMD     gets a file and an object key, puts the file in the bucket (overridable for tests)
 #   BACKUP_OK_CMD  tells AWS the backup worked (overridable for tests; does nothing while the AWS keys are unset)
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
-BACKUP_DIR="${BACKUP_DIR:-/mnt/glr-backup}"
+. "$here/settings.sh"
+BACKUP_DIR="${BACKUP_DIR-/mnt/glr-backup}"
 KEEP_DAYS="${KEEP_DAYS:-30}"
 REQUIRE_MOUNT="${REQUIRE_MOUNT:-1}"
+STAGING_DIR="${STAGING_DIR:-$HOME/.glr-backup-staging}"
+STAGING_MIN_FREE_MB="${STAGING_MIN_FREE_MB:-5120}"
 compose="docker compose --project-directory $here"
 DUMP_CMD="${DUMP_CMD:-$compose exec -T db sh -c 'pg_dump -U \"\$POSTGRES_USER\" -d \"\$POSTGRES_DB\" -Fc'}"
 VERIFY_CMD="${VERIFY_CMD:-$compose exec -T db pg_restore -l}"
 # Through the running stack, not `docker run -v <volume>`: a mistyped volume name would be created
 # empty and "back up" nothing successfully.
 UPLOADS_CMD="${UPLOADS_CMD:-$compose exec -T backend tar czf - -C /app/uploads .}"
+UPLOAD_CMD="${UPLOAD_CMD:-$here/ship-events.sh --upload}"
 BACKUP_OK_CMD="${BACKUP_OK_CMD:-$here/ship-events.sh --metric BackupOk}"
 
-die() { echo "backup: $*" >&2; exit 1; }
-
-[ -d "$BACKUP_DIR" ] && [ -w "$BACKUP_DIR" ] || die "$BACKUP_DIR is not a writable directory"
-if [ "$REQUIRE_MOUNT" = 1 ]; then
-  mountpoint -q "$BACKUP_DIR" || die "$BACKUP_DIR is not mounted (is the SMB share up?)"
+bucket="$(setting GLR_AWS_BACKUP_BUCKET)"
+passphrase="$(setting GLR_BACKUP_PASSPHRASE)"
+if [ -z "$BACKUP_DIR" ] && [ -z "$bucket" ]; then
+  echo "backup: nowhere to write: BACKUP_DIR is empty and GLR_AWS_BACKUP_BUCKET is not set" >&2; exit 1
 fi
 
 ts="$(date +%Y%m%d-%H%M%S)"
 dump="$BACKUP_DIR/glr-$ts.dump"
 tgz="$BACKUP_DIR/glr-uploads-$ts.tgz"
-dump_tmp="$BACKUP_DIR/.glr-$ts.dump.partial"
-tgz_tmp="$BACKUP_DIR/.glr-uploads-$ts.tgz.partial"
-trap 'rm -f "$dump_tmp" "$tgz_tmp"' EXIT
 
-sh -c "$DUMP_CMD" > "$dump_tmp" || die "dump failed"
-[ -s "$dump_tmp" ] || die "dump is empty"
-sh -c "$VERIFY_CMD" < "$dump_tmp" > /dev/null || die "dump failed verification (pg_restore -l)"
-mv "$dump_tmp" "$dump"
+# The two copy_to_ functions have ( ) bodies, so die and the cleanup trap end only that destination. They run as an
+# `if` condition, where set -e does nothing: every step needs its own `|| die`.
+die() { echo "backup: the copy to $destination failed: $*" >&2; exit 1; }
 
-sh -c "$UPLOADS_CMD" > "$tgz_tmp" || die "uploads archive failed"
-tar tzf "$tgz_tmp" > /dev/null || die "uploads archive is unreadable"
-mv "$tgz_tmp" "$tgz"
-# Both files are safe now. A failed or slow report must not turn a good backup into a failed one.
-timeout 20 sh -c "$BACKUP_OK_CMD" || echo "backup: the backup is fine, but AWS was not told (expect a backup-missed mail)" >&2
+make_dump() { # $1 = file to write
+  sh -c "$DUMP_CMD" > "$1" || die "dump failed"
+  [ -s "$1" ] || die "dump is empty"
+  sh -c "$VERIFY_CMD" < "$1" > /dev/null || die "dump failed verification (pg_restore -l)"
+}
+make_uploads() { # $1 = file to write
+  sh -c "$UPLOADS_CMD" > "$1" || die "uploads archive failed"
+  tar tzf "$1" > /dev/null || die "uploads archive is unreadable"
+}
 
-find "$BACKUP_DIR" -maxdepth 1 -type f \( -name 'glr-*.dump' -o -name 'glr-uploads-*.tgz' \) \
-  -mtime +"$KEEP_DAYS" -delete
-find "$BACKUP_DIR" -maxdepth 1 -type f -name '.*.partial' -mtime +0 -delete
-echo "backup: wrote $dump and $tgz"
+copy_to_share() (
+  destination="the share"
+  [ -d "$BACKUP_DIR" ] && [ -w "$BACKUP_DIR" ] || die "$BACKUP_DIR is not a writable directory"
+  if [ "$REQUIRE_MOUNT" = 1 ]; then
+    mountpoint -q "$BACKUP_DIR" || die "$BACKUP_DIR is not mounted (is the SMB share up?)"
+  fi
+  dump_tmp="$BACKUP_DIR/.glr-$ts.dump.partial"
+  tgz_tmp="$BACKUP_DIR/.glr-uploads-$ts.tgz.partial"
+  trap 'rm -f "$dump_tmp" "$tgz_tmp"' EXIT
+  make_dump "$dump_tmp"
+  mv "$dump_tmp" "$dump" || die "cannot write $dump"
+  make_uploads "$tgz_tmp"
+  mv "$tgz_tmp" "$tgz" || die "cannot write $tgz"
+)
+
+encrypt_and_upload() { # $1 = name of a file in $staging
+  # The passphrase goes in on stdin, so it never shows in the process list. No compression: both files already are.
+  # The fixed s2k count is the highest one; without it gpg starts a gpg-agent to choose a count.
+  printf %s "$passphrase" | gpg --batch --quiet --no-tty --pinentry-mode loopback --passphrase-fd 0 \
+    --symmetric --cipher-algo AES256 --s2k-count 65011712 --compress-algo none \
+    --output "$staging/$1.gpg" "$staging/$1" || die "could not encrypt $1"
+  rm -f "$staging/$1"
+  sh -c "$UPLOAD_CMD \"\$@\"" upload "$staging/$1.gpg" "${ts:0:4}/${ts:4:2}/$1.gpg" || die "could not upload $1.gpg"
+  rm -f "$staging/$1.gpg"
+}
+
+# Nothing here deletes old objects: the server's key may only add files. The bucket's own expiry rule removes them.
+copy_to_s3() (
+  destination="S3"
+  # Only characters that .env, compose and a password manager all keep as they are, so the copy the owner wrote down
+  # is the one that opens the file.
+  [[ "$passphrase" =~ ^[A-Za-z0-9+/=._-]{20,}$ ]] \
+    || die "GLR_BACKUP_PASSPHRASE is missing, under 20 characters, or not only letters, digits and + / = . _ -; nothing was uploaded"
+  mkdir -p "$STAGING_DIR" || die "cannot create $STAGING_DIR"
+  # Left by a run that was killed outright. It may hold an unencrypted dump.
+  find "$STAGING_DIR" -mindepth 1 -maxdepth 1 -name 'run.*' -mmin +720 -exec rm -rf {} +
+  free_mb="$(df -Pm "$STAGING_DIR" | awk 'NR == 2 { print $4 }')"
+  [ "$free_mb" -ge "$STAGING_MIN_FREE_MB" ] || die "only ${free_mb:-?} MB free for $STAGING_DIR, need $STAGING_MIN_FREE_MB"
+  staging="$(mktemp -d "$STAGING_DIR/run.XXXXXX")" || die "cannot write to $STAGING_DIR"
+  trap 'rm -rf "$staging"' EXIT
+  make_dump "$staging/glr-$ts.dump"
+  encrypt_and_upload "glr-$ts.dump"
+  make_uploads "$staging/glr-uploads-$ts.tgz"
+  encrypt_and_upload "glr-uploads-$ts.tgz"
+)
+
+share=off; s3=off
+if [ -n "$BACKUP_DIR" ]; then
+  if copy_to_share; then share=ok; else share=failed; fi
+fi
+if [ -n "$bucket" ]; then
+  if copy_to_s3; then s3=ok; else s3=failed; fi
+fi
+
+if [ "$share" != failed ] && [ "$s3" != failed ]; then
+  # Every copy is safe now. A failed or slow report must not turn a good backup into a failed one.
+  timeout 20 sh -c "$BACKUP_OK_CMD" || echo "backup: the backup is fine, but AWS was not told (expect a backup-missed mail)" >&2
+fi
+if [ "$s3" = ok ]; then echo "backup: uploaded glr-$ts.dump.gpg and glr-uploads-$ts.tgz.gpg to S3"; fi
+if [ "$share" = ok ]; then
+  find "$BACKUP_DIR" -maxdepth 1 -type f \( -name 'glr-*.dump' -o -name 'glr-uploads-*.tgz' \) \
+    -mtime +"$KEEP_DAYS" -delete
+  find "$BACKUP_DIR" -maxdepth 1 -type f -name '.*.partial' -mtime +0 -delete
+  echo "backup: wrote $dump and $tgz"
+fi
+if [ "$share" = failed ] || [ "$s3" = failed ]; then exit 1; fi

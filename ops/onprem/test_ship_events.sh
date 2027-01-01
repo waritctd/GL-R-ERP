@@ -24,6 +24,7 @@ cat > "$root/bin/curl" <<'EOF'
 #!/usr/bin/env bash
 cat > "$CASE/stdin"; printf '%s\n' "$*" >> "$CASE/calls"
 if [ -n "${FAIL_ON:-}" ] && [[ "$*" =~ $FAIL_ON ]]; then exit 22; fi
+case "$*" in *http_code*) printf '\n%s' "${STATUS:-200}" ;; esac
 EOF
 sed 's/^cat > "$CASE\/stdin"; //' "$root/bin/curl" > "$root/bin/fake-aws"
 chmod +x "$root/bin/"*
@@ -34,9 +35,10 @@ new_case() { # $1 = last sent id, empty for a first run
   printf '%s\n' GLR_IMAGE_TAG=v1.2.3 GLR_AWS_ACCESS_KEY_ID=TESTKEY GLR_AWS_SECRET_ACCESS_KEY=test/secret \
     GLR_AWS_REGION=xx-test-1 GLR_AWS_LOG_GROUP=/test/events GLR_AWS_METRIC_NAMESPACE=Test/Ns > "$CASE/.env"
 }
-ship() { # extra env assignments
+args=()
+ship() { # extra env assignments; the options for ship-events.sh itself are in $args
   env PATH="$root/bin:$PATH" CASE="$CASE" ENV_FILE="$CASE/.env" STATE_DIR="$CASE/state" PSQL_CMD="'$root/bin/fake-psql'" \
-    AWS_BIN= "$@" bash "$here/ship-events.sh" > "$CASE/out" 2>&1
+    AWS_BIN= "$@" bash "$here/ship-events.sh" ${args[@]+"${args[@]}"} > "$CASE/out" 2>&1
 }
 cursor_is() { [ "$(cat "$CASE/state/cursor")" = "$1" ]; }
 called() { grep -q "$1" "$CASE/calls"; }
@@ -75,5 +77,29 @@ case_columns() {
     && ! sed "s/'[^']*'//g" "$CASE/sql" | grep -qwE 'message|exception_message|first_frame|thread|SELECT \*|row_to_json|to_jsonb\((waiting|app_event)\)'
 }
 check case_columns
+
+name="--upload: puts the file with its real hash, key not on the command line, touches no events"
+new_upload() {
+  new_case 5; echo GLR_AWS_BACKUP_BUCKET=test-bucket >> "$CASE/.env"; echo sealed > "$CASE/a.dump.gpg"
+  args=(--upload "$CASE/a.dump.gpg" 2027/01/a.dump.gpg)
+}
+case_upload() {
+  new_upload; ship && [ ! -s "$CASE/sql" ] && ! grep -qE 'TESTKEY|test/secret' "$CASE/calls" \
+    && grep -q 'TESTKEY:test/secret' "$CASE/stdin" \
+    && called "x-amz-content-sha256: $(sha256sum < "$CASE/a.dump.gpg" | cut -d ' ' -f 1)" \
+    && called 'https://test-bucket.s3.xx-test-1.amazonaws.com/2027/01/a.dump.gpg$' || return 1
+  new_upload; ship AWS_BIN="$root/bin/fake-aws" && called 's3api put-object --bucket test-bucket --key 2027/01/a.dump.gpg'
+}
+check case_upload
+
+name="--upload: fails on a curl error, a redirect, blank keys and a file that is not .gpg"
+case_upload_fails() {
+  new_upload; ! ship FAIL_ON=upload-file || return 1
+  new_upload; ! ship STATUS=307 || return 1
+  new_upload; echo GLR_AWS_ACCESS_KEY_ID= >> "$CASE/.env"; ! ship && [ ! -s "$CASE/calls" ] || return 1
+  new_upload; mv "$CASE/a.dump.gpg" "$CASE/a.dump"; args=(--upload "$CASE/a.dump" 2027/01/a.dump.gpg)
+  ! ship && [ ! -s "$CASE/calls" ]
+}
+check case_upload_fails
 
 [ "$fails" = 0 ] && echo "ALL PASSED" || { echo "$fails FAILED"; exit 1; }

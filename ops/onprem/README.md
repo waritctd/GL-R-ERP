@@ -17,7 +17,7 @@ browser ──> https://glr-hub.com (Vercel: the website)
 | Server | Hyper-V VM `GLR-ERP-PROD` on the Windows host, Ubuntu 24.04 | User `glradmin`, repo at `~/glr`, stack in `~/glr/ops/onprem` (compose project `onprem`) |
 | Containers | `db` Postgres 17 (database `hris`), `backend` (`ghcr.io/waritctd/glr-hr-backend:$GLR_IMAGE_TAG`), `web` nginx, `tunnel` cloudflared | `web` answers `/api/` only; every other path is a 404 |
 | Settings | `~/glr/ops/onprem/.env` on the VM | Never in git. Template: `.env.example` |
-| Backups | Nightly 02:30 (Bangkok) to a share on the Windows host, mounted at `/mnt/glr-backup` | Database dump + uploaded files, 30 days kept |
+| Backups | Nightly 02:30 (Bangkok) to a share on the Windows host, mounted at `/mnt/glr-backup`, and encrypted to AWS S3 | Database dump + uploaded files, 30 days kept |
 | Old address | `glr-portal.com` | Redirects (307) to `glr-hub.com`, from both `vercel.json` files |
 | Old hosting | Render service `gl-r-erp` **suspended**, Supabase project kept as-is | Rollback only. Never un-suspend Render while the server is live: both would run jobs and send emails. |
 
@@ -256,16 +256,36 @@ Installed on 14 Nov 2026 in `glradmin`'s crontab (`crontab -l`):
 30 2 * * * flock -n /tmp/glr-backup.lock timeout 2h /home/glradmin/glr/ops/onprem/backup.sh >> /home/glradmin/glr-backup.log 2>&1
 ```
 
-Each run writes `glr-YYYYmmdd-HHMMSS.dump` (the database, checked with `pg_restore -l`) and
+Each run makes `glr-YYYYmmdd-HHMMSS.dump` (the database, checked with `pg_restore -l`) and
 `glr-uploads-YYYYmmdd-HHMMSS.tgz` (files stored on disk: commission, deposit, factory-quote and
-special-money attachments) to `/mnt/glr-backup`. Only when both succeed does it delete files older
-than 30 days. It refuses to run if the share is not mounted, so dumps never fill the VM's own disk.
+special-money attachments), once for each of two places. Each place is tried even when the other fails:
 
-**A missed backup sends an email**, once [Error alerts (AWS)](#error-alerts-aws) is set up: a run that
-saved both files reports `BackupOk`, and the alarm `glr-prod-backup-missed` notices when that does not
-arrive. Until then nothing alerts, so check `tail ~/glr-backup.log` and `ls -lt /mnt/glr-backup | head`
-weekly. The alarm does not open the files, so keep doing the monthly restore test below. Run a backup by
-hand any time with `./backup.sh`; its tests are `bash test_backup.sh`.
+- **The share**, `/mnt/glr-backup`. Only when both files are saved there does it delete files older than
+  30 days. It writes nothing there if the share is not mounted, so dumps never fill the VM's own disk.
+- **AWS S3**, when `GLR_AWS_BACKUP_BUCKET` is set in `.env`. The share is on the same machine as the
+  server; this copy is not. Each file is made in `~/.glr-backup-staging`, encrypted with
+  `GLR_BACKUP_PASSPHRASE` (gpg, AES256), uploaded as `YYYY/MM/<name>.gpg` and deleted from the VM. It needs
+  5 GB free on the VM's disk. The server's AWS key can only add files, so a rule on the bucket deletes
+  them after 30 days.
+
+⚠ **Without the passphrase nobody can open the S3 copies.** If the server is lost, its `.env` is lost with it,
+so the owner keeps the passphrase somewhere else too, such as a password manager. After changing it, keep
+the old one for 30 days: the older copies still need it.
+
+**To turn on the S3 copy:** the two AWS keys and the region must be in `.env` (see
+[Error alerts (AWS)](#error-alerts-aws)). Make a passphrase with `openssl rand -hex 32`, save it outside the
+server, put it and the bucket name in `.env`, and run `./backup.sh`. The backend does not use them.
+
+**A missed backup sends an email**, once [Error alerts (AWS)](#error-alerts-aws) is set up: a run where
+every place got both files reports `BackupOk`, and the alarm `glr-prod-backup-missed` notices when that does
+not arrive. The log has one line for each place that failed. Until the alarm is set up nothing alerts, so check
+`tail ~/glr-backup.log` and `ls -lt /mnt/glr-backup | head` weekly. The alarm does not open the files, so keep
+doing the monthly restore test below. Run a backup by hand any time with `./backup.sh`; its tests are
+`bash test_backup.sh`.
+
+**If the share stays down for more than a day or two**, switch it off: put `env BACKUP_DIR=` before the path of
+`backup.sh` in the cron line. Otherwise no run counts as good, the alarm stays on, and CloudWatch sends no second
+email if the S3 copy then fails too. Remove it when the share is back.
 
 The share is a folder on the Windows host, shared to a dedicated local Windows user. The mount
 lives in `/etc/fstab`, with the credentials in `/root/.smb-glr-backup` (root-only):
@@ -283,6 +303,9 @@ docker compose exec -T db pg_restore -U postgres -d restore_test --no-owner --no
 docker compose exec -T db psql -U postgres -d restore_test -At < counts.sql | head
 docker compose exec -T db dropdb -U postgres restore_test
 ```
+
+Do it with an S3 copy now and then ([how to get one](#from-the-s3-copy)). That also proves the passphrase
+you saved is the right one.
 
 ## Error alerts (AWS)
 
@@ -340,6 +363,21 @@ docker compose start backend
 
 `--single-transaction` means any error leaves the database empty rather than half-restored. A
 `schema … already exists` error means you restored into a database that was not empty.
+
+### From the S3 copy
+
+The server's own key cannot read the bucket, so download both files on your PC: AWS console → S3 → the
+backup bucket → `YYYY/MM/` → `glr-<timestamp>.dump.gpg` and `glr-uploads-<timestamp>.tgz.gpg`. Then:
+
+```bash
+ssh glradmin@glr-erp-prod 'mkdir -p -m 700 ~/restore'                     # on your PC
+scp glr-*.gpg glradmin@glr-erp-prod:restore/                              # on your PC
+cd ~/restore                                                              # from here on, on the server
+for g in *.gpg; do gpg --pinentry-mode loopback --output "${g%.gpg}" --decrypt "$g"; done   # asks for the passphrase
+```
+
+Follow the steps above with `/home/glradmin/restore` in place of `/mnt/glr-backup`. Afterwards
+`rm -r ~/restore` and delete the downloads: the decrypted files hold payroll and ID numbers.
 
 ## Speed report
 
