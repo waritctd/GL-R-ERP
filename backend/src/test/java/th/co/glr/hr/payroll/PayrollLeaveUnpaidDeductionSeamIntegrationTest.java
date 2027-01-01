@@ -73,7 +73,7 @@ class PayrollLeaveUnpaidDeductionSeamIntegrationTest extends AbstractPostgresInt
     @Test
     void approvedBeyondQuotaLeaveSurfacesInSuggestionsAndDeductsBaseOverThirtyPerUnpaidDayInPreview() {
         long employeeId = insertEmployee("SEAM-001");
-        LocalDate monday = firstMondayOfMonth(2);
+        LocalDate monday = firstMondayOfSeptemberNextYear();
         LocalDate month = monday.withDayOfMonth(1);
 
         // 7 working days (Mon,Tue,Wed,Thu,Fri, next Mon,Tue) against a 6-day VACATION quota, nothing used yet -> 6
@@ -112,12 +112,11 @@ class PayrollLeaveUnpaidDeductionSeamIntegrationTest extends AbstractPostgresInt
 
     // --- helpers ------------------------------------------------------------
 
-    /** The first Monday of the month monthsFromNow months from today, in Asia/Bangkok -- always well clear of the
-     * 7-day advance-notice window, and always within that same month (the first Monday of a month is always on day
-     * 1-7). */
-    private LocalDate firstMondayOfMonth(int monthsFromNow) {
-        return LocalDate.now(BUSINESS_ZONE).plusMonths(monthsFromNow)
-            .withDayOfMonth(1)
+    /** The first Monday of September next year, in Asia/Bangkok. Next year because vacation carries over only out of
+     * a year that has ended, so a leave booked there sees the 6-day quota and nothing else, whatever today is.
+     * September because 1-15 September has no public holiday to shrink the 7 working days. */
+    private LocalDate firstMondayOfSeptemberNextYear() {
+        return LocalDate.of(LocalDate.now(BUSINESS_ZONE).getYear() + 1, 9, 1)
             .with(TemporalAdjusters.nextOrSame(DayOfWeek.MONDAY));
     }
 
@@ -180,40 +179,7 @@ class PayrollLeaveUnpaidDeductionSeamIntegrationTest extends AbstractPostgresInt
             VALUES (:code, :code, 'ทดสอบ', :salary, TRUE, DATE '2015-01-01')
             RETURNING employee_id
             """, new MapSqlParameterSource().addValue("code", code).addValue("salary", SALARY), Long.class);
-        neutralizeVacationCarryForwardFrom2025(employeeId);
         return employeeId;
-    }
-
-    /** §5.3.5 VACATION carry-forward interaction: the default 2015 hire date leaves 2025 reading as "0 of 6 used",
-     * which now legitimately carries 6.00 into 2026 -- correct new behaviour, but not what this class's
-     * pre-existing leave->payroll-seam assertions are about. */
-    private void neutralizeVacationCarryForwardFrom2025(long employeeId) {
-        Long leaveRequestId = jdbc.queryForObject("""
-            INSERT INTO hr.leave_request (
-                employee_id, leave_type_code, start_date, end_date, total_days, paid_days, unpaid_days,
-                quota_year, reason, status, quota_remaining_before, quota_remaining_after, requested_by_id
-            )
-            VALUES (
-                :employeeId, 'VACATION', '2025-01-06', '2025-01-13', 6.00, 6.00, 0.00,
-                2025, 'V127 fixture neutraliser', 'APPROVED', 6.00, 0.00, :employeeId
-            )
-            RETURNING leave_request_id
-            """, new MapSqlParameterSource("employeeId", employeeId), Long.class);
-        jdbc.update("""
-            INSERT INTO hr.leave_request_quota_year (
-                leave_request_id, quota_year, total_days, paid_days, unpaid_days,
-                quota_remaining_before, quota_remaining_after,
-                -- §5.3.5 pool split (V161): chk_lrqy_pool_matches_consumed requires these two to sum
-                -- to quota_remaining_before - quota_remaining_after (6.00 here). Charging the whole
-                -- 6.00 to OWN quota is not just constraint-satisfying, it is what makes this helper
-                -- still NEUTRALIZE the carry-forward: ensureCarryoverGrant now computes
-                -- carryOut = ownQuota - ownUsed, so own_quota_days = 6.00 gives 6 - 6 = 0 carried
-                -- out. Splitting it the other way would grant a full 6.00 and silently undo the
-                -- very thing this method exists to prevent.
-                carried_in_days, own_quota_days
-            )
-            VALUES (:leaveRequestId, 2025, 6.00, 6.00, 0.00, 6.00, 0.00, 0.00, 6.00)
-            """, new MapSqlParameterSource("leaveRequestId", leaveRequestId));
     }
 
 }
