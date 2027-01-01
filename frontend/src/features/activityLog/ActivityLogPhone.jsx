@@ -12,7 +12,7 @@ const STEP = 25;
 
 // H32 "มุมมองอื่น": what the other tabs hold, so the person knows before switching.
 const OTHER_VIEWS = [
-  ['system', 'ระบบและข้อผิดพลาด', 'เวลา · งานเบื้องหลัง/ข้อความระบบ · ระดับ · ที่มา · รายละเอียด · ใช้เวลา'],
+  ['system', 'ระบบและข้อผิดพลาด', 'เวลา · งานเบื้องหลัง/ข้อความระบบ/หน้าจอ · ระดับ · ที่มา · รายละเอียด · ใช้เวลา'],
 ];
 
 export function ActivityLogPhone({ tabs, tab, onTab, from, to, onFrom, onTo, items, heading, loading, error, onRetry, emptyMessage }) {
@@ -39,6 +39,7 @@ export function ActivityLogPhone({ tabs, tab, onTab, from, to, onFrom, onTo, ite
             <PhoneRow
               key={item.key}
               align="start"
+              className="wrap-anywhere"
               title={item.title}
               lines={item.lines}
               trailing={item.pill ? <PhonePill tone={item.pill.tone}>{item.pill.label}</PhonePill> : null}

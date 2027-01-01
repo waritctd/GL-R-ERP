@@ -19,6 +19,10 @@ export const API_ROUTES = {
     accounts: '/api/test-site/accounts',
     switch: '/api/test-site/switch',
   },
+  // This browser's own errors (ClientErrorController). Any signed-in employee.
+  clientErrors: {
+    report: '/api/client-errors',
+  },
   // Admin-only. Mirrors ActivityLogController.
   activityLog: {
     audit: '/api/activity-log/audit',

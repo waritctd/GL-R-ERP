@@ -117,6 +117,8 @@ export function WhatsNewPage({ user, showToast }) {
   useEffect(() => { if (urlTab === 'feedback') setTab('feedback'); }, [urlTab]);
   const isAdmin = Boolean(user?.admin);
   const inbox = useFeedbackInbox(isAdmin);
+  // "เล่าเพิ่ม" on a crashed screen: ?report= is the error report to attach, ?page= the page that crashed.
+  const reportId = /^[1-9]\d{0,15}$/.test(searchParams.get('report') ?? '') ? Number(searchParams.get('report')) : null;
   const isMobile = useIsMobile();
   useMarkReleaseRead(release);
 
@@ -173,7 +175,10 @@ export function WhatsNewPage({ user, showToast }) {
             {/* Keyed by tab: the incoming panel fades in, so a switch reads as a cross-fade, not a jump. */}
             <div key={item.id} className="motion-safe:animate-wn-fade">
               {item.id === 'feedback' ? (
-                isAdmin ? <FeedbackInbox showToast={showToast} /> : <FeedbackTab user={user} showToast={showToast} />
+                // The admin has only the inbox here, except to add to a report of their own.
+                isAdmin && !reportId
+                  ? <FeedbackInbox showToast={showToast} requestId={Number(searchParams.get('request')) || null} />
+                  : <FeedbackTab user={user} showToast={showToast} errorReport={reportId ? { id: reportId, page: searchParams.get('page') } : null} />
               ) : item.id === 'mine' ? (
                 mine.length > 0 ? <ChangeList release={release} groups={mineGroups} /> : (
                   <EmptyState icon="info" title="ฉบับนี้ไม่มีเรื่องเฉพาะแผนกของคุณ" description={canSeeAllTab ? 'ดูทุกเรื่องได้ที่แท็บ ทั้งหมด' : undefined} />

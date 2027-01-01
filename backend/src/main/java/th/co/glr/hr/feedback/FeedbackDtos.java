@@ -11,9 +11,10 @@ public final class FeedbackDtos {
     }
 
     /** kind BUG|FEATURE; area one of the fixed area codes; impact optional, one of three per kind. The reporter's
-     * identity (name, department, role) is deliberately NOT a field here: the server snapshots it. */
+     * identity (name, department, role) is deliberately NOT a field here: the server snapshots it. errorEventId is
+     * the reporter's own browser error report (ER-id); any other id is ignored. */
     public record SubmitRequest(String kind, String area, String details, String extra, String impact,
-                                String pagePath, String userAgent, String viewport) {
+                                String pagePath, String userAgent, String viewport, Long errorEventId) {
     }
 
     /** decision ACCEPT (needs eta) | DENY (needs reason). silent=true: no bell/email to the reporter. */
@@ -29,17 +30,17 @@ public final class FeedbackDtos {
                               long reporterEmployeeId, String reporterName, String reporterDepartment,
                               String reporterRole, String status, LocalDate eta, String denyReason,
                               Instant createdAt, Instant updatedAt, List<Requester> requesters,
-                              List<FeedbackFile> files) {
+                              List<FeedbackFile> files, Long errorEventId) {
         public FeedbackDto withRequesters(List<Requester> list) {
             return new FeedbackDto(id, kind, area, details, extra, impact, pagePath, userAgent, viewport,
                 reporterEmployeeId, reporterName, reporterDepartment, reporterRole, status, eta, denyReason,
-                createdAt, updatedAt, list, files);
+                createdAt, updatedAt, list, files, errorEventId);
         }
 
         public FeedbackDto withFiles(List<FeedbackFile> list) {
             return new FeedbackDto(id, kind, area, details, extra, impact, pagePath, userAgent, viewport,
                 reporterEmployeeId, reporterName, reporterDepartment, reporterRole, status, eta, denyReason,
-                createdAt, updatedAt, requesters, list);
+                createdAt, updatedAt, requesters, list, errorEventId);
         }
     }
 

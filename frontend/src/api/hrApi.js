@@ -84,6 +84,11 @@ export const api = {
   // Admin-only: who did what, and system errors. Mirrors ActivityLogController; the gate is
   // ActivityLogService.requireAdmin, which re-reads hr.employee.is_admin per request — a client that fakes
   // `admin` on the session gains nothing.
+  // { level: 'ERROR'|'WARN', type, message, stack, route, pagePath, userAgent, viewport, appVersion } -> { id }; id is
+  // null when the server dropped the report (too many in a minute). Call it through app/errorReporter.js only.
+  clientErrors: {
+    report: (payload) => apiRequest(API_ROUTES.clientErrors.report, { method: 'POST', body: payload }),
+  },
   activityLog: {
     audit: (params) => apiRequest(withQuery(API_ROUTES.activityLog.audit, params)),
     events: (params) => apiRequest(withQuery(API_ROUTES.activityLog.events, params)),

@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../../api/index.js';
 import { DataTable } from '../../components/common/DataTable.jsx';
@@ -6,6 +7,7 @@ import { EmptyState } from '../../components/common/EmptyState.jsx';
 import { PageHeader } from '../../components/common/PageHeader.jsx';
 import { Tabs } from '../../components/common/Tabs.jsx';
 import { actionLabel, actionTone } from './actionLabels.js';
+import { deviceLabel } from './deviceLabel.js';
 import { ThaiDateInput } from '../../components/common/ThaiDateInput.jsx';
 import { useIsMobile } from '../../hooks/useIsMobile.js';
 import { ActivityLogPhone } from './ActivityLogPhone.jsx';
@@ -56,6 +58,16 @@ function personLabel(row) {
   return name || code || row.email || row.actorEmail || 'ไม่ทราบผู้ใช้';
 }
 
+const KIND_LABEL = { JOB: 'งานเบื้องหลัง', LOG: 'ข้อความระบบ', UI: 'หน้าจอ' };
+
+// A browser error (kind UI) has a real page address; its logger is only the route pattern.
+const sourceOf = (row) => row.pagePath || row.logger;
+const uiPerson = (row) => personLabel({ name: row.employeeName, employeeCode: row.employeeCode });
+
+function FeedbackLink({ id }) {
+  return <Link to={`/whats-new?tab=feedback&request=${id}`} className="font-bold text-link">คำขอ #{id}</Link>;
+}
+
 export function ActivityLogPage() {
   const isMobile = useIsMobile();
   const [tab, setTab] = useState('actions');
@@ -100,7 +112,7 @@ export function ActivityLogPage() {
     {
       key: 'kind',
       header: 'ประเภท',
-      render: (row) => (row.kind === 'JOB' ? 'งานเบื้องหลัง' : 'ข้อความระบบ'),
+      render: (row) => KIND_LABEL[row.kind] ?? row.kind,
     },
     {
       key: 'level',
@@ -111,13 +123,13 @@ export function ActivityLogPage() {
         </span>
       ),
     },
-    { key: 'logger', header: 'ที่มา', render: (row) => <code className="text-xs">{row.logger || '-'}</code> },
+    { key: 'logger', header: 'ที่มา', render: (row) => <code className="text-xs">{sourceOf(row) || '-'}</code> },
     {
       key: 'message',
       header: 'รายละเอียด',
       render: (row) => (
         <div className="flex flex-col gap-0.5">
-          <span>{row.message}</span>
+          <span className={row.kind === 'UI' ? 'whitespace-normal wrap-anywhere' : undefined}>{row.message}</span>
           {row.exceptionType && (
             <span className="text-xs text-text-muted">
               {row.exceptionType}{row.exceptionMessage ? `: ${row.exceptionMessage}` : ''}
@@ -125,6 +137,14 @@ export function ActivityLogPage() {
           )}
           {/* One frame by design — see V159. Never a full trace on a web page. */}
           {row.firstFrame && <code className="text-[11px] text-text-faint">{row.firstFrame}</code>}
+          {row.kind === 'UI' && (
+            <>
+              <span className="text-xs text-text-muted">{deviceLabel(row)}</span>
+              <span className="flex flex-wrap gap-x-2 text-xs text-text-muted">
+                {uiPerson(row)}{row.feedbackId ? <FeedbackLink id={row.feedbackId} /> : null}
+              </span>
+            </>
+          )}
         </div>
       ),
     },
@@ -172,9 +192,10 @@ export function ActivityLogPage() {
         key: row.id,
         title: row.message,
         lines: [
-          `${formatDateTime(row.at)} · ${row.kind === 'JOB' ? 'งานเบื้องหลัง' : 'ข้อความระบบ'}${row.logger ? ` · ${row.logger}` : ''}${row.durationMs == null ? '' : ` · ${row.durationMs.toLocaleString('th-TH')} ms`}`,
+          `${formatDateTime(row.at)} · ${KIND_LABEL[row.kind] ?? row.kind}${sourceOf(row) ? ` · ${sourceOf(row)}` : ''}${row.durationMs == null ? '' : ` · ${row.durationMs.toLocaleString('th-TH')} ms`}`,
           row.exceptionType ? `${row.exceptionType}${row.exceptionMessage ? `: ${row.exceptionMessage}` : ''}` : null,
           row.firstFrame,
+          ...(row.kind === 'UI' ? [deviceLabel(row), uiPerson(row), row.feedbackId ? <FeedbackLink id={row.feedbackId} /> : null] : []),
         ],
         pill: { tone: row.level === 'ERROR' ? 'bad' : row.level === 'WARN' ? 'warn' : 'neutral', label: row.level },
       }),

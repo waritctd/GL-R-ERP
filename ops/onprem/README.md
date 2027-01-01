@@ -345,6 +345,8 @@ script reports the server's memory and disk, and a function in AWS checks the po
 - **Never sent:** the finished log message, the exception message and the thread name. They can hold a name, a salary
   or an ID number. Read them on the server or on the activity log page; the event's `id` is the row in
   `hr.app_event`.
+- **Browser errors** (kind `UI`) send the route pattern (`/tickets/:id`), the error class and file:line:column frames. The
+  page address, browser, screen size, browser app version and person stay in `hr.app_event`, as does the message.
 - An event from a library (Spring, Tomcat) has no template, because libraries often put the values in the text first.
 
 **Setting it up.** The backend must already run a version that has `hr.app_event.message_pattern` (migration V318).

@@ -63,6 +63,23 @@ describe('feedback tab: staff', () => {
     expect(screen.queryByText(/เรื่องที่แจ้งเข้ามา/)).toBeNull();
   });
 
+  it('"เล่าเพิ่ม" on a crashed page opens the form on that page with the report attached, for the admin too', async () => {
+    api.feedback.listAll.mockResolvedValue([]);
+    api.feedback.submit.mockResolvedValue(row({ id: 19, files: [] }));
+    renderPage(admin, '/whats-new?tab=feedback&report=4821&page=%2Ftickets%2F1284');
+
+    const form = (await screen.findByLabelText('เกิดอะไรขึ้น')).closest('form');
+    expect(within(form).getByText('รายงานข้อผิดพลาด', { exact: false }).textContent).toBe('รายงานข้อผิดพลาด ER-4821');
+    expect(within(form).getByLabelText('เกี่ยวกับหน้าไหน').value).toBe('DEALS');
+    fireEvent.change(within(form).getByLabelText('เกิดอะไรขึ้น'), { target: { value: 'กดแท็บการชำระเงินแล้วหน้าพัง' } });
+    fireEvent.click(within(form).getByRole('button', { name: 'ส่งเรื่อง' }));
+
+    await within(form).findByText(/ส่งแล้ว เลขที่ #19/);
+    expect(api.feedback.submit).toHaveBeenCalledWith(expect.objectContaining({ kind: 'BUG', errorEventId: 4821, pagePath: '/tickets/1284' }));
+    // The next request from the same form is a new matter.
+    expect(within(form).queryByText('รายงานข้อผิดพลาด', { exact: false })).toBeNull();
+  });
+
   // Spec 0035: files are checked at pick time, the text is sent first, then each file alone.
   it('shows, counts and removes picked files, then reports the one that failed after the request is sent', async () => {
     URL.createObjectURL = vi.fn(() => 'blob:preview');

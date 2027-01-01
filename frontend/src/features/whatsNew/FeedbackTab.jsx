@@ -137,11 +137,27 @@ function MyRow({ item, user, showToast }) {
   );
 }
 
-/** Staff view of แจ้งปัญหา / ขอฟีเจอร์: the form, and their own submissions with status. */
-export function FeedbackTab({ user, showToast }) {
+/** The error report that goes with the request. It cannot be removed: it is why the person is here. */
+function AttachedReport({ id }) {
+  return (
+    <div className="flex min-h-[68px] items-center gap-3 rounded-lg border border-border bg-surface px-3 py-1.5">
+      <span aria-hidden="true" className="grid size-14 flex-none place-items-center rounded-md border border-border bg-info-bg text-info"><Icon name="fileText" /></span>
+      <span className="min-w-0 flex-1">
+        <b className="block text-[0.9375rem]">รายงานข้อผิดพลาด <span translate="no">ER-{id}</span></b>
+        <span className="block text-xs text-text-muted">แนบให้แล้ว มีหน้า เวลา และเวอร์ชันที่เกิด</span>
+      </span>
+      <StatusBadge tone="success">แนบแล้ว</StatusBadge>
+    </div>
+  );
+}
+
+/** Staff view of แจ้งปัญหา / ขอฟีเจอร์: the form, and their own submissions with status. `errorReport` ({ id, page }) is
+ * the report of a crashed screen to attach. */
+export function FeedbackTab({ user, showToast, errorReport = null }) {
   const queryClient = useQueryClient();
   const [kind, setKind] = useState('BUG');
-  const [area, setArea] = useState(() => areaForPath(getLastPage()));
+  const [report, setReport] = useState(errorReport);
+  const [area, setArea] = useState(() => areaForPath(errorReport?.page) || areaForPath(getLastPage()));
   const [details, setDetails] = useState('');
   const [extra, setExtra] = useState('');
   const [impact, setImpact] = useState('');
@@ -190,6 +206,7 @@ export function FeedbackTab({ user, showToast }) {
       setImpact('');
       setPicked([]);
       setProblems([]);
+      setReport(null);
     },
     onError: (error) => showToast?.('error', error.message || 'ส่งไม่สำเร็จ'),
     onSettled: () => {
@@ -234,9 +251,10 @@ export function FeedbackTab({ user, showToast }) {
     submit.mutate({
       payload: {
         kind, area, details: details.trim(), extra: extra.trim() || null, impact: impact || null,
-        pagePath: getLastPage(),
+        pagePath: report?.page || getLastPage(),
         userAgent: typeof navigator === 'undefined' ? null : navigator.userAgent,
         viewport: typeof window === 'undefined' ? null : `${window.innerWidth}x${window.innerHeight}`,
+        errorEventId: report?.id ?? null,
       },
       files: picked,
     });
@@ -285,7 +303,7 @@ export function FeedbackTab({ user, showToast }) {
             {FEEDBACK_AREAS.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
           </select>
         </FormField>
-        <FormField label={meta.q1} htmlFor="feedback-details" hint={meta.hint} error={errors.details}>
+        <FormField label={meta.q1} htmlFor="feedback-details" hint={report && kind === 'BUG' ? 'เล่าสั้น ๆ ว่ากดอะไรก่อนหน้าจอขึ้นข้อผิดพลาด' : meta.hint} error={errors.details}>
           <textarea id="feedback-details" ref={detailsRef} className="min-h-28" value={details}
             onChange={(e) => setDetails(clip(e.target.value, 4000))} />
         </FormField>
@@ -303,6 +321,7 @@ export function FeedbackTab({ user, showToast }) {
         </fieldset>
         <div className="grid min-w-0 gap-2">
           <span className="text-sm font-bold text-text-secondary">รูปหรือไฟล์ประกอบ (ไม่บังคับ)</span>
+          {report ? <AttachedReport id={report.id} /> : null}
           <PickedFileRows items={picked} locked={submit.isPending} sending={sending}
             onRemove={(key) => setPicked((current) => current.filter((entry) => entry.key !== key))} />
           <FileProblems problems={problems} />
