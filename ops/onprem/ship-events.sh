@@ -3,6 +3,7 @@
 # Runs from cron every minute. See README.md "Error alerts (AWS)".
 #   ./ship-events.sh                    send the health numbers, ship new events, then send Heartbeat = 1
 #   ./ship-events.sh --metric BackupOk  only send that metric = 1 (backup.sh uses this)
+#   ./ship-events.sh --metric NAME 7    only send that metric with that whole number (ship-wal.sh uses this)
 #   ./ship-events.sh --upload FILE KEY  only put an encrypted file in the backup bucket (backup.sh uses this)
 # Of an event, only code leaves the office: templates, class names and stack frames. Never add message,
 # exception_message, first_frame or thread to the query below: they can hold a name, a salary or an ID number.
@@ -63,13 +64,13 @@ logs_api() { # $1 = PutLogEvents or CreateLogStream, $2 = file with the JSON req
   fi
 }
 
-send_metric() { # $1 = metric name, always with the value 1
+send_metric() { # $1 = metric name, $2 = a whole number (default 1)
   if [ -z "$AWS_BIN" ]; then
     signed_curl monitoring --data-urlencode Action=PutMetricData --data-urlencode Version=2010-08-01 \
       --data-urlencode "Namespace=$namespace" --data-urlencode "MetricData.member.1.MetricName=$1" \
-      --data-urlencode MetricData.member.1.Value=1 "https://monitoring.$region.amazonaws.com/" > /dev/null
+      --data-urlencode "MetricData.member.1.Value=${2:-1}" "https://monitoring.$region.amazonaws.com/" > /dev/null
   else
-    aws_cli cloudwatch put-metric-data --namespace "$namespace" --metric-name "$1" --value 1 > /dev/null
+    aws_cli cloudwatch put-metric-data --namespace "$namespace" --metric-name "$1" --value "${2:-1}" > /dev/null
   fi
 }
 
@@ -117,8 +118,9 @@ upload() { # $1 = file, $2 = object key
   local sum answer
   # curl signs the hash in this header; without it S3 gets UNSIGNED-PAYLOAD and does not check the file itself.
   sum="$(sha256sum < "$1" | cut -d ' ' -f 1)" || return 1
-  # 25 minutes a file: two uploads, two dumps and the copy to the share must fit in the 2 hours cron gives backup.sh.
-  answer="$(signed_curl s3 --max-time 1500 -H "x-amz-content-sha256: $sum" --upload-file "$1" \
+  # 15 minutes a file: up to six uploads (four a night, two more once a month), the dumps and the copy to the share
+  # must fit in the 2 hours cron gives backup.sh.
+  answer="$(signed_curl s3 --max-time 900 -H "x-amz-content-sha256: $sum" --upload-file "$1" \
     --write-out '\n%{http_code}' "https://$bucket.s3.$region.amazonaws.com/$2")" \
     && [[ "${answer##*$'\n'}" == 2?? ]] || { printf '%s\n' "$answer" >&2; return 1; }   # a redirect is a failure too
 }
@@ -136,8 +138,8 @@ fi
 
 namespace="$(needed GLR_AWS_METRIC_NAMESPACE 'A-Za-z0-9/_.#-')"
 if [ "${1:-}" = --metric ]; then
-  [[ "${2:-}" =~ ^[A-Za-z]+$ ]] || die "--metric needs a metric name"
-  send_metric "$2" || die "could not send the metric $2"
+  [[ "${2:-}" =~ ^[A-Za-z]+$ && "${3:-1}" =~ ^[0-9]+$ ]] || die "--metric needs a metric name, then at most a whole number"
+  send_metric "$2" "${3:-1}" || die "could not send the metric $2"
   exit 0
 fi
 [ $# = 0 ] || die "unknown option $1"
