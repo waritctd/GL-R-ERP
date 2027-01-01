@@ -17,7 +17,9 @@ browser ──> https://glr-hub.com (Vercel: the website)
 | Server | Hyper-V VM `GLR-ERP-PROD` on the Windows host, Ubuntu 24.04 | User `glradmin`, repo at `~/glr`, stack in `~/glr/ops/onprem` (compose project `onprem`) |
 | Containers | `db` Postgres 17 (database `hris`), `backend` (`ghcr.io/waritctd/glr-hr-backend:$GLR_IMAGE_TAG`), `web` nginx, `tunnel` cloudflared | `web` answers `/api/` only; every other path is a 404 |
 | Settings | `~/glr/ops/onprem/.env` on the VM | Never in git. Template: `.env.example` |
-| Backups | Nightly 02:30 (Bangkok) to a share on the Windows host, mounted at `/mnt/glr-backup`, and encrypted to AWS S3 | Database dump + uploaded files, 30 days kept |
+| Backups | Nightly 02:30 (Bangkok) to a share on the Windows host, mounted at `/mnt/glr-backup`, and encrypted to AWS S3 | Database dump + uploaded files, 30 days kept; one a month kept 7 years in S3 |
+| Recovery to a chosen minute | WAL files go to S3 all day ([Point-in-time recovery](#point-in-time-recovery)) | About the last 7 days |
+| If the server is lost | [Running in AWS](#if-the-server-is-lost-running-in-aws) from the S3 copies | Nothing rented until then |
 | Old address | `glr-portal.com` | Redirects (307) to `glr-hub.com`, from both `vercel.json` files |
 | Old hosting | Render service `gl-r-erp` **suspended**, Supabase project kept as-is | Rollback only. Never un-suspend Render while the server is live: both would run jobs and send emails. |
 
@@ -91,6 +93,15 @@ Either way works; the second is what we used on cutover night.
 
 Then check it on the server with the same `docker image inspect` line as in step 2: `amd64` and
 the right commit.
+
+**Keep a copy outside the office too**, after the release is live. If the server and the PC are both lost,
+this is the only image [the machine in AWS](#if-the-server-is-lost-running-in-aws) can load:
+
+```bash
+docker save ghcr.io/waritctd/glr-hr-backend:v2.3.0 | gzip -1 > glr-hr-backend-v2.3.0.tar.gz
+```
+
+AWS console → S3 → the backup bucket → `images/` → Upload that file (about 700 MB), then delete it from the PC.
 
 If the Mac's push to ghcr is refused (`denied`), copy the image over SSH as above and push it from
 the server, whose login can write: `docker push ghcr.io/waritctd/glr-hr-backend:v2.3.0`. An
@@ -646,10 +657,11 @@ The import scripts in `agents/attendance/` still default to the Render address; 
 1. Ubuntu 24.04 VM with Docker and the compose plugin; `glradmin` in the `docker` group.
 2. `git clone --depth 1 -b main https://github.com/waritctd/GL-R-ERP.git ~/glr`
 3. `cp ops/onprem/.env.example ops/onprem/.env && chmod 600 ops/onprem/.env` and fill it in.
-   `GLR_IMAGE_TAG`, `DB_PASSWORD` and `TUNNEL_TOKEN` are required.
+   `GLR_IMAGE_TAG`, `DB_PASSWORD` and `TUNNEL_TOKEN` are required. Or unpack the newest `glr-settings-*.tgz`
+   from S3 there: it holds the lost server's `.env` and `private/`.
 4. Get the image onto the server (see [step 3](#3-get-the-image-onto-the-server) above).
-5. Mount the backup share and install the two cron lines (see [Backups](#backups) and
-   [Error alerts (AWS)](#error-alerts-aws)).
+5. Mount the backup share and install the three cron lines (see [Backups](#backups),
+   [Error alerts (AWS)](#error-alerts-aws) and [Point-in-time recovery](#point-in-time-recovery)).
 6. `docker compose up -d --wait db`, restore the latest backup (see
    [Restoring from a backup](#restoring-from-a-backup)), then `docker compose up -d`.
 
