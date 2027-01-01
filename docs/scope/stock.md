@@ -2,6 +2,8 @@
 
 The portal takes over the Stock Excel file: what we have, where it is, who reserved it, what is coming, and what is out on loan. Index: [index.md](index.md).
 
+**Held, 2027-01-01.** By owner decision the built stock ledger, the opening load and the สต็อก page (spec 0031) are off `develop` and kept on the branch `hold/stock-ledger-0031` until they are ready to release. To bring them back, revert the commit that removed them and give the ledger migration a number above production. The ticks below describe that branch.
+
 The owner split the work in two parts on 2026-12-24: the loan and return system (ระบบยืม/คืน), and the stock itself.
 
 Owner rulings, 2026-12-24:

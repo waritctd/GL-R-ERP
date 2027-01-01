@@ -529,12 +529,6 @@ export const API_ROUTES = {
     deal: (id) => `/api/finance/deals/${id}`,
     action: (id, action) => `/api/finance/deals/${id}/${action}`,
   },
-  // Stock (V316, spec 0031). Mirrors StockController, read only.
-  stock: {
-    models: '/api/stock/models',
-    model: (id) => `/api/stock/models/${id}`,
-    movements: (id) => `/api/stock/models/${id}/movements`,
-  },
   // Warehouse delivery trips (V248, spec 0023). Mirrors DeliveryTripController: every warehouse person reads, delays a stop and
   // types เอกสารอื่น ๆ; the warehouse manager plans, edits, cancels and delivers.
   deliveryTrips: {
@@ -928,8 +922,6 @@ export const ROLE_PERMISSIONS = {
   // sales team) — it must never be added to canCreateTickets/canPickupTickets/canProposePrices/canApproveReject/
   // canGenerateQuotation/canConfirmPayments. Mirrors TicketService.VIEWER_ROLES.
   canViewTickets: ['sales', 'import', 'ceo', 'account', 'sales_manager'],
-  // สต็อก (spec 0031). Mirrors auth/StockAccess#requireRead.
-  canViewStock: ['sales', 'sales_manager', 'import', 'warehouse', 'account', 'ceo'],
   // Which roles may OPEN the whole-deal page (`/tickets/:id`, GET /api/tickets/{id}). `import` is
   // absent: the backend refuses it the whole-deal read (customer price and quotation chain) and
   // serves GET /api/import/deals/{id} instead, rendered by ImportDealPage at `/import/deals/:id`.

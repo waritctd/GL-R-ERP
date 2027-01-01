@@ -139,9 +139,6 @@ export const queryKeys = {
   ticketCancelUndo: (id) => [...queryKeysTicketDetail(id), 'cancelUndo'],
   paymentReversal: (id, receiptId) => ['finance', 'deal', Number(id), 'reversal', receiptId],
   // The project's orders (root + add-ons) for the order box / switcher; under 'tickets' so a stage or money change refreshes it.
-  stockModels: (q) => ['stock', 'models', q ?? ''],
-  stockModel: (id) => ['stock', 'model', id ?? ''],
-  stockMovements: (id) => ['stock', 'movements', id ?? ''],
   // A deal's delivery rounds; under 'tickets' so any deal refresh reloads it.
   deliveryTripsHome: () => ['delivery-trips', 'home'],
   goodsIssues: (params) => ['goods-issues', params],
