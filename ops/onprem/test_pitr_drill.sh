@@ -55,7 +55,10 @@ q "INSERT INTO drill VALUES ('kept');"
 sleep 2
 moment="$(q "SELECT to_char(now() AT TIME ZONE 'Asia/Bangkok', 'YYYY-MM-DD HH24:MI:SS')")"
 sleep 2
-q "INSERT INTO drill VALUES ('the mistake'); SELECT pg_switch_wal();" > /dev/null
+# Two commands on purpose: in one they would be one transaction, and the mistake would be committed in the NEXT
+# WAL file. Replaying to a moment needs a WAL file that reaches past it.
+q "INSERT INTO drill VALUES ('the mistake');"
+q "SELECT pg_switch_wal();" > /dev/null
 
 step "a failed upload leaves the WAL file where it is and reports it as waiting"
 sleep 3; touch "$work/refuse"
@@ -66,6 +69,8 @@ rm "$work/refuse"
 step "ship-wal.sh moves the WAL files out, encrypted"
 ship_until_empty || fail "WAL files are still waiting"
 ls "$work"/bucket/wal/*.gpg > /dev/null || fail "no WAL file was uploaded"
+# 16 MB each before; a file cut short by pg_switch_wal is mostly zeros and must shrink to a fraction of that.
+[ -n "$(find "$work/bucket/wal" -name '*.gpg' -size -2000k)" ] || fail "no WAL file got smaller than 2 MB"
 [ -z "$($c exec -T db ls /wal-archive | tr -d '\r')" ] || fail "/wal-archive still holds files after the upload"
 
 step "pitr-restore.sh puts the database back to $moment"
@@ -77,7 +82,8 @@ CONFIRM=restore bash "$stack/pitr-restore.sh" "$work/download" "$moment"
 [ ! -e "$work/download/.opened" ] || fail "the opened, unencrypted copies were left behind"
 
 step "archiving goes on afterwards, on the new history"
-q "INSERT INTO drill VALUES ('after the recovery'); SELECT pg_switch_wal();" > /dev/null
+q "INSERT INTO drill VALUES ('after the recovery');"
+q "SELECT pg_switch_wal();" > /dev/null
 sleep 3
 ship_until_empty || fail "WAL files are still waiting after the recovery"
 ls "$work"/bucket/wal/00000002*.gpg > /dev/null || fail "no WAL file of the new history was uploaded"

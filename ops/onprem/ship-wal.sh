@@ -32,7 +32,8 @@ passphrase="$(setting GLR_BACKUP_PASSPHRASE)"
 
 # One question to the container: the files waiting in /wal-archive, a line of dashes, then how many more Postgres
 # itself has not managed to copy there yet. A database that does not archive has neither and answers 0.
-in_db() { timeout 60 $COMPOSE exec -T db "$@"; }
+# Never on this script's own input: docker would swallow the list of files the loop below reads.
+in_db() { timeout 60 $COMPOSE exec -T db "$@" < /dev/null; }
 waiting() {
   in_db sh -c 'ls -1 /wal-archive 2>/dev/null | grep -v "\.tmp$" | sort; echo ---
                ls -1 "$PGDATA/pg_wal/archive_status" 2>/dev/null | grep -c "\.ready$" || true' | tr -d '\r'

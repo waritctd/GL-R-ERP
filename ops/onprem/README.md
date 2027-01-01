@@ -264,13 +264,25 @@ special-money attachments), once for each of two places. Each place is tried eve
   30 days. It writes nothing there if the share is not mounted, so dumps never fill the VM's own disk.
 - **AWS S3**, when `GLR_AWS_BACKUP_BUCKET` is set in `.env`. The share is on the same machine as the
   server; this copy is not. Each file is made in `~/.glr-backup-staging`, encrypted with
-  `GLR_BACKUP_PASSPHRASE` (gpg, AES256), uploaded as `YYYY/MM/<name>.gpg` and deleted from the VM. It needs
-  5 GB free on the VM's disk. The server's AWS key can only add files, so a rule on the bucket deletes
-  them after 30 days.
+  `GLR_BACKUP_PASSPHRASE` (gpg, AES256), uploaded and deleted from the VM. It needs 5 GB free on the VM's
+  disk. The server's AWS key can only add files, so rules on the bucket delete them:
+
+  | Folder in the bucket | Holds | Kept |
+  |---|---|---|
+  | `nightly/YYYY/MM/` | The dump, the uploads, and `glr-settings-*.tgz` (the server's `.env` and `private/`) | 30 days |
+  | `monthly/YYYY-MM/` | The dump and the uploads of the first good run of each month, in Glacier Deep Archive | 7 years |
+  | `base/` | `glr-base-*.tar.gz`, what [point-in-time recovery](#point-in-time-recovery) starts from | 8 days |
+  | `wal/` | The WAL files `ship-wal.sh` sends all day | 9 days |
+  | `images/` | The backend image of recent releases ([step 3](#3-get-the-image-onto-the-server)) | 90 days |
+
+  Files from before 2 Jan 2027 are under `YYYY/MM/` with no folder in front. A file in `monthly/` takes up to
+  48 hours to get back: in the console choose Restore on it first (Bulk), then download. Which month has its
+  copy is noted in `~/.glr-backup-monthly` on the server; delete that file to make the next run keep one more.
 
 ⚠ **Without the passphrase nobody can open the S3 copies.** If the server is lost, its `.env` is lost with it,
-so the owner keeps the passphrase somewhere else too, such as a password manager. After changing it, keep
-the old one for 30 days: the older copies still need it.
+and the copy of `.env` in S3 is locked with that same passphrase, so the owner keeps the passphrase somewhere
+else too, such as a password manager. After changing it, keep the old one for as long as the monthly copies
+made with it are kept.
 
 **To turn on the S3 copy:** the two AWS keys and the region must be in `.env` (see
 [Error alerts (AWS)](#error-alerts-aws)). Make a passphrase with `openssl rand -hex 32`, save it outside the
@@ -419,7 +431,7 @@ docker compose start backend
 ### From the S3 copy
 
 The server's own key cannot read the bucket, so download both files on your PC: AWS console → S3 → the
-backup bucket → `YYYY/MM/` → `glr-<timestamp>.dump.gpg` and `glr-uploads-<timestamp>.tgz.gpg`. Then:
+backup bucket → `nightly/YYYY/MM/` → `glr-<timestamp>.dump.gpg` and `glr-uploads-<timestamp>.tgz.gpg`. Then:
 
 ```bash
 ssh glradmin@glr-erp-prod 'mkdir -p -m 700 ~/restore'                     # on your PC
@@ -430,6 +442,143 @@ for g in *.gpg; do gpg --pinentry-mode loopback --output "${g%.gpg}" --decrypt "
 
 Follow the steps above with `/home/glradmin/restore` in place of `/mnt/glr-backup`. Afterwards
 `rm -r ~/restore` and delete the downloads: the decrypted files hold payroll and ID numbers.
+
+## Point-in-time recovery
+
+A nightly dump can only bring back 02:30. This brings the database back to any minute of about the last
+7 days: after a wrong mass edit at 14:32, to 14:31; after a lost server, to within 10 minutes of the end.
+
+- **How it works.** Postgres writes every change to WAL files. It copies each finished one (16 MB, at least one
+  every 10 minutes) to `/wal-archive` in the db container. `ship-wal.sh` runs every minute, encrypts each file
+  with the backup passphrase, uploads it to `wal/` and only then deletes it from the server. Each night
+  `backup.sh` adds a base backup to `base/`. A recovery is one base backup plus the WAL files after it.
+- **What it does not bring back:** uploaded files (attachments). They stay as they are now; the nightly
+  `glr-uploads-*.tgz` is their only backup.
+- The nightly dump stays the simple way back and is kept longer. Use it when last night's state is good enough.
+
+**Setting it up (once).** The archive settings are in `docker-compose.yml`, so the database container must be
+recreated to read them. That stops the portal for about a minute, so do it after 18:00:
+
+```bash
+./backup.sh                                          # fresh backup first, always
+docker compose up -d --wait db                       # recreates the database container, data stays
+docker compose up -d                                 # the backend comes back
+docker compose exec -T db psql -U postgres -d hris -Atc 'SHOW archive_mode'     # on
+```
+
+Then add the cron line (`crontab -e`), and run `./backup.sh` once more for the first base backup:
+
+```
+* * * * * flock -n /tmp/glr-ship-wal.lock timeout 10m /home/glradmin/glr/ops/onprem/ship-wal.sh >> /home/glradmin/glr-ship-wal.log 2>&1
+```
+
+**Checking it.** `tail ~/glr-ship-wal.log` has a line for each run that sent files and each failure. The alarm
+`glr-prod-wal-behind` emails the owner when files have waited for 30 minutes (`WalBehind`), or when the script
+stops reporting.
+
+⚠ **WAL files that cannot leave pile up on the server's disk**, about 2 GB a day, first in `/wal-archive` (the
+upload fails) or in the database's own `pg_wal` (the copy fails). A full disk stops the database. So act on
+`glr-prod-wal-behind`, and if it cannot be fixed soon, switch archiving off: remove the five `archive_` and `wal_`
+lines from `docker-compose.yml`, `docker compose up -d --wait db` after 18:00, and empty the folder with
+`docker compose exec db sh -c 'rm -f /wal-archive/*'`. Recovery then starts again from the next base backup
+after it is switched back on.
+
+### Going back to a chosen minute
+
+⚠ This replaces the live database. Everything written after that minute is lost.
+
+1. On your PC, AWS console → S3 → the backup bucket. From `base/` download the newest `glr-base-*.tar.gz.gpg`
+   made **before** the minute you want. From `wal/` download every file made after that base backup (sort by
+   date; taking too many is harmless).
+2. Put them all in one folder on the server, still encrypted:
+   ```bash
+   ssh glradmin@glr-erp-prod 'mkdir -p -m 700 ~/restore'                  # on your PC
+   scp *.gpg glradmin@glr-erp-prod:restore/                               # on your PC
+   ```
+3. On the server, a fresh dump first, so even this can be undone. Then the recovery:
+   ```bash
+   cd ~/glr/ops/onprem
+   ./backup.sh
+   ./pitr-restore.sh ~/restore "2027-01-05 14:31"      # Bangkok time; leave the time out for the newest state
+   ```
+   It stops the backend, replaces the database, replays up to that minute and leaves the backend stopped.
+4. Look at the data (`docker compose exec db psql -U postgres -d hris`). If the minute was wrong, run step 3
+   again with another one. When it is right:
+   ```bash
+   docker compose start backend
+   ./backup.sh                 # a base backup on the new history
+   rm -r ~/restore
+   ```
+
+If the script says the WAL files end before your minute, the last files had not been uploaded yet or were not
+downloaded: fetch the later ones, or pick an earlier minute. The drill that proves all of this on a real Postgres
+is `bash test_pitr_drill.sh`; CI runs it (Ops CI) whenever `ops/` changes. Never run it on the server.
+
+## If the server is lost: running in AWS
+
+For when the Dell or the VM cannot come back soon enough. The stack runs on a rented machine in AWS from the
+S3 copies until the office server is repaired. Nothing is rented until that day. It costs about 50 baht a day
+while it runs, so it passes the 300 baht monthly cap within a week.
+
+⚠ **Never let both servers run the stack at once.** Cloudflare sends visitors to whichever machine runs the
+tunnel; with two they are split between two databases, and both send emails and run jobs. ⚠ While it runs,
+the whole database is in AWS unencrypted (on an encrypted disk, with no port open to the internet).
+
+What must exist outside the office, and does: the nightly files in S3 (with `.env` and `private/` inside
+`glr-settings-*.tgz`), the backend image in `images/`, the passphrase with the owner, and this repository.
+
+1. **Make sure the old stack is stopped.** If the VM still answers: `docker compose down`. If nobody can reach
+   it, switch the Dell off or unplug its network cable before step 7.
+2. **Rent the machine.** AWS console → EC2 → Launch instance, region Singapore:
+   - Ubuntu 24.04 (x86), type `t3.medium`, 60 GB gp3 disk with encryption on.
+   - No key pair. A new security group with **no inbound rules**.
+   - Advanced details → IAM instance profile `glr-dr-server`. It lets the machine read the backup bucket and
+     lets you open a terminal on it from the console.
+3. **Open a terminal:** EC2 → the instance → Connect → Session Manager. Then:
+   ```bash
+   sudo -iu ubuntu
+   sudo apt-get update && sudo apt-get install -y docker.io docker-compose-v2 gnupg
+   sudo snap install aws-cli --classic
+   sudo usermod -aG docker ubuntu && newgrp docker
+   git clone --depth 1 -b main https://github.com/waritctd/GL-R-ERP.git ~/glr
+   ```
+4. **Fetch the newest files.** The bucket's name ends in the AWS account number:
+   ```bash
+   b=s3://$(aws s3 ls | awk '/glr-prod-backup/ {print $3}')
+   mkdir -m 700 ~/restore && cd ~/restore
+   aws s3 ls $b/nightly/ --recursive | sort | tail -4               # the last run: dump, uploads, settings
+   aws s3 cp $b/nightly/YYYY/MM/ . --recursive --exclude '*' --include '*<timestamp>*'
+   for g in *.gpg; do gpg --pinentry-mode loopback --output "${g%.gpg}" --decrypt "$g"; done   # asks for the passphrase
+   tar xzf glr-settings-*.tgz -C ~/glr/ops/onprem && chmod 600 ~/glr/ops/onprem/.env
+   ```
+5. **Load the backend image** named by `GLR_IMAGE_TAG` in the `.env` you just unpacked:
+   ```bash
+   grep GLR_IMAGE_TAG ~/glr/ops/onprem/.env
+   aws s3 cp $b/images/glr-hr-backend-<tag>.tar.gz - | gunzip | docker load
+   ```
+6. **Restore the data.** Follow [Restoring from a backup](#restoring-from-a-backup) from
+   `docker compose up -d --wait db` on, with `/home/ubuntu/restore` in place of `/mnt/glr-backup`. That gives
+   last night's state. To get the last minutes before the loss as well, also download the newest file of
+   `$b/base/` and all of `$b/wal/` into one folder and run `./pitr-restore.sh` on it
+   ([Going back to a chosen minute](#going-back-to-a-chosen-minute)); the attachments still come from the
+   nightly `glr-uploads-*.tgz`.
+7. **Start it:** `docker compose up -d`, then the two checks at the end of
+   [step 4 of a release](#4-deploy-the-backend-on-the-server). The tunnel token is in `.env`, so
+   `api.glr-hub.com` now reaches this machine; nothing changes in Cloudflare or Vercel.
+8. **Keep it backed up.** Install the three cron lines (`backup.sh` with `env BACKUP_DIR=` in front,
+   `ship-events.sh`, `ship-wal.sh`) with `/home/ubuntu` in place of `/home/glradmin`. Then
+   `rm -r ~/restore`.
+9. **Fingerprint punches stop** if the Windows host is down too: the attendance agent runs there. Import them
+   afterwards with the scripts in `agents/attendance/`.
+
+**Going back to the office server** when it is repaired, after 18:00: on the AWS machine
+`docker compose stop backend tunnel` and `./backup.sh`; rebuild or restore the office server from that backup
+([Rebuilding the server from scratch](#rebuilding-the-server-from-scratch)); check it; then on the AWS machine
+`docker compose down`, and in the console terminate the instance, which deletes its disk.
+
+This runbook has not been walked end to end yet. Do one drill with the owner present (the passphrase is
+needed), without step 7's tunnel: put `TUNNEL_TOKEN=none` in the drill machine's `.env` and
+`APP_MAIL_PROVIDER=log`, start only `db` and `backend`, and check `actuator/health`.
 
 ## Speed report
 
