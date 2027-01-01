@@ -1,8 +1,12 @@
 package th.co.glr.hr.activity;
 
 import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.Arrays;
+import java.util.List;
 import java.util.Objects;
+import java.util.function.Predicate;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -22,13 +26,16 @@ import th.co.glr.hr.common.ApiException;
 public class ClientErrorService {
 
     static final int MAX_PER_MINUTE = 20;
+    static final int MAX_PER_DAY = 200;
     static final String UNKNOWN_ROUTE = "(unknown)";
 
     private static final int MAX_MESSAGE = 1_000;
-    private static final int MAX_STACK = 8_000;
+    private static final int MAX_STACK = 20_000;
     private static final int MAX_LINE = 500;
     private static final int MAX_FRAMES = 30;
     private static final int MAX_SEGMENTS = 8;
+    private static final ZoneId BANGKOK = ZoneId.of("Asia/Bangkok");
+    private static final Pattern CHROME_FRAME = Pattern.compile("^\\s+at ");
 
     private static final Pattern TYPE = Pattern.compile("[A-Z][A-Za-z]{0,59}");
     /** A fixed word of a route (pricing-requests) or a parameter's name (:ticketId). An id has a digit, so it is neither. */
@@ -54,12 +61,15 @@ public class ClientErrorService {
         if (!"ERROR".equals(request.level()) && !"WARN".equals(request.level())) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "ระดับข้อผิดพลาดไม่ถูกต้อง");
         }
-        String key = "client-error:" + actor.id();
         Instant now = Instant.now();
-        if (limiter.retryAfterSeconds(key, now) > 0) {
+        String minute = "client-error:" + actor.id();
+        // A key for each Bangkok date, so the daily count starts again at midnight.
+        String day = "client-error-day:" + actor.id() + ":" + LocalDate.ofInstant(now, BANGKOK);
+        if (limiter.retryAfterSeconds(minute, now) > 0 || limiter.retryAfterSeconds(day, now) > 0) {
             return new ClientErrorReceipt(null);
         }
-        limiter.recordFailure(key, MAX_PER_MINUTE, 60, 60, now);
+        limiter.recordFailure(minute, MAX_PER_MINUTE, 60, 60, now);
+        limiter.recordFailure(day, MAX_PER_DAY, 86_400, 86_400, now);
 
         String type = request.type() != null && TYPE.matcher(request.type()).matches() ? request.type() : "Error";
         String message = clean(request.message(), MAX_MESSAGE);
@@ -88,21 +98,39 @@ public class ClientErrorService {
             .collect(Collectors.joining("/"));
     }
 
-    /** The stack as {@code function (file.js:line:column)} lines, or null when it has no frame. Chrome puts "Type:
-     * message" first. That is cut off whole, so a message of several lines cannot pose as frames. */
+    /** The stack as {@code function (file.js:line:column)} lines, or null when it has no frame. An error message must
+     * never get into these, and a message can be several lines long, so two things are required. A message with a line
+     * that looks like a frame gives no frames at all. And only the last unbroken run of frame lines of the stack is
+     * read, because the browser may send only the start of a long message, which hides such lines from the first rule.
+     *
+     * <p>One case is left that no rule here can see: frame-like lines past the part of the message that was sent, with
+     * nothing between them and the real frames (or no real frames after them). */
     static String framesOf(String stack, String message) {
-        if (stack == null) {
+        if (stack == null || (message != null && message.lines().anyMatch(ClientErrorService::looksLikeFrame))) {
             return null;
         }
-        int header = stack.indexOf(": ") + 2;
-        boolean hasHeader = header >= 2 && message != null && stack.startsWith(message, header);
-        String frames = hasHeader ? stack.substring(header + message.length()) : stack;
-        String text = cut(frames, MAX_STACK).lines()
+        // The frames are at the end, so a stack that is too long loses its start, never its end.
+        String tail = stack.length() > MAX_STACK ? stack.substring(stack.length() - MAX_STACK) : stack;
+        List<String> lines = tail.stripTrailing().lines().toList();
+        Predicate<String> chrome = line -> CHROME_FRAME.matcher(line).find();
+        // Safari and Firefox put no message in the stack, and their frames are "name@url" or "[native code]".
+        Predicate<String> inRun = lines.stream().anyMatch(chrome)
+            ? chrome
+            : line -> line.contains("@") || line.contains("://") || line.contains("[native code]");
+        int start = lines.size();
+        while (start > 0 && inRun.test(lines.get(start - 1))) {
+            start--;
+        }
+        String text = lines.subList(start, lines.size()).stream()
             .map(ClientErrorService::frameOf)
             .filter(Objects::nonNull)
             .limit(MAX_FRAMES)
             .collect(Collectors.joining("\n"));
         return text.isEmpty() ? null : text;
+    }
+
+    private static boolean looksLikeFrame(String line) {
+        return CHROME_FRAME.matcher(line).find() || frameOf(line) != null;
     }
 
     /** Chrome writes "at name (https://host/file.js:1:2)", Safari and Firefox "name@https://host/file.js:1:2". */

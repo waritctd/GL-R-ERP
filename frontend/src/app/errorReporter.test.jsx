@@ -68,6 +68,19 @@ describe('error reporter', () => {
     expect(screen.queryByRole('status')).toBeNull();
   });
 
+  it('a refused report is sent again when the error comes back, but not within a minute', async () => {
+    const now = vi.spyOn(Date, 'now').mockReturnValue(1_000_000);
+    api.clientErrors.report.mockResolvedValueOnce({ id: null });
+    const error = new Error('refused, then again');
+    await act(async () => { reportClientError(error); });
+    reportClientError(error);
+    expect(sent()).toHaveLength(1);
+
+    now.mockReturnValue(1_060_000);
+    await act(async () => { reportClientError(error); });
+    expect(sent()).toHaveLength(2);
+  });
+
   it('silent errors: each is sent once, a lost page file is a warning, and noise is left out', () => {
     const silent = new Error('silent one');
     window.dispatchEvent(new ErrorEvent('error', { error: silent, message: silent.message }));

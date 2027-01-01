@@ -8,6 +8,7 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import java.time.Instant;
 import java.time.LocalDate;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -25,7 +26,7 @@ class ClientErrorServiceTest {
 
     @Test
     void framesKeepOnlyTheFunctionFileLineAndColumn_inChromeAndSafariForm() {
-        String message = "ไม่พบ สมชาย ตัวอย่าง\n    at Somchai (https://glr.example/salary.js:45000:1)";
+        String message = "ไม่พบ สมชาย ตัวอย่าง\nเงินเดือน 45,000";
         String chrome = "TypeError: " + message + """
 
                 at render (https://glr.example/assets/DealPaymentsTab-C4x9.js:1:18234)
@@ -34,7 +35,6 @@ class ClientErrorServiceTest {
                 at Array.map (<anonymous>)
                 at https://glr.example/employees/1100000000001:5:6
                 at สมชาย (https://glr.example/assets/index.js:3:4)
-            เงินเดือน 45,000 https://glr.example/assets/index.js:3:4
             """;
         assertThat(ClientErrorService.framesOf(chrome, message)).isEqualTo("""
             render (DealPaymentsTab-C4x9.js:1:18234)
@@ -50,6 +50,21 @@ class ClientErrorServiceTest {
 
         assertThat(ClientErrorService.framesOf("สมชาย ตัวอย่าง 1100000000001", "x")).isNull();
         assertThat(ClientErrorService.framesOf(null, null)).isNull();
+    }
+
+    @Test
+    void noPartOfAMessageIsTakenForAFrame() {
+        String fake = "    at Somchai.Jaidee (https://x/a.js:1:1)";
+        String real = "    at pay (https://glr.example/assets/Pay-A1.js:1:2)";
+        // The browser sends the first 2,000 characters of the message; the stack still holds all of it.
+        String sent = "x".repeat(2_000);
+        String stack = "Error: " + sent + "\n" + fake + "\n\n" + real;
+        assertThat(ClientErrorService.framesOf(stack, sent)).isEqualTo("pay (Pay-A1.js:1:2)");
+
+        // A frame-like line in what was sent: nothing is kept, in either browser's form.
+        assertThat(ClientErrorService.framesOf("Error: a\n" + fake + "\n" + real, "a\n" + fake)).isNull();
+        assertThat(ClientErrorService.framesOf("pay@https://glr.example/a.js:1:2", "a\nSomchai@https://x/a.js:1:1"))
+            .isNull();
     }
 
     @ParameterizedTest
@@ -76,6 +91,25 @@ class ClientErrorServiceTest {
         verify(repository, times(ClientErrorService.MAX_PER_MINUTE)).insertClientError(any());
 
         assertThat(service.report(person(2), request("WARN")).id()).isEqualTo(7L);
+    }
+
+    @Test
+    void onePersonCanSendTwoHundredADay() {
+        // Without the minute limit, which would stop the loop at twenty.
+        ClientErrorService daily = new ClientErrorService(repository, new LoginAttemptTracker() {
+            @Override
+            public void recordFailure(String key, int max, long window, long lockout, Instant now) {
+                if (!key.startsWith("client-error:")) {
+                    super.recordFailure(key, max, window, lockout, now);
+                }
+            }
+        });
+        when(repository.insertClientError(any())).thenReturn(7L);
+        for (int n = 0; n < ClientErrorService.MAX_PER_DAY; n++) {
+            assertThat(daily.report(person(1), request("ERROR")).id()).isEqualTo(7L);
+        }
+        assertThat(daily.report(person(1), request("ERROR")).id()).isNull();
+        assertThat(daily.report(person(2), request("ERROR")).id()).isEqualTo(7L);
     }
 
     @Test

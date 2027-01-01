@@ -152,8 +152,8 @@ function AttachedReport({ id }) {
 }
 
 /** Staff view of แจ้งปัญหา / ขอฟีเจอร์: the form, and their own submissions with status. `errorReport` ({ id, page }) is
- * the report of a crashed screen to attach. */
-export function FeedbackTab({ user, showToast, errorReport = null }) {
+ * the report of a crashed screen to attach. `onSent` is told when a request has been saved. */
+export function FeedbackTab({ user, showToast, errorReport = null, onSent }) {
   const queryClient = useQueryClient();
   const [kind, setKind] = useState('BUG');
   const [report, setReport] = useState(errorReport);
@@ -207,6 +207,7 @@ export function FeedbackTab({ user, showToast, errorReport = null }) {
       setPicked([]);
       setProblems([]);
       setReport(null);
+      onSent?.(result);
     },
     onError: (error) => showToast?.('error', error.message || 'ส่งไม่สำเร็จ'),
     onSettled: () => {

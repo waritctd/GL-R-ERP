@@ -108,14 +108,17 @@ public class ActivityLogRepository {
                 .addValue("employeeId", error.employeeId()), Long.class);
     }
 
-    /** Deletes events older than {@code keepDays}, then everything but the newest {@code keepRows}: the age alone would
-     * not stop a failure that repeats all day. */
-    public int deleteOldAppEvents(int keepDays, int keepRows) {
+    /** Deletes events older than {@code keepDays}, then everything but the newest {@code keepRows} of the server's and
+     * the newest {@code keepUiRows} of kind UI: the age alone would not stop a failure that repeats all day. */
+    public int deleteOldAppEvents(int keepDays, int keepRows, int keepUiRows) {
         return jdbc.update("""
             DELETE FROM hr.app_event
              WHERE at < now() - make_interval(days => :days)
-                OR id <= (SELECT id FROM hr.app_event ORDER BY id DESC OFFSET :rows LIMIT 1)
-            """, Map.of("days", keepDays, "rows", keepRows));
+                OR (kind <> 'UI' AND id <= (SELECT id FROM hr.app_event WHERE kind <> 'UI'
+                                             ORDER BY id DESC OFFSET :rows LIMIT 1))
+                OR (kind = 'UI' AND id <= (SELECT id FROM hr.app_event WHERE kind = 'UI'
+                                            ORDER BY id DESC OFFSET :uiRows LIMIT 1))
+            """, Map.of("days", keepDays, "rows", keepRows, "uiRows", keepUiRows));
     }
 
     /** WARN/ERROR events, browser errors and job runs, newest first, optionally narrowed to one kind. Selects first_frame but never

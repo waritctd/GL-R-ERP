@@ -71,20 +71,30 @@ class AppEventLogIntegrationTest {
             insert(tag + " old", 91);
             insert(tag + " first", 1);
             insert(tag + " second", 0);
+            insertUi(tag + " page first");
+            insertUi(tag + " page second");
 
-            repository.deleteOldAppEvents(AppEventCleanupJob.KEEP_DAYS, AppEventCleanupJob.KEEP_ROWS);
+            repository.deleteOldAppEvents(
+                AppEventCleanupJob.KEEP_DAYS, AppEventCleanupJob.KEEP_ROWS, AppEventCleanupJob.KEEP_UI_ROWS);
             assertThat(count(tag + " old")).isZero();
             assertThat(count(tag + " first")).isEqualTo(1);
 
-            repository.deleteOldAppEvents(AppEventCleanupJob.KEEP_DAYS, 1);
+            // The newer browser rows neither count towards the server's limit nor push its rows out.
+            repository.deleteOldAppEvents(AppEventCleanupJob.KEEP_DAYS, 1, 1);
             assertThat(count(tag + " first")).isZero();
             assertThat(count(tag + " second")).isEqualTo(1);
+            assertThat(count(tag + " page first")).isZero();
+            assertThat(count(tag + " page second")).isEqualTo(1);
         });
     }
 
     private void insert(String message, int daysAgo) {
         jdbc.update("INSERT INTO hr.app_event (at, kind, level, message) "
             + "VALUES (now() - make_interval(days => ?), 'LOG', 'WARN', ?)", daysAgo, message);
+    }
+
+    private void insertUi(String message) {
+        jdbc.update("INSERT INTO hr.app_event (kind, level, message) VALUES ('UI', 'ERROR', ?)", message);
     }
 
     private int count(String message) {

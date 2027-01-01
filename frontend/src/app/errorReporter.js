@@ -9,6 +9,7 @@ import { APP_VERSION } from './version.js';
 const MAX_REPORTS = 50; // per page load; the server has its own limit per person
 const MAX_RETRIES = 6;
 const FIRST_RETRY_MS = 30_000;
+const RESEND_REFUSED_MS = 60_000; // not at once: an error that repeats on every render must not become a request loop
 const NOTHING = { status: 'none' };
 
 // A page's file that is gone after a deploy, or did not load on a bad connection, in the words of each browser.
@@ -29,6 +30,7 @@ function matchedRoute() {
 
 function setState(report, state) {
   report.state = state;
+  if (state === NOTHING) report.refusedAt = Date.now(); // the next time it happens, it may be sent again
   listeners.forEach((listener) => listener());
 }
 
@@ -64,7 +66,8 @@ function isNoise({ type, message, stack }) {
 }
 
 /**
- * Reports one error, once per page load: the same error on the same page gives the first report back. Returns the
+ * Reports one error, once per page load: the same error on the same page gives the first report back, unless that one
+ * was refused a minute or more ago. Returns the
  * report for `useErrorReport`, or null when there is nothing to send.
  */
 export function reportClientError(error) {
@@ -79,8 +82,8 @@ export function reportClientError(error) {
     const pagePath = window.location.pathname;
     const key = [type, message, pagePath, stack.slice(0, 500)].join('\n');
     const known = reports.get(key);
-    if (known) return known;
-    if (reports.size >= MAX_REPORTS) return null;
+    if (known && !(Date.now() - known.refusedAt >= RESEND_REFUSED_MS)) return known;
+    if (!known && reports.size >= MAX_REPORTS) return null;
 
     const report = {
       payload: {
