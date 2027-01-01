@@ -77,8 +77,8 @@ upload() { # $1 = file, $2 = object key
   local sum answer
   # curl signs the hash in this header; without it S3 gets UNSIGNED-PAYLOAD and does not check the file itself.
   sum="$(sha256sum < "$1" | cut -d ' ' -f 1)" || return 1
-  # 45 minutes a file: two of them still fit in the 2 hours that cron gives backup.sh.
-  answer="$(signed_curl s3 --max-time 2700 -H "x-amz-content-sha256: $sum" --upload-file "$1" \
+  # 25 minutes a file: two uploads, two dumps and the copy to the share must fit in the 2 hours cron gives backup.sh.
+  answer="$(signed_curl s3 --max-time 1500 -H "x-amz-content-sha256: $sum" --upload-file "$1" \
     --write-out '\n%{http_code}' "https://$bucket.s3.$region.amazonaws.com/$2")" \
     && [[ "${answer##*$'\n'}" == 2?? ]] || { printf '%s\n' "$answer" >&2; return 1; }   # a redirect is a failure too
 }
@@ -88,6 +88,8 @@ if [ "${1:-}" = --upload ]; then
   # Only .gpg on purpose: an unencrypted backup must never leave the office.
   [[ "$2" == *.gpg && "$3" =~ ^[A-Za-z0-9/_.-]+\.gpg$ ]] || die "--upload only takes an encrypted .gpg file"
   bucket="$(needed GLR_AWS_BACKUP_BUCKET 'a-z0-9-')"
+  # S3 takes at most 5 GB in one request. Say so here, or the only sign would be a refusal every night.
+  [ "$(wc -c < "$2")" -lt 5000000000 ] || die "$2 is over 5 GB, too big for one upload; see README.md Backups"
   upload "$2" "$3" || die "could not upload $3"
   exit 0
 fi

@@ -89,8 +89,6 @@ copy_to_s3() (
   [[ "$passphrase" =~ ^[A-Za-z0-9+/=._-]{20,}$ ]] \
     || die "GLR_BACKUP_PASSPHRASE is missing, under 20 characters, or not only letters, digits and + / = . _ -; nothing was uploaded"
   mkdir -p "$STAGING_DIR" || die "cannot create $STAGING_DIR"
-  # Left by a run that was killed outright. It may hold an unencrypted dump.
-  find "$STAGING_DIR" -mindepth 1 -maxdepth 1 -name 'run.*' -mmin +720 -exec rm -rf {} +
   free_mb="$(df -Pm "$STAGING_DIR" | awk 'NR == 2 { print $4 }')"
   [ "$free_mb" -ge "$STAGING_MIN_FREE_MB" ] || die "only ${free_mb:-?} MB free for $STAGING_DIR, need $STAGING_MIN_FREE_MB"
   staging="$(mktemp -d "$STAGING_DIR/run.XXXXXX")" || die "cannot write to $STAGING_DIR"
@@ -101,12 +99,18 @@ copy_to_s3() (
   encrypt_and_upload "glr-uploads-$ts.tgz"
 )
 
-share=off; s3=off
-if [ -n "$BACKUP_DIR" ]; then
-  if copy_to_share; then share=ok; else share=failed; fi
+# Left by a run that was killed outright. It may hold an unencrypted dump, so clear it even when S3 is now off.
+if [ -d "$STAGING_DIR" ]; then
+  find "$STAGING_DIR" -mindepth 1 -maxdepth 1 -name 'run.*' -mmin +720 -exec rm -rf {} + || true
 fi
+
+# S3 first: a share that is mounted but not answering can hang its copy until cron's time limit ends the run.
+share=off; s3=off
 if [ -n "$bucket" ]; then
   if copy_to_s3; then s3=ok; else s3=failed; fi
+fi
+if [ -n "$BACKUP_DIR" ]; then
+  if copy_to_share; then share=ok; else share=failed; fi
 fi
 
 if [ "$share" != failed ] && [ "$s3" != failed ]; then

@@ -274,7 +274,10 @@ the old one for 30 days: the older copies still need it.
 
 **To turn on the S3 copy:** the two AWS keys and the region must be in `.env` (see
 [Error alerts (AWS)](#error-alerts-aws)). Make a passphrase with `openssl rand -hex 32`, save it outside the
-server, put it and the bucket name in `.env`, and run `./backup.sh`. The backend does not use them.
+server, put it and the bucket name in `.env`, and run `./backup.sh`. Update the server's stack files first
+(see [Updating the stack files from git](#updating-the-stack-files-from-git)): only the `docker-compose.yml` from
+this version keeps the passphrase away from the backend container. One file may be at most 5 GB; past that the
+upload refuses and the script needs a multipart upload.
 
 **A missed backup sends an email**, once [Error alerts (AWS)](#error-alerts-aws) is set up: a run where
 every place got both files reports `BackupOk`, and the alarm `glr-prod-backup-missed` notices when that does
