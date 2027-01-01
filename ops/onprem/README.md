@@ -487,12 +487,19 @@ Then add the cron line (`crontab -e`), and run `./backup.sh` once more for the f
 `glr-prod-wal-behind` emails the owner when files have waited for 30 minutes (`WalBehind`), or when the script
 stops reporting.
 
-⚠ **WAL files that cannot leave pile up on the server's disk**, about 2 GB a day, first in `/wal-archive` (the
-upload fails) or in the database's own `pg_wal` (the copy fails). A full disk stops the database. So act on
-`glr-prod-wal-behind`, and if it cannot be fixed soon, switch archiving off: remove the five `archive_` and `wal_`
-lines from `docker-compose.yml`, `docker compose up -d --wait db` after 18:00, and empty the folder with
-`docker compose exec db sh -c 'rm -f /wal-archive/*'`. Recovery then starts again from the next base backup
-after it is switched back on.
+⚠ **WAL files that cannot be uploaded wait on the server's disk**, about 2 GB a day, in `/wal-archive`. So act
+on `glr-prod-wal-behind`. The disk cannot fill up from this: once 300 files wait (about 5 GB, two days of failed
+uploads) Postgres stops copying new ones there until the folder empties. Each file skipped that way is a gap, and
+a recovery cannot go past a gap: the minutes after it are reachable again only from the next nightly base
+backup on. A stack with no bucket in `.env` copies nothing at all, so a test copy of this stack never collects
+WAL files.
+
+If a recovery script stopped half way and the database came back later on its own, clear what it left:
+
+```bash
+docker compose exec -T db psql -U postgres -d hris -c 'ALTER SYSTEM RESET restore_command' -c 'ALTER SYSTEM RESET recovery_target_timeline' -c 'ALTER SYSTEM RESET recovery_target_time' -c 'ALTER SYSTEM RESET recovery_target_action' -c 'SELECT pg_reload_conf()'
+docker compose exec db sh -c 'rm -rf "$PGDATA/glr-restore-wal"'
+```
 
 ### Going back to a chosen minute
 
@@ -513,6 +520,8 @@ after it is switched back on.
    ./pitr-restore.sh ~/restore "2027-01-05 14:31"      # Bangkok time; leave the time out for the newest state
    ```
    It stops the backend, replaces the database, replays up to that minute and leaves the backend stopped.
+   WAL files still on the server that had not reached S3 are replayed too, so the last minutes are not lost.
+   A time that is not real, or earlier than the base backup, is refused before anything is touched.
 4. Look at the data (`docker compose exec db psql -U postgres -d hris`). If the minute was wrong, run step 3
    again with another one. When it is right:
    ```bash

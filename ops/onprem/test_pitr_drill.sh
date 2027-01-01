@@ -88,4 +88,20 @@ sleep 3
 ship_until_empty || fail "WAL files are still waiting after the recovery"
 ls "$work"/bucket/wal/00000002*.gpg > /dev/null || fail "no WAL file of the new history was uploaded"
 
+step "a second recovery, to the same moment, uses WAL still on the server and starts a third history"
+# Nothing new is downloaded: the folder still holds only the first history, as it would for someone trying again.
+CONFIRM=restore bash "$stack/pitr-restore.sh" "$work/download" "$moment"
+[ "$(q "SELECT string_agg(v, ', ' ORDER BY v) FROM drill")" = "before the base backup, kept" ] \
+  || fail "the second recovery gave: $(q 'SELECT string_agg(v, $$, $$ ORDER BY v) FROM drill')"
+q "INSERT INTO drill VALUES ('after the second recovery');"
+q "SELECT pg_switch_wal();" > /dev/null
+sleep 3
+ship_until_empty || fail "WAL files are still waiting after the second recovery"
+ls "$work"/bucket/wal/00000003*.gpg > /dev/null || fail "the second recovery did not start a history of its own"
+
+step "a time that is not real, or before the base backup, is refused before anything is touched"
+! CONFIRM=restore bash "$stack/pitr-restore.sh" "$work/download" "2027-02-30 25:61" 2> /dev/null || fail "an impossible time was accepted"
+! CONFIRM=restore bash "$stack/pitr-restore.sh" "$work/download" "2020-01-01 00:00" 2> /dev/null || fail "a time before the base backup was accepted"
+[ "$(q "SELECT count(*) FROM drill")" = 3 ] || fail "a refused recovery changed the database"
+
 echo "ALL PASSED"

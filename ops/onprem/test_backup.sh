@@ -153,12 +153,15 @@ if command -v gpg >/dev/null; then
   check case_both
   name="the first good run of a month keeps the dump and the uploads in monthly/ too, later runs do not"
   case_monthly() {
-    s3_case; s3_backup FAIL_ON=settings; [ ! -e "$c/share.month" ] || return 1   # a failed run does not count
+    s3_case; s3_backup FAIL_ON=uploads; [ ! -e "$c/share.month" ] || return 1   # not noted before both are there
     s3_backup || return 1
     local month; month="$(cat "$c/share.month")"; [[ "$month" =~ ^[0-9]{4}-[0-9]{2}$ ]] || return 1
     ls "$c/bucket/monthly/$month"/glr-2*.dump "$c/bucket/monthly/$month"/glr-uploads-2*.tgz > /dev/null || return 1
     local before; before="$(monthly_files)"; : > "$c/calls"; sleep 1
-    s3_backup && [ "$(monthly_files)" = "$before" ] && [ "$(wc -l < "$c/calls")" -eq 4 ]
+    s3_backup && [ "$(monthly_files)" = "$before" ] && [ "$(wc -l < "$c/calls")" -eq 4 ] || return 1
+    # A later step failing must not make the next run add a second long-term copy.
+    s3_case; ! s3_backup BASE_CMD=false && [ -e "$c/share.month" ] && [ "$(monthly_files)" = 2 ] || return 1
+    s3_backup && [ "$(monthly_files)" = 2 ]
   }
   check case_monthly
   name="a base backup that fails or is not one: non-zero, not reported"

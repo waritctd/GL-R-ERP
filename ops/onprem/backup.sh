@@ -123,14 +123,16 @@ copy_to_s3() (
   encrypt_and_upload "glr-$ts.dump" "$nightly" "$monthly"
   make_uploads "$staging/glr-uploads-$ts.tgz"
   encrypt_and_upload "glr-uploads-$ts.tgz" "$nightly" "$monthly"
-  make_base "$staging/glr-base-$ts.tar.gz"
-  encrypt_and_upload "glr-base-$ts.tar.gz" base
-  make_settings "$staging/glr-settings-$ts.tgz"
-  encrypt_and_upload "glr-settings-$ts.tgz" "$nightly"
+  # Noted as soon as both are there, whatever happens below: a copy in monthly/ stays for years and this server
+  # cannot delete it, so a later failure must not make tomorrow's run add another one.
   if [ -n "$monthly" ]; then
     echo "$month" > "$MONTHLY_MARK" || die "cannot write $MONTHLY_MARK"
     echo "backup: also kept this month's long-term copy in $monthly/"
   fi
+  make_settings "$staging/glr-settings-$ts.tgz"
+  encrypt_and_upload "glr-settings-$ts.tgz" "$nightly"
+  make_base "$staging/glr-base-$ts.tar.gz"
+  encrypt_and_upload "glr-base-$ts.tar.gz" base
 )
 
 # Left by a run that was killed outright. It may hold an unencrypted dump, so clear it even when S3 is now off.

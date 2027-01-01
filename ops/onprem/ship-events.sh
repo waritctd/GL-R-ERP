@@ -118,8 +118,9 @@ upload() { # $1 = file, $2 = object key
   local sum answer
   # curl signs the hash in this header; without it S3 gets UNSIGNED-PAYLOAD and does not check the file itself.
   sum="$(sha256sum < "$1" | cut -d ' ' -f 1)" || return 1
-  # 25 minutes a file: two uploads, two dumps and the copy to the share must fit in the 2 hours cron gives backup.sh.
-  answer="$(signed_curl s3 --max-time 1500 -H "x-amz-content-sha256: $sum" --upload-file "$1" \
+  # 15 minutes a file: up to six uploads (four a night, two more once a month), the dumps and the copy to the share
+  # must fit in the 2 hours cron gives backup.sh.
+  answer="$(signed_curl s3 --max-time 900 -H "x-amz-content-sha256: $sum" --upload-file "$1" \
     --write-out '\n%{http_code}' "https://$bucket.s3.$region.amazonaws.com/$2")" \
     && [[ "${answer##*$'\n'}" == 2?? ]] || { printf '%s\n' "$answer" >&2; return 1; }   # a redirect is a failure too
 }
