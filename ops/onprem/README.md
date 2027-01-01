@@ -261,9 +261,11 @@ Each run writes `glr-YYYYmmdd-HHMMSS.dump` (the database, checked with `pg_resto
 special-money attachments) to `/mnt/glr-backup`. Only when both succeed does it delete files older
 than 30 days. It refuses to run if the share is not mounted, so dumps never fill the VM's own disk.
 
-**Nothing alerts on a failed run.** Check `tail ~/glr-backup.log` and `ls -lt /mnt/glr-backup | head`
-weekly and after any change. Run one by hand any time with `./backup.sh`; its tests are
-`bash test_backup.sh`.
+**A missed backup sends an email**, once [Error alerts (AWS)](#error-alerts-aws) is set up: a run that
+saved both files reports `BackupOk`, and the alarm `glr-prod-backup-missed` notices when that does not
+arrive. Until then nothing alerts, so check `tail ~/glr-backup.log` and `ls -lt /mnt/glr-backup | head`
+weekly. The alarm does not open the files, so keep doing the monthly restore test below. Run a backup by
+hand any time with `./backup.sh`; its tests are `bash test_backup.sh`.
 
 The share is a folder on the Windows host, shared to a dedicated local Windows user. The mount
 lives in `/etc/fstab`, with the credentials in `/root/.smb-glr-backup` (root-only):
@@ -281,6 +283,44 @@ docker compose exec -T db pg_restore -U postgres -d restore_test --no-owner --no
 docker compose exec -T db psql -U postgres -d restore_test -At < counts.sql | head
 docker compose exec -T db dropdb -U postgres restore_test
 ```
+
+## Error alerts (AWS)
+
+`ship-events.sh` runs every minute. It sends new WARN and ERROR rows of `hr.app_event` to CloudWatch Logs,
+where an alarm emails the owner about errors, then sends a `Heartbeat`. `backup.sh` sends `BackupOk`.
+
+- **Sent:** time, level, logger or job name, the log template with its `{}` still empty, exception class names,
+  stack frames, the request's correlation id, a job's duration, and the image tag.
+- **Never sent:** the finished log message, the exception message and the thread name. They can hold a name, a salary
+  or an ID number. Read them on the server or on the activity log page; the event's `id` is the row in
+  `hr.app_event`.
+- An event from a library (Spring, Tomcat) has no template, because libraries often put the values in the text first.
+
+**Setting it up.** The backend must already run a version that has `hr.app_event.message_pattern` (migration V318).
+
+1. Fill in the five `GLR_AWS_*` lines in `.env` (see `.env.example`, and type the secret with `read -rs` as in
+   [Changing settings](#changing-settings)). The backend does not use them, so it needs no restart. While the keys are
+   blank the script does nothing.
+2. Run `./ship-events.sh` once. No output means it worked: the first run only notes where to start, never sends old
+   rows, and sends the first heartbeat.
+3. Add the cron line (`crontab -e`):
+   ```
+   * * * * * flock -n /tmp/glr-ship-events.lock timeout 5m /home/glradmin/glr/ops/onprem/ship-events.sh >> /home/glradmin/glr-ship-events.log 2>&1
+   ```
+4. The alarms `glr-prod-server-silent` and `glr-prod-backup-missed` were made with their actions off, so they would
+   not send email before there was any data. In CloudWatch, turn on the actions of the first after the first `Heartbeat`
+   arrives, and of the second after the first `BackupOk` (the next nightly backup, or `./backup.sh`).
+
+**Checking it.** `tail ~/glr-ship-events.log` has a line for each batch sent and each failure, and nothing for a quiet
+minute. `~/.glr-ship-events/cursor` holds the id of the last event sent. In CloudWatch, the log stream has this
+server's host name. The tests are `bash test_ship_events.sh`.
+
+- Events that could not be sent wait for the next run. The heartbeat is sent last, so it also stops when the database
+  cannot be read or the events cannot be sent: `glr-prod-server-silent` means "look at the log above", not always
+  "the server is off".
+- A heartbeat does not prove that the backend answers. It proves the server, the database and the internet line work.
+- The script uses the `aws` program if it is installed, otherwise `curl`. The server has little memory and `curl` is
+  enough, so there is nothing to install.
 
 ## Restoring from a backup
 
@@ -369,7 +409,8 @@ The import scripts in `agents/attendance/` still default to the Render address; 
 3. `cp ops/onprem/.env.example ops/onprem/.env && chmod 600 ops/onprem/.env` and fill it in.
    `GLR_IMAGE_TAG`, `DB_PASSWORD` and `TUNNEL_TOKEN` are required.
 4. Get the image onto the server (see [step 3](#3-get-the-image-onto-the-server) above).
-5. Mount the backup share and install the cron line (see [Backups](#backups)).
+5. Mount the backup share and install the two cron lines (see [Backups](#backups) and
+   [Error alerts (AWS)](#error-alerts-aws)).
 6. `docker compose up -d --wait db`, restore the latest backup (see
    [Restoring from a backup](#restoring-from-a-backup)), then `docker compose up -d`.
 

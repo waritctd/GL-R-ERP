@@ -47,6 +47,8 @@ services:
       # LibreOffice/Chromium children inherit its environment).
       TUNNEL_TOKEN: ""
       DB_PASSWORD: ""
+      GLR_AWS_ACCESS_KEY_ID: ""
+      GLR_AWS_SECRET_ACCESS_KEY: ""
       # prod only: the demo profile adds nothing this stack needs (Flyway locations, uploads dir and
       # payroll employer constants are all set explicitly) and would turn missing REQUIRED settings
       # into a boot WARN instead of a failure. migration-demo stays in the locations because the

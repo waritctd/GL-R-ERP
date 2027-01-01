@@ -70,15 +70,17 @@ public class ActivityLogRepository {
                 .addValue("firstFrame", event.firstFrame())
                 .addValue("correlationId", event.correlationId())
                 .addValue("thread", event.thread())
-                .addValue("durationMs", event.durationMs()))
+                .addValue("durationMs", event.durationMs())
+                .addValue("messagePattern", event.messagePattern())
+                .addValue("stackFrames", event.stackFrames()))
             .toArray(MapSqlParameterSource[]::new);
         jdbc.batchUpdate("""
             INSERT INTO hr.app_event
                 (at, kind, level, logger, message, exception_type, exception_message,
-                 first_frame, correlation_id, thread, duration_ms)
+                 first_frame, correlation_id, thread, duration_ms, message_pattern, stack_frames)
             VALUES
                 (:at, :kind, :level, :logger, :message, :exceptionType, :exceptionMessage,
-                 :firstFrame, :correlationId, :thread, :durationMs)
+                 :firstFrame, :correlationId, :thread, :durationMs, :messagePattern, :stackFrames)
             """, batch);
     }
 

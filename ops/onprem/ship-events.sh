@@ -1,0 +1,159 @@
+#!/usr/bin/env bash
+# Sends new WARN and ERROR rows of hr.app_event to AWS CloudWatch Logs, then a heartbeat. Runs from cron every
+# minute. See README.md "Error alerts (AWS)".
+#   ./ship-events.sh                    ship new events, then send Heartbeat = 1
+#   ./ship-events.sh --metric BackupOk  only send that metric = 1 (backup.sh uses this)
+# Only code leaves the office: templates, class names and stack frames. Never add message, exception_message,
+# first_frame or thread to the query below: they can hold a name, a salary or an ID number.
+#   ENV_FILE    where the GLR_AWS_* settings are (default .env next to this script)
+#   STATE_DIR   keeps the id of the last event sent (default ~/.glr-ship-events)
+#   PSQL_CMD    psql on the live database, reading SQL from stdin (overridable for tests)
+#   AWS_BIN     the aws program; empty means use curl 7.76 or newer (default: aws if it is installed)
+set -euo pipefail
+umask 077
+
+here="$(cd "$(dirname "$0")" && pwd)"
+ENV_FILE="${ENV_FILE:-$here/.env}"
+STATE_DIR="${STATE_DIR:-$HOME/.glr-ship-events}"
+PSQL_CMD="${PSQL_CMD:-docker compose --project-directory $here exec -T db psql -U postgres -d hris}"
+AWS_BIN="${AWS_BIN-$(command -v aws || true)}"
+
+die() { echo "ship-events: $(date '+%F %T') $*" >&2; exit 1; }
+
+# Read line by line, never sourced: .env holds other secrets and text that is not shell.
+setting() {
+  [ -r "$ENV_FILE" ] || return 0
+  sed -n "s/^$1=//p" "$ENV_FILE" | tail -1 | tr -d '\r' | sed -e 's/^"\(.*\)"$/\1/' -e "s/^'\(.*\)'\$/\1/"
+}
+needed() { # $1 = setting, $2 = the characters it may hold
+  local value; value="$(setting "$1")"
+  [[ "$value" =~ ^[$2]+$ ]] || die "$1 is missing or malformed in $ENV_FILE"
+  printf %s "$value"
+}
+
+key="$(setting GLR_AWS_ACCESS_KEY_ID)"
+secret="$(setting GLR_AWS_SECRET_ACCESS_KEY)"
+[ -n "$key" ] && [ -n "$secret" ] || exit 0   # not set up yet
+region="$(needed GLR_AWS_REGION 'a-z0-9-')"
+namespace="$(needed GLR_AWS_METRIC_NAMESPACE 'A-Za-z0-9/_.#-')"
+
+# The key goes to curl on stdin and to aws in the environment, so it never shows in the process list.
+signed_curl() { # $1 = service name for the signature, rest = curl arguments
+  local service="$1"; shift
+  printf 'user = "%s:%s"\n' "$key" "$secret" \
+    | curl --config - --aws-sigv4 "aws:amz:$region:$service" \
+        --silent --show-error --fail-with-body --connect-timeout 5 --max-time 30 "$@"
+}
+aws_cli() {
+  AWS_ACCESS_KEY_ID="$key" AWS_SECRET_ACCESS_KEY="$secret" AWS_DEFAULT_REGION="$region" AWS_PAGER="" \
+    "$AWS_BIN" --cli-connect-timeout 5 --cli-read-timeout 30 --output json "$@"
+}
+
+logs_api() { # $1 = PutLogEvents or CreateLogStream, $2 = file with the JSON request
+  if [ -z "$AWS_BIN" ]; then
+    signed_curl logs -H 'Content-Type: application/x-amz-json-1.1' -H "X-Amz-Target: Logs_20140328.$1" \
+      --data-binary "@$2" "https://logs.$region.amazonaws.com/"
+  elif [ "$1" = PutLogEvents ]; then
+    aws_cli logs put-log-events --cli-input-json "file://$2"
+  else
+    aws_cli logs create-log-stream --cli-input-json "file://$2"
+  fi
+}
+
+send_metric() { # $1 = metric name, always with the value 1
+  if [ -z "$AWS_BIN" ]; then
+    signed_curl monitoring --data-urlencode Action=PutMetricData --data-urlencode Version=2010-08-01 \
+      --data-urlencode "Namespace=$namespace" --data-urlencode "MetricData.member.1.MetricName=$1" \
+      --data-urlencode MetricData.member.1.Value=1 "https://monitoring.$region.amazonaws.com/" > /dev/null
+  else
+    aws_cli cloudwatch put-metric-data --namespace "$namespace" --metric-name "$1" --value 1 > /dev/null
+  fi
+}
+
+if [ "${1:-}" = --metric ]; then
+  [[ "${2:-}" =~ ^[A-Za-z]+$ ]] || die "--metric needs a metric name"
+  send_metric "$2" || die "could not send the metric $2"
+  exit 0
+fi
+[ $# = 0 ] || die "unknown option $1"
+
+group="$(needed GLR_AWS_LOG_GROUP 'A-Za-z0-9/_.#-')"
+stream="$(hostname | tr -cd 'A-Za-z0-9._-')"
+[ -n "$stream" ] || die "this machine has no usable host name"
+version="$(setting GLR_IMAGE_TAG | tr -cd 'A-Za-z0-9._-')"
+
+mkdir -p "$STATE_DIR" || die "cannot create $STATE_DIR"
+cursor_file="$STATE_DIR/cursor"
+work="$(mktemp -d "$STATE_DIR/work.XXXXXX")" || die "cannot write to $STATE_DIR"
+trap 'rm -rf "$work"' EXIT
+
+read_sql() { { echo "SET default_transaction_read_only = on;"; cat; } | sh -c "$PSQL_CMD -X -q -At -v ON_ERROR_STOP=1" | tr -d '\r'; }
+save_cursor() { echo "$1" > "$work/cursor" && mv "$work/cursor" "$cursor_file" || die "cannot write $cursor_file"; }
+
+newest="$(read_sql <<<"SELECT coalesce(max(id), 0) FROM hr.app_event;")" || die "cannot read hr.app_event"
+[[ "$newest" =~ ^[0-9]+$ ]] || die "cannot read the newest event id"
+if [ ! -e "$cursor_file" ]; then
+  save_cursor "$newest"   # first run: start from now, never send old rows
+fi
+cursor="$(cat "$cursor_file")"
+[[ "$cursor" =~ ^[0-9]+$ ]] || die "$cursor_file is damaged; delete it to start again from now"
+if [ "$cursor" -gt "$newest" ]; then
+  # A restored backup starts counting again from a lower id.
+  echo "ship-events: $(date '+%F %T') the newest event is $newest but $cursor was already sent; starting again from now"
+  cursor="$newest"; save_cursor "$cursor"
+fi
+
+if [ "$newest" -gt "$cursor" ]; then
+  # First line: last id and number of rows. Second line: the events. One request may hold 1 MiB and span 24 hours,
+  # and its events must be in time order, so stop before either limit; the next run takes the rest.
+  read_sql > "$work/rows" <<SQL || die "cannot read hr.app_event (is the backend at the version that adds message_pattern?)"
+WITH waiting AS (
+  SELECT id, at, jsonb_build_object(
+           'id', id, 'at', at, 'kind', kind, 'level', level, 'logger', logger, 'message_pattern', message_pattern,
+           'exception_type', exception_type, 'stack_frames', stack_frames,
+           -- The caller of the API can choose this one, so only the ids we make ourselves pass.
+           'correlation_id', CASE WHEN correlation_id ~ '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\$' THEN correlation_id END,
+           'duration_ms', duration_ms, 'version', '$version')::text AS body
+    FROM hr.app_event
+   WHERE id > $cursor AND level IN ('WARN', 'ERROR')
+     -- Rows do not always commit in id order (a restart writes from two threads), so leave the newest a moment:
+     -- passing an id that has not committed yet would skip it for good.
+     AND at < now() - interval '10 seconds'
+   ORDER BY id LIMIT 500
+), measured AS (
+  -- Escaped once more inside the request, so count the escaped size.
+  SELECT id, at, body, sum(octet_length(to_jsonb(body)::text) + 60) OVER (ORDER BY id) AS bytes,
+         max(at) OVER (ORDER BY id) - min(at) OVER (ORDER BY id) AS span
+    FROM waiting
+)
+SELECT max(id) || ' ' || count(*) || E'\n' || jsonb_agg(jsonb_build_object(
+         'timestamp', floor(extract(epoch FROM at) * 1000)::bigint, 'message', body) ORDER BY at, id)
+  FROM measured WHERE bytes < 1000000 AND span < interval '23 hours';
+SQL
+  last=""; rows=0
+  read -r last rows < "$work/rows" || true
+  if [ -n "$last" ]; then
+    [[ "$last $rows" =~ ^[0-9]+\ [0-9]+$ ]] || die "unexpected answer from the database"
+    { printf '{"logGroupName":"%s","logStreamName":"%s","logEvents":' "$group" "$stream"
+      sed -n 2p "$work/rows"; echo '}'; } > "$work/events.json"
+    printf '{"logGroupName":"%s","logStreamName":"%s"}' "$group" "$stream" > "$work/stream.json"
+    # The stream is missing only on the very first send, so create it when a send fails and try once more.
+    if logs_api PutLogEvents "$work/events.json" > "$work/answer" 2>&1 \
+      || { logs_api CreateLogStream "$work/stream.json" >> "$work/answer" 2>&1 \
+           && logs_api PutLogEvents "$work/events.json" > "$work/answer" 2>&1; }; then
+      echo "ship-events: $(date '+%F %T') sent $rows events, up to id $last"
+    elif grep -qE 'InvalidParameterException|SerializationException|ValidationException' "$work/answer"; then
+      # AWS will refuse these same events on every run. Pass them, or nothing newer would ever be sent.
+      cat "$work/answer" >&2
+      echo "ship-events: $(date '+%F %T') AWS refused $rows events for good; skipped up to id $last (they are still in hr.app_event)" >&2
+    else
+      cat "$work/answer" >&2; die "could not send $rows events; they stay in line for the next run"
+    fi
+    save_cursor "$last"
+    # AWS accepts the request but drops events older than 14 days, and says so here.
+    if grep -q rejectedLogEventsInfo "$work/answer"; then cat "$work/answer"; fi
+  fi
+fi
+
+# Last on purpose: no heartbeat when the database cannot be read or the events cannot be sent, so that also alerts.
+send_metric Heartbeat || die "could not send the heartbeat"

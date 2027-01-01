@@ -6,6 +6,7 @@
 #   DUMP_CMD       writes a custom-format dump to stdout (overridable for tests)
 #   VERIFY_CMD     reads a dump on stdin, fails if it is unreadable (overridable for tests)
 #   UPLOADS_CMD    writes a .tgz of /app/uploads (backend container) to stdout (overridable for tests)
+#   BACKUP_OK_CMD  tells AWS the backup worked (overridable for tests; does nothing while the AWS keys are unset)
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -18,6 +19,7 @@ VERIFY_CMD="${VERIFY_CMD:-$compose exec -T db pg_restore -l}"
 # Through the running stack, not `docker run -v <volume>`: a mistyped volume name would be created
 # empty and "back up" nothing successfully.
 UPLOADS_CMD="${UPLOADS_CMD:-$compose exec -T backend tar czf - -C /app/uploads .}"
+BACKUP_OK_CMD="${BACKUP_OK_CMD:-$here/ship-events.sh --metric BackupOk}"
 
 die() { echo "backup: $*" >&2; exit 1; }
 
@@ -41,6 +43,8 @@ mv "$dump_tmp" "$dump"
 sh -c "$UPLOADS_CMD" > "$tgz_tmp" || die "uploads archive failed"
 tar tzf "$tgz_tmp" > /dev/null || die "uploads archive is unreadable"
 mv "$tgz_tmp" "$tgz"
+# Both files are safe now. A failed or slow report must not turn a good backup into a failed one.
+timeout 20 sh -c "$BACKUP_OK_CMD" || echo "backup: the backup is fine, but AWS was not told (expect a backup-missed mail)" >&2
 
 find "$BACKUP_DIR" -maxdepth 1 -type f \( -name 'glr-*.dump' -o -name 'glr-uploads-*.tgz' \) \
   -mtime +"$KEEP_DAYS" -delete

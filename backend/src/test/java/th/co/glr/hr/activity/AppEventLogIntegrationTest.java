@@ -49,10 +49,15 @@ class AppEventLogIntegrationTest {
         String message = "app-event-test " + UUID.randomUUID();
         long deadline = System.nanoTime() + 10_000_000_000L;
         do {
-            LoggerFactory.getLogger(getClass()).error(message);
+            LoggerFactory.getLogger(getClass()).error("{}", message, new IllegalStateException("not stored in the frames"));
             Thread.sleep(100);
         } while (count(message) == 0 && System.nanoTime() < deadline);
         assertThat(count(message)).isPositive();
+        assertThat(jdbc.queryForMap(
+            "SELECT message_pattern, stack_frames FROM hr.app_event WHERE message = ? LIMIT 1", message))
+            .containsEntry("message_pattern", "{}")
+            .extractingByKey("stack_frames").asString()
+            .startsWith(getClass().getName()).doesNotContain("not stored in the frames");
     }
 
     @Test

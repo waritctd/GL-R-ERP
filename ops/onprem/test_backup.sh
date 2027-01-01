@@ -24,7 +24,7 @@ run_backup() { # $1=BACKUP_DIR, rest = extra env assignments
   # The fake verify only succeeds if it actually receives the dump on stdin.
   env BACKUP_DIR="$dir" REQUIRE_MOUNT=0 KEEP_DAYS=30 \
     DUMP_CMD="echo fake-dump-bytes" VERIFY_CMD="grep -q fake-dump-bytes" \
-    UPLOADS_CMD="tar czf - -C '$src' ." "$@" bash "$script" >/dev/null 2>&1
+    UPLOADS_CMD="tar czf - -C '$src' ." BACKUP_OK_CMD="touch '$dir.reported'" "$@" bash "$script" >/dev/null 2>&1
 }
 
 # Seeds one old and one recent file of each kind backup.sh manages, plus look-alikes it must keep.
@@ -69,7 +69,7 @@ fails_cleanly() {
   seed_old "$d"
   ! run_backup "$d" "$@" && [ -e "$d/glr-old.dump" ] && [ -e "$d/glr-uploads-old.tgz" ] \
     && [ "$(count "$d" 'glr-uploads-*.tgz')" = 1 ] && [ -z "$(find "$d" -name '.*.partial')" ] \
-    && [ "$(count "$d" 'glr-*.dump')" = "$want_dumps" ]
+    && [ "$(count "$d" 'glr-*.dump')" = "$want_dumps" ] && [ ! -e "$d.reported" ]
 }
 
 name="failing dump: non-zero, nothing written, nothing pruned"
@@ -85,6 +85,15 @@ name="failing uploads archive: non-zero, no tgz, nothing pruned (verified dump k
 check fails_cleanly 2 UPLOADS_CMD=false
 name="unreadable uploads archive: non-zero, no tgz, nothing pruned (verified dump kept)"
 check fails_cleanly 2 UPLOADS_CMD="echo not-a-tarball"
+
+if command -v timeout >/dev/null; then
+  name="a full backup is reported to AWS"
+  case_reported() { local d; d="$(new_dir)"; run_backup "$d" && [ -e "$d.reported" ]; }
+  check case_reported
+fi
+name="a failing AWS report does not fail the backup"
+case_report_fails() { local d; d="$(new_dir)"; run_backup "$d" BACKUP_OK_CMD=false && [ "$(entries "$d")" = 2 ]; }
+check case_report_fails
 
 name="missing BACKUP_DIR: non-zero, dir not created"
 case_missing() { local d; d="$(new_dir)"; rmdir "$d"; ! run_backup "$d" && [ ! -e "$d" ]; }

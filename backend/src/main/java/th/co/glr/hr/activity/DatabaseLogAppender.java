@@ -19,6 +19,11 @@ public class DatabaseLogAppender extends AppenderBase<ILoggingEvent> {
     /** Message and exception text are truncated: this is an audit trail, not a log store. */
     private static final int MAX_MESSAGE = 4_000;
     private static final int MAX_EXCEPTION_MESSAGE = 1_000;
+    private static final int MAX_PATTERN = 1_000;
+    private static final int MAX_FRAMES_PER_EXCEPTION = 30;
+    private static final int MAX_STACK_FRAMES = 6_000;
+
+    private static final String OUR_CODE = "th.co.glr.";
 
     private final AppEventBuffer buffer;
 
@@ -61,7 +66,9 @@ public class DatabaseLogAppender extends AppenderBase<ILoggingEvent> {
             firstFrameOf(thrown),
             correlationIdOf(event),
             event.getThreadName(),
-            null);
+            null,
+            patternOf(event),
+            framesOf(thrown));
     }
 
     /** The correlation id, or null if it cannot be read. Guarded separately rather than folded into the caller's
@@ -88,6 +95,32 @@ public class DatabaseLogAppender extends AppenderBase<ILoggingEvent> {
             return null;
         }
         return truncate(frames[0].getStackTraceElement().toString(), 500);
+    }
+
+    /** The template with its {} still empty, or null when the log call is not in our own code. Spring and Tomcat build
+     * the whole text before they log it, exception message included, and it arrives here looking like a template. The
+     * logger name cannot tell them apart: a Spring base class logs under the name of our subclass. */
+    private static String patternOf(ILoggingEvent event) {
+        StackTraceElement[] caller = event.getCallerData();
+        boolean ours = caller != null && caller.length > 0 && caller[0].getClassName().startsWith(OUR_CODE);
+        return ours ? truncate(event.getMessage(), MAX_PATTERN) : null;
+    }
+
+    /** Frames of the exception and of each cause, with class names but never an exception message. A cause leaves out
+     * the frames it shares with the exception around it, so the root cause still fits under the cap. */
+    static String framesOf(IThrowableProxy thrown) {
+        StringBuilder text = new StringBuilder();
+        for (IThrowableProxy each = thrown; each != null && text.length() < MAX_STACK_FRAMES; each = each.getCause()) {
+            if (each != thrown) {
+                text.append("Caused by: ").append(each.getClassName()).append('\n');
+            }
+            StackTraceElementProxy[] frames = each.getStackTraceElementProxyArray();
+            int own = frames == null ? 0 : frames.length - each.getCommonFrames();
+            for (int i = 0; i < Math.min(own, MAX_FRAMES_PER_EXCEPTION); i++) {
+                text.append(frames[i].getStackTraceElement()).append('\n');
+            }
+        }
+        return text.isEmpty() ? null : truncate(text.toString().stripTrailing(), MAX_STACK_FRAMES);
     }
 
     private static String truncate(String value, int max) {
