@@ -313,7 +313,9 @@ you saved is the right one.
 ## Error alerts (AWS)
 
 `ship-events.sh` runs every minute. It sends new WARN and ERROR rows of `hr.app_event` to CloudWatch Logs,
-where an alarm emails the owner about errors, then sends a `Heartbeat`. `backup.sh` sends `BackupOk`.
+where an alarm emails the owner about errors, then sends a `Heartbeat`. `backup.sh` sends `BackupOk`. The same
+script reports the server's memory and disk, and a function in AWS checks the portal from outside: see
+[Server health and the uptime check](#server-health-and-the-uptime-check).
 
 - **Sent:** time, level, logger or job name, the log template with its `{}` still empty, exception class names,
   stack frames, the request's correlation id, a job's duration, and the image tag.
@@ -345,8 +347,55 @@ server's host name. The tests are `bash test_ship_events.sh`.
   cannot be read or the events cannot be sent: `glr-prod-server-silent` means "look at the log above", not always
   "the server is off".
 - A heartbeat does not prove that the backend answers. It proves the server, the database and the internet line work.
+  The [uptime check](#server-health-and-the-uptime-check) proves the rest.
 - The script uses the `aws` program if it is installed, otherwise `curl`. The server has little memory and `curl` is
   enough, so there is nothing to install.
+
+### Server health and the uptime check
+
+Each alarm below emails the owner when it starts and again when it is over.
+
+| Alarm | Means | Look at |
+|---|---|---|
+| `glr-prod-memory-low` | Under 150 MB of memory to spare for 15 minutes | `free -m`, `docker stats --no-stream` |
+| `glr-prod-disk-filling` | The disk is 85% full or more | `df -h /`, `docker image ls`, `~/glr-backup-local/` |
+| `glr-prod-container-down` | A service of the stack has not been running for 10 minutes | `docker compose ps -a`, then that service's log |
+| `glr-prod-health-unread` | The server could not read one of these numbers for 15 minutes, so its alarm cannot go off | `tail ~/glr-ship-events.log` names the number |
+| `glr-prod-site-unreachable` | Nobody outside the office could reach the portal for 10 minutes | The log of the function, below |
+
+**Server health.** Before anything else, `ship-events.sh` sends these numbers each minute: `MemAvailableMb`,
+`SwapUsedMb` (a chart only, no alarm), `DiskUsedPct`, `ContainersDown` and `HealthUnread`. A number it cannot read
+is left out, counted in `HealthUnread` and named in `~/glr-ship-events.log`; that never stops the events or the
+heartbeat. These alarms stay quiet while nothing at all arrives, because `glr-prod-server-silent` already covers a
+server that sends nothing.
+
+- `ContainersDown` counts the services in `docker-compose.yml` that are not running, so a service whose container
+  was removed counts too.
+- A restart for a release takes about a minute, so it does not set off `glr-prod-container-down`.
+- A service that keeps restarting reads as running between two attempts, so this alarm can miss it. The portal is
+  down meanwhile, so `glr-prod-site-unreachable` reports it.
+- The 150 MB and 85% limits were set on 2 Jan 2027 from a quiet night (about 680 MB to spare, disk 71% full).
+  Change them on the alarm in CloudWatch after looking at the charts of a working week.
+
+**Uptime check.** The AWS Lambda function `glr-prod-uptime-check` calls `https://glr-hub.com/api/auth/me` once a
+minute, as a browser would, and reports `SiteUp`. It counts as up only when the backend itself answers (401 with an
+`X-Correlation-Id` header), so it covers Vercel, Cloudflare, the tunnel, nginx and the backend together. After a
+failure it also asks `api.glr-hub.com` and writes one line to its log group, `/aws/lambda/glr-prod-uptime-check`
+(kept 7 days):
+
+```
+DOWN: the website answered 503, then 503; the API address answered 401
+```
+
+Here the API address still answers, so the fault is in Vercel or its `/api` rewrite, not on the server.
+
+- The alarm also goes off when the function itself stops reporting.
+- Each call leaves one anonymous session in `hr.spring_session`, gone after 30 minutes, and counts as one
+  `(unmatched)` request a minute in the [speed report](#speed-report).
+- The source is [`ops/aws/uptime-check/handler.py`](../aws/uptime-check/handler.py). To change it: AWS console →
+  Lambda → `glr-prod-uptime-check` → paste the file into the editor → Deploy. Its addresses are in the function's
+  environment variables, and its time limit is 60 seconds (the file says why). The schedule is the EventBridge rule
+  `glr-prod-uptime-every-minute`.
 
 ## Restoring from a backup
 
