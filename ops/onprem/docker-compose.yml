@@ -13,17 +13,30 @@ services:
     image: postgres:17
     restart: unless-stopped
     shm_size: 256mb
-    # Counts how long each query takes, for speed-report.sh. Changing this line recreates the database container.
+    # The image starts as root; the new volume for WAL files is made for root, so hand it to postgres first.
+    # ";" not "&&": a failed chown must never keep the database from starting.
+    entrypoint: ["sh", "-c", "chown postgres:postgres /wal-archive; exec docker-entrypoint.sh \"$$@\"", "--"]
+    # pg_stat_statements counts how long each query takes, for speed-report.sh. The archive settings are for
+    # point-in-time recovery (README.md): each finished WAL file is copied to /wal-archive, where ship-wal.sh takes
+    # it to S3. archive_timeout finishes a file at least every 10 minutes, so that is the most work a lost server
+    # can lose. wal_recycle=off makes every new file start as zeros, which is what lets a nearly empty one shrink
+    # to almost nothing when ship-wal.sh compresses it. Changing any of this recreates the database container.
     command: >-
       postgres -c shared_preload_libraries=pg_stat_statements
       -c pg_stat_statements.max=10000
       -c pg_stat_statements.track_utility=off
+      -c archive_mode=on
+      -c archive_timeout=600
+      -c wal_recycle=off
+      -c wal_compression=on
+      -c "archive_command=cp %p /wal-archive/%f.tmp && sync /wal-archive/%f.tmp && mv -f /wal-archive/%f.tmp /wal-archive/%f"
     environment:
       POSTGRES_DB: hris
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD in .env}
     volumes:
       - pgdata:/var/lib/postgresql/data
+      - walarchive:/wal-archive
     healthcheck:
       # Over TCP: on a fresh volume the entrypoint's temporary init server answers on the unix
       # socket before it has created hris, so a socket check passes too early.
@@ -94,4 +107,5 @@ services:
 
 volumes:
   pgdata:
+  walarchive:
   uploads:
