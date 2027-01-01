@@ -125,7 +125,7 @@ test.describe('commission invoice approval journey (real stack)', () => {
       ceo: await apiSessionFor('ceo'),
       account: await apiSessionFor('account'),
       sales_manager: await apiSessionFor('sales_manager'),
-      warehouse: await apiSessionFor('warehouse'),
+      warehouseManager: await apiSessionFor('warehouseManager'),
     };
     deal = await buildClosedPaidDeal(sessions);
   });

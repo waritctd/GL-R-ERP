@@ -34,7 +34,9 @@ import {
 import { downloadBlob } from '../../utils/download.js';
 import { activePricingRequestsSummary } from '../pricingRequests/pricingRequestMeta.js';
 import { PricingRequestPanel } from '../pricingRequests/PricingRequestPanel.jsx';
+import { CANCEL_REASON_LABEL } from './stageMeta.js';
 import { CancelDealModal } from './CancelDealModal.jsx';
+import { ReopenCancelledModal } from './ReopenCancelledModal.jsx';
 import { hasActivitySince, isReadyToAdvance, lastStageChangeAt, STAGE_ADVANCE_GATE_HINT, STAGE_ADVANCE_GATE_MESSAGE } from './dealTrackingMeta.js';
 import { DealAttachmentsPanel } from './DealAttachmentsPanel.jsx';
 import { createDepositNoticeDraft, depositNoticesQueryOptions, pickDepositNotice } from '../deposits/createDepositNoticeDraft.js';
@@ -1546,6 +1548,8 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
   const canResumeDeal = isPaused && hasAction('RESUME');
   const canDormantPausedDeal = summary.lifecycle === 'ON_HOLD' && hasAction('MARK_DORMANT');
   const canReopenDeal = lost && hasAction('REOPEN');
+  // A cancelled job (drawing UC1): the server lists REOPEN_CANCELLED to whoever may cancel it.
+  const canUndoCancel = summary.lifecycle === 'CANCELLED' && hasAction('REOPEN_CANCELLED');
 
   // The ขั้นต่อไป card (nextStep.js names the step) and its ONE button: the action this page already resolved for
   // this viewer (stickyPrimaryAction, unchanged), else the paused / lost deal's ดำเนินการต่อ / เปิดงานอีกครั้ง, else —
@@ -1582,6 +1586,13 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
     cardAction = (
       <Button type="button" variant="primary" data-testid="ticket-primary-action" data-action="reopen" disabled={actionLoading}
         onClick={() => dealStagePanelRef.current?.reopen()}>
+        เปิดงานอีกครั้ง
+      </Button>
+    );
+  } else if (!cardAction && canUndoCancel) {
+    cardAction = (
+      <Button type="button" variant="primary" data-testid="ticket-primary-action" data-action="reopen-cancelled"
+        className="mobile:w-full mobile:justify-center" disabled={actionLoading} onClick={() => setConfirm({ kind: 'undoCancel' })}>
         เปิดงานอีกครั้ง
       </Button>
     );
@@ -1640,12 +1651,18 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
   const leftAt = leftAtStage
     ? `ขั้นเดิม ${leftAtStage.no}. ${dealStageLabel(summary.salesStage, summary.entryChannel).label}`
     : null;
+  const cancelEvent = summary.lifecycle === 'CANCELLED' ? events.findLast((e) => e.kind === 'CANCELLED') : null;
   const cardFacts = lost
     ? [
       // Always both lines, "-" when unrecorded, as the old lost banner did (fix round 2).
       `เหตุผล: ${dealLostReasonLabel(summary.lostReason).label}`,
       `ปิดเมื่อ ${formatThaiDate(summary.lostAt)}`,
       leftAt,
+    ].filter(Boolean)
+    : cancelEvent ? [
+      `ยกเลิกโดย ${cancelEvent.actorName}`,
+      formatThaiDate(cancelEvent.createdAt),
+      CANCEL_REASON_LABEL[summary.cancelReason],
     ].filter(Boolean)
     : isPaused ? [leftAt].filter(Boolean) : [];
   // The ONE "ถัดไป" line (fix round 1, L3): DealStagePanel's own computation, shown in the card rather than in a second
@@ -2469,6 +2486,19 @@ export function TicketDetailPage({ user, ticketId, onBack, showToast }) {
           onClose={() => setConfirm(null)}
           onSubmit={async (payload) => {
             await doAction(() => api.tickets.cancel(ticketId, payload), 'ยกเลิกงานแล้ว');
+            setConfirm(null);
+          }}
+        />
+      )}
+
+      {confirm?.kind === 'undoCancel' && (
+        <ReopenCancelledModal
+          ticketId={ticketId}
+          entryChannel={summary.entryChannel}
+          submitting={actionLoading}
+          onClose={() => setConfirm(null)}
+          onSubmit={async (payload) => {
+            await doAction(() => api.tickets.undoCancel(ticketId, payload), 'เปิดงานอีกครั้งแล้ว');
             setConfirm(null);
           }}
         />

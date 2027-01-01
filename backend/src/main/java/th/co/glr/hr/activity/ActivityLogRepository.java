@@ -70,16 +70,28 @@ public class ActivityLogRepository {
                 .addValue("firstFrame", event.firstFrame())
                 .addValue("correlationId", event.correlationId())
                 .addValue("thread", event.thread())
-                .addValue("durationMs", event.durationMs()))
+                .addValue("durationMs", event.durationMs())
+                .addValue("messagePattern", event.messagePattern())
+                .addValue("stackFrames", event.stackFrames()))
             .toArray(MapSqlParameterSource[]::new);
         jdbc.batchUpdate("""
             INSERT INTO hr.app_event
                 (at, kind, level, logger, message, exception_type, exception_message,
-                 first_frame, correlation_id, thread, duration_ms)
+                 first_frame, correlation_id, thread, duration_ms, message_pattern, stack_frames)
             VALUES
                 (:at, :kind, :level, :logger, :message, :exceptionType, :exceptionMessage,
-                 :firstFrame, :correlationId, :thread, :durationMs)
+                 :firstFrame, :correlationId, :thread, :durationMs, :messagePattern, :stackFrames)
             """, batch);
+    }
+
+    /** Deletes events older than {@code keepDays}, then everything but the newest {@code keepRows}: the age alone would
+     * not stop a failure that repeats all day. */
+    public int deleteOldAppEvents(int keepDays, int keepRows) {
+        return jdbc.update("""
+            DELETE FROM hr.app_event
+             WHERE at < now() - make_interval(days => :days)
+                OR id <= (SELECT id FROM hr.app_event ORDER BY id DESC OFFSET :rows LIMIT 1)
+            """, Map.of("days", keepDays, "rows", keepRows));
     }
 
     /** WARN/ERROR events and job runs, newest first, optionally narrowed to one kind. Selects first_frame but never

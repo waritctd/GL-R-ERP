@@ -212,7 +212,7 @@ describe('the ขั้นต่อไป card', () => {
     await pageReady();
     await settle();
     const card = screen.getByTestId('next-step-card');
-    expect(within(card).getByTestId('next-step-title').textContent).toBe('ยกเลิกงานแล้ว');
+    expect(within(card).getByTestId('next-step-title').textContent).toBe('งานนี้ถูกยกเลิก');
     expect(screen.queryByTestId('ticket-primary-action')).toBeNull();
   });
 });

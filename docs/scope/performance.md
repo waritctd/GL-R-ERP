@@ -25,7 +25,7 @@ Request times are recorded today, but nobody can see them per endpoint, and slow
   - [x] 10 times database and screen timing, first for the งาน list, then every screen (AC-8, AC-9, AC-10, AC-11)
   - [x] Before numbers written down for every screen (AC-12)
 - [ ] Verify it: `/check verify speed measurements and a 10 times test database`
-- [ ] Test it: `/test speed measurements and a 10 times test database`
+- [x] Test it: `/test speed measurements and a 10 times test database`
 
 ### 45. Lighter first open
 The built site files never change once released, yet browsers are told to check every one of them again on each visit. The production build also carries made up demo data that only mock mode needs.

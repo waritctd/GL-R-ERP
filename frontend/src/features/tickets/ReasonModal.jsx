@@ -9,7 +9,7 @@ import { FieldLabel, PickChips, WarnNote } from './dealDialogParts.jsx';
  * comes from the caller; `reasons` is `[{ code, label, tag? }]`, where `tag` is a display code such as "F2".
  */
 export function ReasonModal({
-  title, subtitle, closeLabel, submitLabel, ariaLabel, reasons, notePlaceholder, warning, onClose, onSubmit, submitting,
+  title, subtitle, closeLabel, submitLabel, ariaLabel, reasons, notePlaceholder, warning, hint, onClose, onSubmit, submitting,
 }) {
   const [reason, setReason] = useState(null);
   const [note, setNote] = useState('');
@@ -53,6 +53,7 @@ export function ReasonModal({
           />
         </div>
         {warning ? <WarnNote>{warning}</WarnNote> : null}
+        {hint ? <p role="note" className="m-0 rounded-lg bg-surface-muted px-3 py-2.5 text-sm leading-relaxed">{hint}</p> : null}
       </div>
     </Modal>
   );

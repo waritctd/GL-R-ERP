@@ -493,6 +493,9 @@ export const api = {
     updateStage: (id, payload) => apiRequest(API_ROUTES.tickets.action(id, 'stage'), { method: 'POST', body: payload }),
     markLost: (id, payload) => apiRequest(API_ROUTES.tickets.action(id, 'lost'), { method: 'POST', body: payload }),
     reopen: (id, payload = {}) => apiRequest(API_ROUTES.tickets.action(id, 'reopen'), { method: 'POST', body: payload }),
+    // Take a cancel back (drawing UC1): what would come back, then do it.
+    cancelUndoPreview: (id) => apiRequest(API_ROUTES.tickets.action(id, 'cancel-undo')),
+    undoCancel: (id, payload) => apiRequest(API_ROUTES.tickets.action(id, 'cancel-undo'), { method: 'POST', body: payload }),
     hold: (id, payload = {}) => apiRequest(API_ROUTES.tickets.action(id, 'hold'), { method: 'POST', body: payload }),
     dormant: (id, payload = {}) => apiRequest(API_ROUTES.tickets.action(id, 'dormant'), { method: 'POST', body: payload }),
     resume: (id, payload = {}) => apiRequest(API_ROUTES.tickets.action(id, 'resume'), { method: 'POST', body: payload }),

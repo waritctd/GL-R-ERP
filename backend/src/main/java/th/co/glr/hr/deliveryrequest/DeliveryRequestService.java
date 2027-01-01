@@ -2627,6 +2627,8 @@ public class DeliveryRequestService {
                     case "REMAINING_INVOICE" -> remainingInvoices.getPdf(d.id(), actor);
                     default -> importRequests.renderStored(d.id(), actor);
                 };
+            } catch (th.co.glr.hr.common.LibreOfficePdfConverter.TryAgainException ex) {
+                throw ex;
             } catch (ApiException ex) {
                 if (ex.getStatus().is4xxClientError()) {
                     throw ex;

@@ -136,6 +136,7 @@ export const queryKeys = {
   // empty/undefined id is left alone (NaN) rather than defaulted, like every other id-keyed
   // entry below that has no "no id yet" caller.
   ticketDetail: (id) => queryKeysTicketDetail(id),
+  ticketCancelUndo: (id) => [...queryKeysTicketDetail(id), 'cancelUndo'],
   paymentReversal: (id, receiptId) => ['finance', 'deal', Number(id), 'reversal', receiptId],
   // The project's orders (root + add-ons) for the order box / switcher; under 'tickets' so a stage or money change refreshes it.
   // A deal's delivery rounds; under 'tickets' so any deal refresh reloads it.

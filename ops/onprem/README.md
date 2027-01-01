@@ -17,7 +17,7 @@ browser ──> https://glr-hub.com (Vercel: the website)
 | Server | Hyper-V VM `GLR-ERP-PROD` on the Windows host, Ubuntu 24.04 | User `glradmin`, repo at `~/glr`, stack in `~/glr/ops/onprem` (compose project `onprem`) |
 | Containers | `db` Postgres 17 (database `hris`), `backend` (`ghcr.io/waritctd/glr-hr-backend:$GLR_IMAGE_TAG`), `web` nginx, `tunnel` cloudflared | `web` answers `/api/` only; every other path is a 404 |
 | Settings | `~/glr/ops/onprem/.env` on the VM | Never in git. Template: `.env.example` |
-| Backups | Nightly 02:30 (Bangkok) to a share on the Windows host, mounted at `/mnt/glr-backup` | Database dump + uploaded files, 30 days kept |
+| Backups | Nightly 02:30 (Bangkok) to a share on the Windows host, mounted at `/mnt/glr-backup`, and encrypted to AWS S3 | Database dump + uploaded files, 30 days kept |
 | Old address | `glr-portal.com` | Redirects (307) to `glr-hub.com`, from both `vercel.json` files |
 | Old hosting | Render service `gl-r-erp` **suspended**, Supabase project kept as-is | Rollback only. Never un-suspend Render while the server is live: both would run jobs and send emails. |
 
@@ -126,12 +126,35 @@ to confirm the Thai fonts.
 
 ### 6. Clean up
 
+Do this after every release, once the new version is live and checked. An image built on the server
+leaves unnamed build steps behind, and they fill the disk.
+
+First confirm the new image is saved in the registry. An answer of `manifest unknown` means it is
+not, so push it (step 3) before you go on:
+
+```bash
+docker manifest inspect ghcr.io/waritctd/glr-hr-backend:v2.3.0 > /dev/null && echo saved
+```
+
+Then clear the unnamed leftovers. Make sure no image build is running on the server. Never add `-a`:
+that also deletes the previous image you need for a rollback.
+
+```bash
+df -h /
+docker image prune                                            # asks first; unnamed, unused images only
+df -h /
+```
+
 Keep the previous image for a quick rollback; remove older ones after a week:
 
 ```bash
 docker image ls ghcr.io/waritctd/glr-hr-backend
+docker ps -a --format '{{.Image}}  {{.Names}}'                # keep every image listed here
 docker image rm ghcr.io/waritctd/glr-hr-backend:<old-tag>
 ```
+
+Before you remove an old tag, run the same `docker manifest inspect` check on it. If the registry
+does not have it, the server holds the only copy, so keep it.
 
 `GLR_IMAGE_TAG` in the server's `.env` is the record of what runs. `render.yaml` is no longer used
 for production.
@@ -233,14 +256,39 @@ Installed on 14 Nov 2026 in `glradmin`'s crontab (`crontab -l`):
 30 2 * * * flock -n /tmp/glr-backup.lock timeout 2h /home/glradmin/glr/ops/onprem/backup.sh >> /home/glradmin/glr-backup.log 2>&1
 ```
 
-Each run writes `glr-YYYYmmdd-HHMMSS.dump` (the database, checked with `pg_restore -l`) and
+Each run makes `glr-YYYYmmdd-HHMMSS.dump` (the database, checked with `pg_restore -l`) and
 `glr-uploads-YYYYmmdd-HHMMSS.tgz` (files stored on disk: commission, deposit, factory-quote and
-special-money attachments) to `/mnt/glr-backup`. Only when both succeed does it delete files older
-than 30 days. It refuses to run if the share is not mounted, so dumps never fill the VM's own disk.
+special-money attachments), once for each of two places. Each place is tried even when the other fails:
 
-**Nothing alerts on a failed run.** Check `tail ~/glr-backup.log` and `ls -lt /mnt/glr-backup | head`
-weekly and after any change. Run one by hand any time with `./backup.sh`; its tests are
+- **The share**, `/mnt/glr-backup`. Only when both files are saved there does it delete files older than
+  30 days. It writes nothing there if the share is not mounted, so dumps never fill the VM's own disk.
+- **AWS S3**, when `GLR_AWS_BACKUP_BUCKET` is set in `.env`. The share is on the same machine as the
+  server; this copy is not. Each file is made in `~/.glr-backup-staging`, encrypted with
+  `GLR_BACKUP_PASSPHRASE` (gpg, AES256), uploaded as `YYYY/MM/<name>.gpg` and deleted from the VM. It needs
+  5 GB free on the VM's disk. The server's AWS key can only add files, so a rule on the bucket deletes
+  them after 30 days.
+
+⚠ **Without the passphrase nobody can open the S3 copies.** If the server is lost, its `.env` is lost with it,
+so the owner keeps the passphrase somewhere else too, such as a password manager. After changing it, keep
+the old one for 30 days: the older copies still need it.
+
+**To turn on the S3 copy:** the two AWS keys and the region must be in `.env` (see
+[Error alerts (AWS)](#error-alerts-aws)). Make a passphrase with `openssl rand -hex 32`, save it outside the
+server, put it and the bucket name in `.env`, and run `./backup.sh`. Update the server's stack files first
+(see [Updating the stack files from git](#updating-the-stack-files-from-git)): only the `docker-compose.yml` from
+this version keeps the passphrase away from the backend container. One file may be at most 5 GB; past that the
+upload refuses and the script needs a multipart upload.
+
+**A missed backup sends an email**, once [Error alerts (AWS)](#error-alerts-aws) is set up: a run where
+every place got both files reports `BackupOk`, and the alarm `glr-prod-backup-missed` notices when that does
+not arrive. The log has one line for each place that failed. Until the alarm is set up nothing alerts, so check
+`tail ~/glr-backup.log` and `ls -lt /mnt/glr-backup | head` weekly. The alarm does not open the files, so keep
+doing the monthly restore test below. Run a backup by hand any time with `./backup.sh`; its tests are
 `bash test_backup.sh`.
+
+**If the share stays down for more than a day or two**, switch it off: put `env BACKUP_DIR=` before the path of
+`backup.sh` in the cron line. Otherwise no run counts as good, the alarm stays on, and CloudWatch sends no second
+email if the S3 copy then fails too. Remove it when the share is back.
 
 The share is a folder on the Windows host, shared to a dedicated local Windows user. The mount
 lives in `/etc/fstab`, with the credentials in `/root/.smb-glr-backup` (root-only):
@@ -258,6 +306,47 @@ docker compose exec -T db pg_restore -U postgres -d restore_test --no-owner --no
 docker compose exec -T db psql -U postgres -d restore_test -At < counts.sql | head
 docker compose exec -T db dropdb -U postgres restore_test
 ```
+
+Do it with an S3 copy now and then ([how to get one](#from-the-s3-copy)). That also proves the passphrase
+you saved is the right one.
+
+## Error alerts (AWS)
+
+`ship-events.sh` runs every minute. It sends new WARN and ERROR rows of `hr.app_event` to CloudWatch Logs,
+where an alarm emails the owner about errors, then sends a `Heartbeat`. `backup.sh` sends `BackupOk`.
+
+- **Sent:** time, level, logger or job name, the log template with its `{}` still empty, exception class names,
+  stack frames, the request's correlation id, a job's duration, and the image tag.
+- **Never sent:** the finished log message, the exception message and the thread name. They can hold a name, a salary
+  or an ID number. Read them on the server or on the activity log page; the event's `id` is the row in
+  `hr.app_event`.
+- An event from a library (Spring, Tomcat) has no template, because libraries often put the values in the text first.
+
+**Setting it up.** The backend must already run a version that has `hr.app_event.message_pattern` (migration V318).
+
+1. Fill in the five `GLR_AWS_*` lines in `.env` (see `.env.example`, and type the secret with `read -rs` as in
+   [Changing settings](#changing-settings)). The backend does not use them, so it needs no restart. While the keys are
+   blank the script does nothing.
+2. Run `./ship-events.sh` once. No output means it worked: the first run only notes where to start, never sends old
+   rows, and sends the first heartbeat.
+3. Add the cron line (`crontab -e`):
+   ```
+   * * * * * flock -n /tmp/glr-ship-events.lock timeout 5m /home/glradmin/glr/ops/onprem/ship-events.sh >> /home/glradmin/glr-ship-events.log 2>&1
+   ```
+4. The alarms `glr-prod-server-silent` and `glr-prod-backup-missed` were made with their actions off, so they would
+   not send email before there was any data. In CloudWatch, turn on the actions of the first after the first `Heartbeat`
+   arrives, and of the second after the first `BackupOk` (the next nightly backup, or `./backup.sh`).
+
+**Checking it.** `tail ~/glr-ship-events.log` has a line for each batch sent and each failure, and nothing for a quiet
+minute. `~/.glr-ship-events/cursor` holds the id of the last event sent. In CloudWatch, the log stream has this
+server's host name. The tests are `bash test_ship_events.sh`.
+
+- Events that could not be sent wait for the next run. The heartbeat is sent last, so it also stops when the database
+  cannot be read or the events cannot be sent: `glr-prod-server-silent` means "look at the log above", not always
+  "the server is off".
+- A heartbeat does not prove that the backend answers. It proves the server, the database and the internet line work.
+- The script uses the `aws` program if it is installed, otherwise `curl`. The server has little memory and `curl` is
+  enough, so there is nothing to install.
 
 ## Restoring from a backup
 
@@ -277,6 +366,21 @@ docker compose start backend
 
 `--single-transaction` means any error leaves the database empty rather than half-restored. A
 `schema … already exists` error means you restored into a database that was not empty.
+
+### From the S3 copy
+
+The server's own key cannot read the bucket, so download both files on your PC: AWS console → S3 → the
+backup bucket → `YYYY/MM/` → `glr-<timestamp>.dump.gpg` and `glr-uploads-<timestamp>.tgz.gpg`. Then:
+
+```bash
+ssh glradmin@glr-erp-prod 'mkdir -p -m 700 ~/restore'                     # on your PC
+scp glr-*.gpg glradmin@glr-erp-prod:restore/                              # on your PC
+cd ~/restore                                                              # from here on, on the server
+for g in *.gpg; do gpg --pinentry-mode loopback --output "${g%.gpg}" --decrypt "$g"; done   # asks for the passphrase
+```
+
+Follow the steps above with `/home/glradmin/restore` in place of `/mnt/glr-backup`. Afterwards
+`rm -r ~/restore` and delete the downloads: the decrypted files hold payroll and ID numbers.
 
 ## Speed report
 
@@ -346,7 +450,8 @@ The import scripts in `agents/attendance/` still default to the Render address; 
 3. `cp ops/onprem/.env.example ops/onprem/.env && chmod 600 ops/onprem/.env` and fill it in.
    `GLR_IMAGE_TAG`, `DB_PASSWORD` and `TUNNEL_TOKEN` are required.
 4. Get the image onto the server (see [step 3](#3-get-the-image-onto-the-server) above).
-5. Mount the backup share and install the cron line (see [Backups](#backups)).
+5. Mount the backup share and install the two cron lines (see [Backups](#backups) and
+   [Error alerts (AWS)](#error-alerts-aws)).
 6. `docker compose up -d --wait db`, restore the latest backup (see
    [Restoring from a backup](#restoring-from-a-backup)), then `docker compose up -d`.
 

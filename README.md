@@ -44,7 +44,7 @@ default (`hris`, user `postgres`, password `postgres`, port 5432):
 docker compose up -d db
 ```
 
-**2. Start the backend with the `demo` profile.** The profile adds `db/migration-demo`, which
+**2. Start the backend with the `demo` profile.** The profile adds `db/migration-demo` and `db/migration-demo-only`, which
 seeds one login per role plus sample employees, customers and deals. Flyway creates the whole
 schema on first boot.
 
@@ -87,6 +87,9 @@ from production builds. The accounts are `demo.<key>@demo.invalid`, all with pas
 | คลังสินค้า | `demo.warehouse@demo.invalid` | delivery |
 | QC | `demo.qc@demo.invalid` | quality checks |
 | CEO | `demo.ceo@demo.invalid` | price approval, pricing settings, dashboards |
+| (no button) | `demo.salessupport@demo.invalid` | Sales Support: all sales documents, tax invoices, billing notes |
+| (no button) | `demo.warehousemanager@demo.invalid` | warehouse manager: trips, recording deliveries |
+| (no button) | `demo.taxissuer@demo.invalid` | tax invoice issuer only (also records money) |
 
 To switch persona, log out and click another button. Restarting the backend also logs you out.
 

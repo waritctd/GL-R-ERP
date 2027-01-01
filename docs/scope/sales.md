@@ -43,7 +43,7 @@ Three calls are still open and belong in the spec: keep or drop the side preview
 
 ## Slice 3: Weekly report replacement
 
-### 35. Weekly report replacement · in-progress
+### 35. Weekly report replacement · done
 The portal writes the weekly sales report that reps now write by hand, so keeping deals current in the portal is all a rep has to do. Deal lists by date range and the receipts import already exist (features 21 and 32). Spec: [0003](../specs/0003-weekly-report-and-today.md)
 **Done when:** each rep's weekly report is produced from portal data with an expected payment date per deal, late dates are shown as slips and not as errors, the received amount matches the accounting receipts (every order counts, Ploy 2026-11-26), and managers and the CEO have a team view of every rep's report and of slipped payments. No quiet-job measure (Ploy, 2026-11-26).
 - [x] Design it (spec): `/architect weekly report replacement`
@@ -53,7 +53,7 @@ The portal writes the weekly sales report that reps now write by hand, so keepin
   - [x] Rep งานวันนี้ redesign
   - [x] Manager งานวันนี้ redesign
 - [x] Verify it: real-app walk on a demo database, rep and manager, desktop and phone (2026-11-26)
-- [ ] Test it: `/test weekly report replacement`
+- [x] Test it: `/test weekly report replacement`
 
 ## Slice 4: Import corrects factory lines
 
@@ -124,10 +124,12 @@ Asked by the owner on 2026-12-15, after the list shipped. The number in the เ�
 **Done when:** anyone who sees a row on การรับเงิน can open its source document with one tap, and a row with no file shows no dead link.
 Live in v2.56.0. No spec, built from boards SD21 and SD22. Code in `hr/salesdocuments`, `features/quotations` (`MoneyList.jsx`)
 
-### 41. Goods issue, loan and return documents (request #140) · needs a decision
+### 41. Goods issue, loan and return documents (request #140) · done
 Parked by the owner on 2026-12-15, to come after feature 40. The delivery mockup filters by four document types and only the tax invoice exists today. ใบจ่ายสินค้า, ใบยืมสินค้า and ใบคืนสินค้า are new: no table, no number and no screen. The owner reads the request as a document generator that lives in the delivery screen. Feature 40 leaves room for these types in its document type filter and designs nothing more for them.
 **Done when:** the warehouse can make each of the three documents from the delivery screen, see it as a row in ส่งของออก, filter by its type and open its file.
-- [ ] Design it (spec): `/architect goods issue, loan and return documents`
+- [x] Design it (spec): `/architect goods issue, loan and return documents`
+
+Only ใบจ่ายสินค้า was built here, by the owner's ruling of 2026-12-16. It is live since v2.60.0. Spec [0027](../specs/0027-goods-issue.md) · code in `hr/goodsissue`, `features/warehouse`. ใบยืมสินค้า and ใบรับคืนสินค้า moved to features 57 and 58 in [stock.md](stock.md), where they also move stock.
 
 Board SD05 keeps the first sketch for reference. Questions to answer when this is picked up: must a loan or a return belong to a job, do these documents move stock, and how does a return relate to the credit note?
 

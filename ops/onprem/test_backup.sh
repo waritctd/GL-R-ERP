@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Plain-bash tests for backup.sh. Run: bash ops/onprem/test_backup.sh
-# Fakes the dump, verify and uploads steps, so no Docker or Postgres is needed.
+# Fakes the dump, verify, uploads and S3 steps, so no Docker, Postgres or AWS is needed. The encryption is real (gpg).
 set -u
 here="$(cd "$(dirname "$0")" && pwd)"
 script="$here/backup.sh"
@@ -22,9 +22,10 @@ src="$(new_dir)"; echo attachment > "$src/a.pdf"
 run_backup() { # $1=BACKUP_DIR, rest = extra env assignments
   local dir="$1"; shift
   # The fake verify only succeeds if it actually receives the dump on stdin.
-  env BACKUP_DIR="$dir" REQUIRE_MOUNT=0 KEEP_DAYS=30 \
+  # No .env by default, so S3 is off.
+  env BACKUP_DIR="$dir" REQUIRE_MOUNT=0 KEEP_DAYS=30 ENV_FILE=/dev/null \
     DUMP_CMD="echo fake-dump-bytes" VERIFY_CMD="grep -q fake-dump-bytes" \
-    UPLOADS_CMD="tar czf - -C '$src' ." "$@" bash "$script" >/dev/null 2>&1
+    UPLOADS_CMD="tar czf - -C '$src' ." BACKUP_OK_CMD="touch '$dir.reported'" "$@" bash "$script" >/dev/null 2>&1
 }
 
 # Seeds one old and one recent file of each kind backup.sh manages, plus look-alikes it must keep.
@@ -69,7 +70,7 @@ fails_cleanly() {
   seed_old "$d"
   ! run_backup "$d" "$@" && [ -e "$d/glr-old.dump" ] && [ -e "$d/glr-uploads-old.tgz" ] \
     && [ "$(count "$d" 'glr-uploads-*.tgz')" = 1 ] && [ -z "$(find "$d" -name '.*.partial')" ] \
-    && [ "$(count "$d" 'glr-*.dump')" = "$want_dumps" ]
+    && [ "$(count "$d" 'glr-*.dump')" = "$want_dumps" ] && [ ! -e "$d.reported" ]
 }
 
 name="failing dump: non-zero, nothing written, nothing pruned"
@@ -86,6 +87,15 @@ check fails_cleanly 2 UPLOADS_CMD=false
 name="unreadable uploads archive: non-zero, no tgz, nothing pruned (verified dump kept)"
 check fails_cleanly 2 UPLOADS_CMD="echo not-a-tarball"
 
+if command -v timeout >/dev/null; then
+  name="a full backup is reported to AWS"
+  case_reported() { local d; d="$(new_dir)"; run_backup "$d" && [ -e "$d.reported" ]; }
+  check case_reported
+fi
+name="a failing AWS report does not fail the backup"
+case_report_fails() { local d; d="$(new_dir)"; run_backup "$d" BACKUP_OK_CMD=false && [ "$(entries "$d")" = 2 ]; }
+check case_report_fails
+
 name="missing BACKUP_DIR: non-zero, dir not created"
 case_missing() { local d; d="$(new_dir)"; rmdir "$d"; ! run_backup "$d" && [ ! -e "$d" ]; }
 check case_missing
@@ -98,6 +108,74 @@ if command -v mountpoint >/dev/null; then
   check case_unmounted
 else
   echo "SKIP: unmounted BACKUP_DIR refused by default (no mountpoint command here)"
+fi
+
+# S3. Each case has its own folder: share/, staging/, bucket/ (what the fake upload received) and .env.
+# The fake upload opens what it gets with the passphrase, so a file that is not encrypted never reaches bucket/.
+pass=test-only-passphrase-0123456789
+cat > "$root/fake-upload" <<'EOF'
+#!/usr/bin/env bash
+echo "$2" >> "$CASE/calls"
+[ -z "${FAIL_ON:-}" ] || ! [[ "$2" =~ $FAIL_ON ]] || exit 1
+mkdir -p "$CASE/bucket/$(dirname "$2")"
+echo "$PASS" | gpg --batch --quiet --pinentry-mode loopback --passphrase-fd 0 --decrypt "$1" > "$CASE/bucket/${2%.gpg}"
+EOF
+s3_case() {
+  c="$(new_dir)"; mkdir "$c/share" "$c/staging"; touch "$c/calls"
+  printf '%s\n' GLR_AWS_BACKUP_BUCKET=test-bucket "GLR_BACKUP_PASSPHRASE=$pass" > "$c/.env"
+}
+s3_backup() { # extra env assignments
+  run_backup "$c/share" ENV_FILE="$c/.env" STAGING_DIR="$c/staging" STAGING_MIN_FREE_MB=1 \
+    CASE="$c" PASS="$pass" UPLOAD_CMD="bash '$root/fake-upload'" "$@"
+}
+in_s3() { # both files of one run, under YYYY/MM/, equal to the originals once decrypted
+  local dump tgz; dump="$(cd "$c/bucket" && ls [0-9][0-9][0-9][0-9]/[0-9][0-9]/glr-2*.dump)" || return 1
+  tgz="$(cd "$c/bucket" && ls [0-9][0-9][0-9][0-9]/[0-9][0-9]/glr-uploads-2*.tgz)" || return 1
+  [ "$(cat "$c/bucket/$dump")" = fake-dump-bytes ] && tar tzf "$c/bucket/$tgz" | grep -q a.pdf \
+    && [ "$(wc -l < "$c/calls")" -eq 2 ] && ! grep -qv '\.gpg$' "$c/calls"
+}
+in_share() { [ "$(count "$c/share" 'glr-2*.dump')" = 1 ] && [ "$(count "$c/share" 'glr-uploads-2*.tgz')" = 1 ]; }
+staging_empty() { [ -z "$(ls -A "$c/staging")" ]; }
+reported() { [ -e "$c/share.reported" ]; }
+
+if command -v gpg >/dev/null; then
+  name="share and S3: both get a copy, S3 only encrypted files, nothing left in staging, reported"
+  case_both() { s3_case; s3_backup && in_share && in_s3 && staging_empty && reported; }
+  check case_both
+  name="share down: S3 still gets its copy, but the run fails and is not reported"
+  case_share_down() { s3_case; rmdir "$c/share"; ! s3_backup && in_s3 && staging_empty && ! reported; }
+  check case_share_down
+  name="share switched off: S3 alone is a full backup, and a failed upload still fails"
+  case_s3_only() {
+    s3_case; s3_backup BACKUP_DIR= && in_s3 && reported || return 1
+    s3_case; ! s3_backup BACKUP_DIR= FAIL_ON=dump && ! reported
+  }
+  check case_s3_only
+  name="failed upload: non-zero, not reported, nothing left in staging; the share has its copy and is pruned"
+  case_upload_fails() {
+    s3_case; seed_old "$c/share"
+    ! s3_backup FAIL_ON=uploads && ! reported && staging_empty && in_share && [ ! -e "$c/share/glr-old.dump" ]
+  }
+  check case_upload_fails
+  name="no usable passphrase, or too little free disk: nothing uploaded, non-zero; the share has its copy"
+  case_s3_refuses() {
+    local p
+    for p in "" short "has a space in it, 0123456789"; do
+      s3_case; echo "GLR_BACKUP_PASSPHRASE=$p" >> "$c/.env"
+      ! s3_backup && [ ! -s "$c/calls" ] && in_share && staging_empty && ! reported || return 1
+    done
+    s3_case; ! s3_backup STAGING_MIN_FREE_MB=999999999999 && [ ! -s "$c/calls" ] && in_share && ! reported
+  }
+  check case_s3_refuses
+  name="a staging folder left by a killed run is removed, a fresh one is kept"
+  case_stale() {
+    s3_case; mkdir "$c/staging/run.old" "$c/staging/run.fresh"; touch "$c/staging/run.old/glr.dump"
+    age_file "$c/staging/run.old" 2
+    s3_backup && [ "$(ls -A "$c/staging")" = run.fresh ]
+  }
+  check case_stale
+else
+  echo "SKIP: the S3 cases (no gpg command here)"
 fi
 
 rm -rf "$root"

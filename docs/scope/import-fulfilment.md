@@ -38,5 +38,5 @@ The transport screens repeat themselves in three places, which is what confused 
   - [x] Rename on screens, the mock API and backend text, with the wording guard (AC-10, AC-12)
   - [x] Claude Design canvas boards for every role, desktop and phone (AC-11)
 - [ ] Verify it: `/check verify การขนส่ง tidy up`
-- [ ] Test it: `/test การขนส่ง tidy up`
+- [x] Test it: `/test การขนส่ง tidy up`
 Spec [0021](../specs/0021-shipping-tidy-up.md) · code in `features/fulfilment`, `features/tickets/DealFulfilmentPanel.jsx`, `features/myOrders`

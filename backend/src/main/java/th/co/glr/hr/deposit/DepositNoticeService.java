@@ -696,6 +696,8 @@ public class DepositNoticeService {
         DepositNoticeDto doc = getById(docId, actor);
         try {
             return renderer.toPdf(renderModel(doc, bangkokToday()));
+        } catch (ApiException e) {
+            throw e;
         } catch (Exception e) {
             throw new ApiException(HttpStatus.INTERNAL_SERVER_ERROR, "สร้างไฟล์ PDF ไม่สำเร็จ: " + e.getMessage());
         }
@@ -1598,7 +1600,7 @@ public class DepositNoticeService {
         try {
             DepositNoticeDto issued = docs.findById(docId).orElseThrow();
             DepositNoticeRenderModel model = renderModel(issued, bangkokToday());
-            renderer.toPdf(model);
+            // No PDF here: every download renders its own, and this one would only take the converter from a user.
             renderer.toXls(model);
             docs.setFilePaths(docId, "rendered", "rendered");
         } catch (Exception e) {

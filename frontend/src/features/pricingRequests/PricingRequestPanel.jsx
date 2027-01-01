@@ -47,6 +47,7 @@ const EVENT_LABEL = {
   MORE_INFO_REQUESTED: 'ฝ่ายนำเข้าขอข้อมูลเพิ่มเติม',
   MORE_INFO_RESPONDED: 'ตอบข้อมูลเพิ่มเติมแล้ว',
   PRICING_REQUEST_CANCELLED: 'ยกเลิกคำขอราคา',
+  PRICING_REQUEST_RESTORED: 'เปิดคำขอราคากลับมา',
   PRICING_REQUEST_REVISED: 'คำขอราคามีรอบแก้ไขใหม่',
   PRICING_REQUEST_ITEMS_EDITED: 'ฝ่ายนำเข้าแก้ไขรายการสินค้า',
   FACTORY_RESPONSE_RECEIVED: 'ได้รับราคาโรงงานแล้ว',

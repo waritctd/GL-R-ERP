@@ -3,7 +3,9 @@ spring:
   flyway:
     # Demo login/seed data lives outside real production. Flyway validates version numbers across
     # all configured locations combined, so migration-demo versions must stay globally unique.
-    locations: classpath:db/migration,classpath:db/migration-demo
+    # Production lists migration-demo too (ops/onprem/docker-compose.yml), because its history includes it. New demo
+    # data therefore goes in migration-demo-only, which must never be added to a real deployment's locations.
+    locations: classpath:db/migration,classpath:db/migration-demo,classpath:db/migration-demo-only
 
 app:
   uploads-dir: ${APP_UPLOADS_DIR:./uploads}

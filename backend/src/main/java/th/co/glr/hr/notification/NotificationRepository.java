@@ -248,6 +248,7 @@ public class NotificationRepository {
         Map.entry("CLOSE_CONFIRMATION_REVOKED", "ถอนการยืนยันพร้อมปิดงานแล้ว"),
         Map.entry("DEAL_LOST", "งานถูกบันทึกว่าเสียงาน"),
         Map.entry("DEAL_CANCELLED", "งานถูกยกเลิก"),
+        Map.entry("DEAL_CANCEL_UNDONE", "งานที่ยกเลิกถูกเปิดกลับมาอีกครั้ง"),
         Map.entry("PAYMENT_REVERSED", "มีการยกเลิกการรับเงิน"),
         Map.entry("DEAL_ON_HOLD", "งานถูกพักไว้ชั่วคราว"),
         Map.entry("DEAL_DORMANT", "งานถูกพักไว้ระยะยาว"),
@@ -255,7 +256,8 @@ public class NotificationRepository {
         Map.entry("DEAL_REOPENED", "งานที่บันทึกว่าเสียงานถูกเปิดกลับมาอีกครั้ง"),
         Map.entry("DEAL_QUOTATION_CANCELLED", "ใบเสนอราคาถูกยกเลิก — ไม่ต้องอนุมัติแล้ว"),
         Map.entry("DEAL_QUOTATION_DECIDED", "มีผู้พิจารณาใบเสนอราคาแล้ว — ไม่ต้องดำเนินการ"),
-        Map.entry("PRICING_REQUEST_CANCELLED", "คำขอราคาถูกยกเลิก")
+        Map.entry("PRICING_REQUEST_CANCELLED", "คำขอราคาถูกยกเลิก"),
+        Map.entry("PRICING_REQUEST_RESTORED", "คำขอราคากลับมาแล้ว")
     );
 
     public void notifyEmployee(long employeeId, long ticketId, String type, String message) {

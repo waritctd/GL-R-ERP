@@ -7,12 +7,12 @@ import { Icon } from '../../components/common/Icon.jsx';
 import { Panel } from '../../components/common/Layout.jsx';
 import { SkeletonText } from '../../components/common/Skeleton.jsx';
 import { StatusBadge } from '../../components/common/StatusBadge.jsx';
-import { bangkokTodayIso, formatMoney, formatThaiDate } from '../../utils/format.js';
+import { bangkokTodayIso, dealStageLabel, formatMoney, formatThaiDate } from '../../utils/format.js';
 import { paymentKindLabel } from '../finance/moneyMilestone.js';
 import { ACTIVITY_KINDS, activityKindIcon, activityKindLabel, activityNoteRequired } from './dealTrackingMeta.js';
 import { showsPlannedVisits, TIMELINE_FILTERS, timelineRowMatches } from './dealTimeline.js';
 import { shortDayLabel, timeLabel, weekStartIso } from '../salesBoard/visitWeek.js';
-import { CANCEL_REASON_LABEL, LOST_REASON_F_CODE, LOST_REASON_LABEL } from './stageMeta.js';
+import { CANCEL_REASON_LABEL, CANCEL_UNDO_REASON_LABEL, LOST_REASON_F_CODE, LOST_REASON_LABEL } from './stageMeta.js';
 import { ThaiDateInput } from '../../components/common/ThaiDateInput.jsx';
 
 // Moved verbatim from TicketDetailPage.jsx (IA rebuild — see docs/ui-repair/02-information-architecture/):
@@ -78,6 +78,7 @@ export const EVENT_KIND_LABEL = {
   DELIVERY_PROOF_CHANGED: 'แก้หลักฐานส่งมอบ',
   CLOSED:             'ปิดเรื่อง',
   CANCELLED:          'ยกเลิก',
+  CANCEL_UNDONE:      'เปิดงานที่ยกเลิกอีกครั้ง',
   EDITED:             'แก้ไขรายการสินค้า',
   COMMENTED:          'ความคิดเห็น',
   COMMENT:            'ความคิดเห็น',
@@ -128,8 +129,19 @@ function reasonMessage(event) {
   return m[3] ? `${label} — ${m[3]}` : label;
 }
 
+// TicketService.undoCancel writes "เปิดงานที่ยกเลิก (REASON, STAGE)[ — note]".
+const UNDO_CANCEL_MESSAGE = /^เปิดงานที่ยกเลิก \(([A-Z_]+), ([A-Z_]+)\)(?: — (.*))?$/s;
+
+function undoCancelMessage(event) {
+  const m = UNDO_CANCEL_MESSAGE.exec(event.message ?? '');
+  if (!m || !CANCEL_UNDO_REASON_LABEL[m[1]]) return event.message;
+  const line = `${CANCEL_UNDO_REASON_LABEL[m[1]]} · กลับไปขั้น ${dealStageLabel(m[2]).label}`;
+  return m[3] ? `${line} — ${m[3]}` : line;
+}
+
 function eventMessage(event, noDeposit) {
   if (event.kind === 'CANCELLED' || event.kind === 'MARKED_LOST') return reasonMessage(event);
+  if (event.kind === 'CANCEL_UNDONE') return undoCancelMessage(event);
   if (event.kind !== 'PAYMENT_RECORDED') return event.message;
   const m = /^kind=(\w+), amount=(-?[\d.]+), paid=([-\d.]+), payable=([-\d.]+)(?: — (.*))?$/s.exec(event.message ?? '');
   const kind = m && paymentKindLabel(m[1], noDeposit);

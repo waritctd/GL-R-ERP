@@ -11,6 +11,7 @@ import java.time.Year;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -1970,6 +1971,174 @@ public class TicketRepository {
             new MapSqlParameterSource()
                 .addValue("r", reason)
                 .addValue("id", ticketId));
+    }
+
+    /** A job's open children as {@code cancel} finds them, kept so ยกเลิก can be taken back exactly (V317). The
+     * predicates mirror the cancel cascade ({@code PricingRequestRepository#cancelOpenChildrenForDeadRequest},
+     * {@code #supersedeOpenPricingDecisionAndQuotation}): widen one, widen this. Call BEFORE the cascade. */
+    public void saveCancelSnapshot(long ticketId, String lifecycle) {
+        var params = new MapSqlParameterSource().addValue("id", ticketId).addValue("lifecycle", lifecycle);
+        jdbc.update("DELETE FROM sales.ticket_cancel_snapshot WHERE ticket_id = :id", params);
+        jdbc.update("""
+            WITH pr AS (
+                SELECT * FROM sales.pricing_request WHERE ticket_id = :id AND status <> 'CANCELLED'
+            ), fq AS (
+                SELECT f.* FROM sales.factory_quote f JOIN pr USING (pricing_request_id)
+                 WHERE f.status IN ('DRAFT','REQUESTED','RESPONSE_RECEIVED','NEGOTIATING','READY_FOR_COSTING')
+            )
+            INSERT INTO sales.ticket_cancel_snapshot (ticket_id, kind, row_id, before)
+            SELECT :id, 'TICKET', :id, jsonb_build_object('lifecycle', CAST(:lifecycle AS text))
+            UNION ALL SELECT :id, 'PRICING_REQUEST', pr.pricing_request_id, to_jsonb(pr) FROM pr
+            UNION ALL SELECT :id, 'FACTORY_QUOTE', fq.factory_quote_id, to_jsonb(fq) FROM fq
+            UNION ALL SELECT :id, 'COSTING', c.pricing_costing_id, to_jsonb(c)
+                        FROM sales.pricing_costing c JOIN pr USING (pricing_request_id)
+                       WHERE c.status IN ('DRAFT','CALCULATED','SUBMITTED')
+            UNION ALL SELECT :id, 'DECISION', d.pricing_decision_id, to_jsonb(d)
+                        FROM sales.pricing_decision d JOIN pr USING (pricing_request_id)
+                       WHERE d.status IN ('DRAFT','APPROVED')
+            UNION ALL SELECT :id, 'QUOTATION', q.quotation_id, to_jsonb(q)
+                        FROM sales.quotation q JOIN pr USING (pricing_request_id)
+                       WHERE q.doc_status IN ('DRAFT','PENDING_APPROVAL','ISSUED','READY_TO_ISSUE','SENT','REVISION_REQUESTED')
+            UNION ALL SELECT :id, 'LEAD_TIME', l.lead_time_change_id, to_jsonb(l)
+                        FROM sales.lead_time_change l JOIN pr USING (pricing_request_id)
+                       WHERE l.status = 'PENDING'
+            """, params);
+    }
+
+    /** The lifecycle the job had when it was cancelled. Jobs cancelled before V317 have no snapshot, so it is read
+     * from the history: the last lifecycle event before the cancel, else ACTIVE. */
+    public String lifecycleBeforeCancel(long ticketId) {
+        return jdbc.queryForObject("""
+            SELECT COALESCE(
+                (SELECT before->>'lifecycle' FROM sales.ticket_cancel_snapshot WHERE ticket_id = :id AND kind = 'TICKET'),
+                (SELECT CASE e.kind WHEN 'MARKED_LOST' THEN 'CLOSED_LOST' WHEN 'ON_HOLD' THEN 'ON_HOLD'
+                                    WHEN 'DORMANT' THEN 'DORMANT' ELSE 'ACTIVE' END
+                   FROM sales.ticket_event e
+                  WHERE e.ticket_id = :id AND e.kind IN ('MARKED_LOST','ON_HOLD','DORMANT','RESUMED','REOPENED')
+                  ORDER BY e.event_id DESC LIMIT 1),
+                'ACTIVE')
+            """, Map.of("id", ticketId), String.class);
+    }
+
+    /** The ticket status recorded on the job's last user cancel. Empty for the system's own cancels (a bid result
+     * taken back, sibling jobs merged): those jobs are not to be brought back. */
+    public Optional<String> statusBeforeCancel(long ticketId) {
+        return jdbc.query("""
+            SELECT from_status, message FROM sales.ticket_event
+             WHERE ticket_id = :id AND kind = 'CANCELLED' ORDER BY event_id DESC LIMIT 1
+            """, Map.of("id", ticketId), (rs, n) -> {
+                String message = rs.getString("message");
+                return message != null && message.startsWith("ยกเลิกผล") ? null : rs.getString("from_status");
+            }).stream().filter(Objects::nonNull).findFirst();
+    }
+
+    /** Price requests cancelled together with the job that nothing can bring back: the job was cancelled before V317.
+     * Both timestamps are {@code now()} of the one cancel transaction. */
+    public int countUnrestorablePricingRequests(long ticketId) {
+        return jdbc.queryForObject("""
+            SELECT count(*) FROM sales.pricing_request p JOIN sales.ticket t ON t.ticket_id = p.ticket_id
+             WHERE p.ticket_id = :id AND p.status = 'CANCELLED' AND p.cancelled_at = t.cancelled_at
+               AND NOT EXISTS (SELECT 1 FROM sales.ticket_cancel_snapshot s WHERE s.ticket_id = p.ticket_id)
+            """, Map.of("id", ticketId), Integer.class);
+    }
+
+    /** A live price request the cancel never saw: restoring older ones beside it would leave two rounds live. */
+    public boolean hasRequestNewerThanCancel(long ticketId) {
+        return Boolean.TRUE.equals(jdbc.queryForObject("""
+            SELECT EXISTS (
+                SELECT 1 FROM sales.pricing_request p
+                 WHERE p.ticket_id = :id AND p.status <> 'CANCELLED'
+                   AND EXISTS (SELECT 1 FROM sales.ticket_cancel_snapshot s WHERE s.ticket_id = :id)
+                   AND NOT EXISTS (SELECT 1 FROM sales.ticket_cancel_snapshot s
+                                    WHERE s.ticket_id = :id AND s.kind = 'PRICING_REQUEST'
+                                      AND s.row_id = p.pricing_request_id))
+            """, Map.of("id", ticketId), Boolean.class));
+    }
+
+    /** A price request the undo put back, and its restored status. */
+    public record RestoredRequest(long id, String status) {}
+
+    /**
+     * Puts every row of the snapshot back and drops it. A row is restored only while it still holds what the cancel
+     * wrote, and children only under a request the cancel itself cancelled. Call BEFORE {@link #restoreCancelledTicket},
+     * which clears the cancelled_at this reads.
+     */
+    public List<RestoredRequest> restoreCancelSnapshot(long ticketId) {
+        var params = new MapSqlParameterSource().addValue("id", ticketId)
+            .addValue("autoReason", th.co.glr.hr.pricingrequest.LeadTimeChangeRepository.AUTO_WITHDRAW_REASON);
+        List<RestoredRequest> restored = jdbc.query("""
+            UPDATE sales.pricing_request p
+               SET status = s.before->>'status',
+                   cancelled_at = CAST(s.before->>'cancelled_at' AS timestamptz),
+                   cancelled_by = CAST(s.before->>'cancelled_by' AS bigint),
+                   updated_at = now()
+              FROM sales.ticket_cancel_snapshot s, sales.ticket t
+             WHERE s.ticket_id = :id AND s.kind = 'PRICING_REQUEST' AND p.pricing_request_id = s.row_id
+               AND t.ticket_id = :id AND p.status = 'CANCELLED' AND p.cancelled_at = t.cancelled_at
+            RETURNING p.pricing_request_id, p.status
+            """, params, (rs, n) -> new RestoredRequest(rs.getLong(1), rs.getString(2)));
+        if (!restored.isEmpty()) {
+            params.addValue("requests", restored.stream().map(RestoredRequest::id).toList());
+            jdbc.update("""
+                UPDATE sales.factory_quote f
+                   SET status = s.before->>'status',
+                       is_current = CAST(s.before->>'is_current' AS boolean),
+                       cancel_reason = s.before->>'cancel_reason',
+                       cancelled_by = CAST(s.before->>'cancelled_by' AS bigint),
+                       cancelled_at = CAST(s.before->>'cancelled_at' AS timestamptz),
+                       updated_at = now()
+                  FROM sales.ticket_cancel_snapshot s
+                 WHERE s.ticket_id = :id AND s.kind = 'FACTORY_QUOTE' AND f.factory_quote_id = s.row_id
+                   AND f.status = 'CANCELLED' AND f.pricing_request_id IN (:requests)
+                """, params);
+            jdbc.update("""
+                UPDATE sales.pricing_costing c SET status = s.before->>'status', updated_at = now()
+                  FROM sales.ticket_cancel_snapshot s
+                 WHERE s.ticket_id = :id AND s.kind = 'COSTING' AND c.pricing_costing_id = s.row_id
+                   AND c.status = 'CANCELLED' AND c.pricing_request_id IN (:requests)
+                """, params);
+            jdbc.update("""
+                UPDATE sales.pricing_decision d SET status = s.before->>'status', updated_at = now()
+                  FROM sales.ticket_cancel_snapshot s
+                 WHERE s.ticket_id = :id AND s.kind = 'DECISION' AND d.pricing_decision_id = s.row_id
+                   AND d.status = 'SUPERSEDED' AND d.pricing_request_id IN (:requests)
+                """, params);
+            jdbc.update("""
+                UPDATE sales.quotation q SET doc_status = s.before->>'doc_status'
+                  FROM sales.ticket_cancel_snapshot s
+                 WHERE s.ticket_id = :id AND s.kind = 'QUOTATION' AND q.quotation_id = s.row_id
+                   AND q.doc_status = 'SUPERSEDED' AND q.pricing_request_id IN (:requests)
+                """, params);
+            jdbc.update("""
+                UPDATE sales.lead_time_change l
+                   SET status = 'PENDING', decision_reason = s.before->>'decision_reason',
+                       version = l.version + 1, updated_at = now()
+                  FROM sales.ticket_cancel_snapshot s
+                 WHERE s.ticket_id = :id AND s.kind = 'LEAD_TIME' AND l.lead_time_change_id = s.row_id
+                   AND l.status = 'WITHDRAWN' AND l.decision_reason = :autoReason
+                   AND l.pricing_request_id IN (:requests)
+                """, params);
+            jdbc.update("""
+                INSERT INTO sales.pricing_request_event
+                    (pricing_request_id, ticket_id, event_kind, from_status, to_status, message)
+                SELECT pricing_request_id, ticket_id, 'PRICING_REQUEST_RESTORED', 'CANCELLED', status,
+                       'เปิดคำขอราคากลับมาพร้อมกับงานที่ยกเลิก'
+                  FROM sales.pricing_request WHERE pricing_request_id IN (:requests)
+                """, params);
+        }
+        jdbc.update("DELETE FROM sales.ticket_cancel_snapshot WHERE ticket_id = :id", params);
+        return restored;
+    }
+
+    /** ยกเลิก taken back. Deliberately bypasses TicketStatus.ALLOWED (cancelled has no exit there, and stays so for
+     * every other caller), compare-and-set on the cancelled status. */
+    public int restoreCancelledTicket(long ticketId, String status, String lifecycle) {
+        return jdbc.update("""
+            UPDATE sales.ticket
+               SET status = :status, lifecycle = :lifecycle, cancel_reason = NULL, cancelled_at = NULL, closed_at = NULL,
+                   updated_at = now()
+             WHERE ticket_id = :id AND status = 'cancelled'
+            """, Map.of("id", ticketId, "status", status, "lifecycle", lifecycle));
     }
 
     /**

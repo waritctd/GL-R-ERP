@@ -1,5 +1,6 @@
 package th.co.glr.hr.activity;
 
+import ch.qos.logback.classic.spi.ThrowableProxy;
 import java.time.OffsetDateTime;
 import org.springframework.boot.task.ThreadPoolTaskSchedulerCustomizer;
 import org.springframework.context.annotation.Bean;
@@ -42,7 +43,9 @@ public class ScheduledJobEventConfig {
                 firstFrameOf(failure),
                 null,   // background work has no request, so no correlation id
                 Thread.currentThread().getName(),
-                durationMs));
+                durationMs,
+                failure == null ? "job completed" : "job failed",
+                failure == null ? null : DatabaseLogAppender.framesOf(new ThrowableProxy(failure))));
         } catch (RuntimeException ignored) {
             // Observability must never break the job it is describing, and this must not log — see AppEventWriter's
             // javadoc on the feedback loop.
