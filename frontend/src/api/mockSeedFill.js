@@ -540,6 +540,12 @@ export function mockActivityLog(employees, { from, to } = {}) {
       id: 4, at: at('14:05:44'), kind: 'LOG', level: 'ERROR', logger: 'th.co.glr.hr.mail.MailSender', message: 'ส่งอีเมลแจ้งเตือนไม่สำเร็จ จะลองใหม่ในรอบถัดไป',
       exceptionType: 'MailSendException', exceptionMessage: 'เชื่อมต่อเซิร์ฟเวอร์อีเมลไม่ได้ (ตัวอย่าง)', firstFrame: 'at MailSender.send(MailSender.java:88)', durationMs: null,
     },
+    {
+      id: 5, at: at('14:32:08'), kind: 'UI', level: 'ERROR', logger: '/tickets/:id', message: "Cannot read properties of undefined (reading 'paidAmount')",
+      exceptionType: 'TypeError', firstFrame: 'DealPaymentsTab-C4x9.js:1:18234', durationMs: null, pagePath: '/tickets/13', appVersion: '2.79.0',
+      userAgent: 'Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36 Chrome/143.0 Mobile Safari/537.36', viewport: '390x844',
+      employeeCode: people[1]?.code, employeeName: people[1]?.nameTh, feedbackId: null,
+    },
   ];
   return { audit, events };
 }

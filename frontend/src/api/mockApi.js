@@ -6847,7 +6847,7 @@ const mockFeedbackSeed = (id, userId, name, department, role, over) => ({
   pagePath: '/quotations', userAgent: 'Mock', viewport: '390x844', reporterEmployeeId: userId, reporterName: name,
   reporterDepartment: department, reporterRole: role, status: 'PENDING', eta: null, denyReason: null,
   createdAt: '2026-11-14T03:42:00.000Z', updatedAt: '2026-11-14T03:42:00.000Z',
-  requesters: [{ employeeId: userId, name, department }], files: [], ...over,
+  requesters: [{ employeeId: userId, name, department }], files: [], errorEventId: null, ...over,
 });
 const mockFeedback = [
   mockFeedbackSeed(3, 4, 'พนักงานตัวอย่าง', 'ฝ่ายบัญชี', 'employee',
@@ -6883,6 +6883,7 @@ function mockFeedbackNotify(userId, type, title, message) {
 
 // FeedbackService file rules (spec 0035). The real File stays in memory so a preview can show it.
 const mockFeedbackFileBlobs = new Map();
+let mockClientErrorId = 4820;
 const MOCK_FEEDBACK_FILE_TYPES = ['image/jpeg', 'image/png', 'application/pdf'];
 function mockFeedbackFileOwner(fileId) {
   const found = mockFeedback.find((f) => f.files.some((file) => file.id === Number(fileId)));
@@ -13206,6 +13207,15 @@ export const api = {
   },
   // Mirrors ActivityLogController: bare row arrays, canned for the chosen range (see mockSeedFill.js). The gate is
   // ActivityLogService.requireAdmin: the per-person admin capability (`user.admin`), not a role.
+  // Mirrors ClientErrorController + ClientErrorService, but keeps nothing: the id is made up.
+  clientErrors: {
+    async report(payload = {}) {
+      requireSession();
+      if (!['ERROR', 'WARN'].includes(payload.level)) fail('ระดับข้อผิดพลาดไม่ถูกต้อง');
+      mockClientErrorId += 1;
+      return delay({ id: mockClientErrorId });
+    },
+  },
   activityLog: {
     async audit(params = {}) {
       requireAdmin();
@@ -17889,7 +17899,7 @@ export const api = {
         reporterDepartment: employeeForUser(user)?.departmentTh ?? null,
         status: 'PENDING', eta: null, denyReason: null, createdAt: now, updatedAt: now,
         requesters: [{ employeeId: user.id, name: user.name, department: employeeForUser(user)?.departmentTh ?? null }],
-        files: [],
+        files: [], errorEventId: payload.errorEventId ?? null,
       };
       mockFeedback.unshift(saved);
       db.users.filter((u) => u.admin && u.active).forEach((admin) => mockFeedbackNotify(

@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../../api/index.js';
 import { queryKeys } from '../../api/queryKeys.js';
@@ -153,7 +153,14 @@ function RequestersPanel({ item, onDone, showToast }) {
   );
 }
 
-function InboxRow({ item, showToast }) {
+function InboxRow({ item, showToast, opened }) {
+  const rowRef = useRef(null);
+  // Opened from the log: go to this request, and let a screen reader start there.
+  useEffect(() => {
+    if (!opened) return;
+    rowRef.current?.scrollIntoView({ block: 'start' });
+    rowRef.current?.focus({ preventScroll: true });
+  }, [opened]);
   const queryClient = useQueryClient();
   const [mode, setMode] = useState(null);
   const [silent, setSilent] = useState(false);
@@ -170,7 +177,8 @@ function InboxRow({ item, showToast }) {
   });
 
   return (
-    <li className="grid gap-2 rounded-lg border border-border bg-surface p-3">
+    <li ref={rowRef} tabIndex={opened ? -1 : undefined}
+      className={`grid gap-2 rounded-lg border bg-surface p-3 outline-none ${opened ? 'border-primary' : 'border-border'}`}>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="text-xs text-text-muted">
           <b className="text-text">{FEEDBACK_KINDS[item.kind].title}</b> · #{item.id} · {areaLabel(item.area)}
@@ -183,6 +191,7 @@ function InboxRow({ item, showToast }) {
         {item.reporterName} · {item.reporterDepartment ?? '-'} · {ROLE_LABEL[item.reporterRole] ?? item.reporterRole}
         {item.pagePath ? ` · หน้า ${item.pagePath}` : ''}
         {item.impact ? ` · ${FEEDBACK_KINDS[item.kind].impacts.find(([id]) => id === item.impact)?.[1] ?? ''}` : ''}
+        {item.errorEventId ? ` · รายงานข้อผิดพลาด ER-${item.errorEventId}` : ''}
       </p>
       {requesters.length > 1 ? (
         <p className="m-0 break-words text-xs text-text-muted">ผู้ขอ ({requesters.length}): {requesters.map((r) => r.name).join(', ')}</p>
@@ -228,8 +237,9 @@ function InboxRow({ item, showToast }) {
   );
 }
 
-/** Admin view: every submission, decide the PENDING ones, move accepted ones along. Visibility is a UI hint. */
-export function FeedbackInbox({ showToast }) {
+/** Admin view: every submission, decide the PENDING ones, move accepted ones along. Visibility is a UI hint.
+ * `requestId` is the one to go to when opened from a link. */
+export function FeedbackInbox({ showToast, requestId = null }) {
   const { data } = useFeedbackInbox(true);
   const items = Array.isArray(data) ? data : [];
   return (
@@ -239,7 +249,7 @@ export function FeedbackInbox({ showToast }) {
         <span className="text-xs text-text-muted">เห็นเฉพาะแอดมินระบบ</span>
       </div>
       <ul className="m-0 grid list-none gap-2.5 p-0">
-        {items.map((item) => <InboxRow key={item.id} item={item} showToast={showToast} />)}
+        {items.map((item) => <InboxRow key={item.id} item={item} showToast={showToast} opened={item.id === requestId} />)}
       </ul>
     </section>
   );

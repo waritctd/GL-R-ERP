@@ -1,6 +1,6 @@
 import React from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../../api/index.js';
@@ -23,15 +23,20 @@ const admin = { id: 9, role: 'employee', employeeId: 49, name: 'แอดมิ�
 
 const TAB_NAME = 'แจ้งปัญหา / ขอฟีเจอร์';
 
-function renderPage(user, path = '/whats-new/v2.0.0?tab=feedback') {
+function Address() {
+  return <output data-testid="address">{useLocation().search}</output>;
+}
+
+function renderPage(user, path = '/whats-new/v2.0.0?tab=feedback', showToast = vi.fn()) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
   render(
     <QueryClientProvider client={queryClient}>
       <MemoryRouter initialEntries={[path]}>
         <Routes>
-          <Route path="/whats-new" element={<WhatsNewPage user={user} showToast={vi.fn()} />} />
-          <Route path="/whats-new/:releaseId" element={<WhatsNewPage user={user} showToast={vi.fn()} />} />
+          <Route path="/whats-new" element={<WhatsNewPage user={user} showToast={showToast} />} />
+          <Route path="/whats-new/:releaseId" element={<WhatsNewPage user={user} showToast={showToast} />} />
         </Routes>
+        <Address />
       </MemoryRouter>
     </QueryClientProvider>,
   );
@@ -61,6 +66,26 @@ describe('feedback tab: staff', () => {
     expect(screen.getAllByRole('tab')).toHaveLength(3);
     expect(api.feedback.listAll).not.toHaveBeenCalled();
     expect(screen.queryByText(/เรื่องที่แจ้งเข้ามา/)).toBeNull();
+  });
+
+  it('"เล่าเพิ่ม" on a crashed page opens the form on that page with the report attached, for the admin too', async () => {
+    api.feedback.listAll.mockResolvedValue([]);
+    api.feedback.submit.mockResolvedValue(row({ id: 19, files: [] }));
+    const showToast = vi.fn();
+    renderPage(admin, '/whats-new?tab=feedback&report=4821&page=%2Ftickets%2F1284', showToast);
+
+    const form = (await screen.findByLabelText('เกิดอะไรขึ้น')).closest('form');
+    expect(within(form).getByText('รายงานข้อผิดพลาด', { exact: false }).textContent).toBe('รายงานข้อผิดพลาด ER-4821');
+    expect(within(form).getByLabelText('เกี่ยวกับหน้าไหน').value).toBe('DEALS');
+    fireEvent.change(within(form).getByLabelText('เกิดอะไรขึ้น'), { target: { value: 'กดแท็บการชำระเงินแล้วหน้าพัง' } });
+    fireEvent.click(within(form).getByRole('button', { name: 'ส่งเรื่อง' }));
+
+    // The report leaves the address, so the admin is back at the inbox.
+    expect(await screen.findByText('เรื่องที่แจ้งเข้ามา (0)')).toBeTruthy();
+    expect(screen.getByTestId('address').textContent).toBe('?tab=feedback');
+    expect(screen.queryByLabelText('เกิดอะไรขึ้น')).toBeNull();
+    expect(showToast).toHaveBeenCalledWith('success', 'ส่งแล้ว เลขที่ #19');
+    expect(api.feedback.submit).toHaveBeenCalledWith(expect.objectContaining({ kind: 'BUG', errorEventId: 4821, pagePath: '/tickets/1284' }));
   });
 
   // Spec 0035: files are checked at pick time, the text is sent first, then each file alone.

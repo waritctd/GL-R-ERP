@@ -1,6 +1,7 @@
 import React from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ActivityLogPage } from './ActivityLogPage.jsx';
 import { api } from '../../api/index.js';
@@ -26,7 +27,7 @@ function renderPage() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
-      <ActivityLogPage />
+      <MemoryRouter><ActivityLogPage /></MemoryRouter>
     </QueryClientProvider>,
   );
 }
@@ -72,12 +73,20 @@ describe('ActivityLogPage', () => {
     expect(screen.getAllByText('-')).toHaveLength(1);
   });
 
-  it('opens on การดำเนินการ and offers only that tab and the system errors', async () => {
+  it('opens on การดำเนินการ, and the system tab tells a browser error apart: page, device, person and request', async () => {
+    api.activityLog.events.mockResolvedValue([{
+      id: 9, at: '2027-01-02T07:32:00Z', kind: 'UI', level: 'ERROR', logger: '/tickets/:id', pagePath: '/tickets/1284',
+      message: 'boom', exceptionType: 'TypeError', firstFrame: 'DealPaymentsTab-C4x9.js:1:18234', appVersion: '2.79.0',
+      userAgent: 'Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36 Chrome/143.0 Mobile Safari/537.36', viewport: '390x844',
+      employeeCode: 'EMP-1', employeeName: 'ทดสอบ', feedbackId: 152,
+    }]);
     renderPage();
     expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['การดำเนินการ', 'ระบบและข้อผิดพลาด']);
     await waitFor(() => expect(api.activityLog.audit).toHaveBeenCalled());
 
     fireEvent.click(screen.getByRole('tab', { name: 'ระบบและข้อผิดพลาด' }));
-    await waitFor(() => expect(api.activityLog.events).toHaveBeenCalled());
+    expect(await screen.findByText('/tickets/1284')).toBeTruthy();
+    for (const text of ['หน้าจอ', 'v2.79.0, Chrome บน Android, จอ 390 × 844', 'ทดสอบ (EMP-1)']) expect(screen.getByText(text)).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'คำขอ #152' }).getAttribute('href')).toBe('/whats-new?tab=feedback&request=152');
   });
 });

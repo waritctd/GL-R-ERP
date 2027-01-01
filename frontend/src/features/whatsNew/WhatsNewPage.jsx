@@ -109,7 +109,7 @@ function ChangeList({ release, groups, note = null }) {
 export function WhatsNewPage({ user, showToast }) {
   const { releaseId } = useParams();
   const release = releaseId ? findRelease(releaseId) : latestRelease();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   // The feedback bell rows link to ?tab=feedback.
   const [tab, setTab] = useState(searchParams.get('tab') === 'feedback' ? 'feedback' : 'mine');
   const urlTab = searchParams.get('tab');
@@ -117,8 +117,24 @@ export function WhatsNewPage({ user, showToast }) {
   useEffect(() => { if (urlTab === 'feedback') setTab('feedback'); }, [urlTab]);
   const isAdmin = Boolean(user?.admin);
   const inbox = useFeedbackInbox(isAdmin);
+  // "เล่าเพิ่ม" on a crashed screen: ?report= is the error report to attach, ?page= the page that crashed.
+  const reportId = /^[1-9]\d{0,15}$/.test(searchParams.get('report') ?? '') ? Number(searchParams.get('report')) : null;
   const isMobile = useIsMobile();
   useMarkReleaseRead(release);
+
+  // Once sent, the report leaves the address, or a reload would attach it to the next, unrelated request.
+  function dropReportParams({ id, failed }) {
+    if (!reportId) return;
+    setSearchParams((params) => {
+      params.delete('report');
+      params.delete('page');
+      return params;
+    }, { replace: true });
+    // The admin goes back to the inbox, so the form's own confirmation is gone: say it here.
+    if (!isAdmin) return;
+    if (failed.length > 0) showToast?.('error', `ส่งเรื่อง #${id} แล้ว แต่แนบไฟล์ไม่สำเร็จ ${failed.length} ไฟล์`);
+    else showToast?.('success', `ส่งแล้ว เลขที่ #${id}`);
+  }
 
   if (!release) {
     return (
@@ -173,7 +189,11 @@ export function WhatsNewPage({ user, showToast }) {
             {/* Keyed by tab: the incoming panel fades in, so a switch reads as a cross-fade, not a jump. */}
             <div key={item.id} className="motion-safe:animate-wn-fade">
               {item.id === 'feedback' ? (
-                isAdmin ? <FeedbackInbox showToast={showToast} /> : <FeedbackTab user={user} showToast={showToast} />
+                // The admin has only the inbox here, except to add to a report of their own.
+                isAdmin && !reportId
+                  ? <FeedbackInbox showToast={showToast} requestId={Number(searchParams.get('request')) || null} />
+                  : <FeedbackTab user={user} showToast={showToast} onSent={dropReportParams}
+                      errorReport={reportId ? { id: reportId, page: searchParams.get('page') } : null} />
               ) : item.id === 'mine' ? (
                 mine.length > 0 ? <ChangeList release={release} groups={mineGroups} /> : (
                   <EmptyState icon="info" title="ฉบับนี้ไม่มีเรื่องเฉพาะแผนกของคุณ" description={canSeeAllTab ? 'ดูทุกเรื่องได้ที่แท็บ ทั้งหมด' : undefined} />

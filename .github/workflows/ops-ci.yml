@@ -1,0 +1,33 @@
+name: Ops CI
+
+# The scripts that back up and watch the production server (ops/). Their tests are plain bash; the recovery drill
+# starts a real Postgres from ops/onprem/docker-compose.yml and puts it back to a chosen minute.
+# This check is not a required one, so a `paths:` filter on the triggers is safe here: a pull request that does
+# not touch ops/ simply has no Ops CI check. (The three required workflows must not filter this way.)
+
+on:
+  push:
+    branches: [main, develop]
+    paths: ["ops/**", ".github/workflows/ops-ci.yml"]
+  pull_request:
+    paths: ["ops/**", ".github/workflows/ops-ci.yml"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ops-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  scripts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Backup script
+        run: bash ops/onprem/test_backup.sh
+      - name: Event and health shipper
+        run: bash ops/onprem/test_ship_events.sh
+      - name: Point-in-time recovery drill (real Postgres)
+        run: bash ops/onprem/test_pitr_drill.sh

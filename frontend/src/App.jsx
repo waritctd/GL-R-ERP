@@ -1,5 +1,5 @@
 import React, { lazy, Suspense, useEffect, useMemo, useState } from 'react';
-import { Navigate, Route, Routes, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { Navigate, Route, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { api } from './api/index.js';
 import { AppShell } from './components/layout/AppShell.jsx';
 import { Toast } from './components/common/Toast.jsx';
@@ -14,6 +14,7 @@ import { useToast } from './hooks/useToast.js';
 import { useDocumentChain } from './features/documentChain/documentChain.js';
 import { SALES_ENABLED } from './app/features.js';
 import { hasPermission, isDivisionManager, isWarehouseStaff, landsOnSelfService } from './app/permissions.js';
+import { AppRoutes } from './app/AppRoutes.jsx';
 import { RequireAccess } from './app/RequireAccess.jsx';
 import { userFromAuthResponse } from './app/authUser.js';
 import { clearLastPage, recordPage } from './features/whatsNew/lastPage.js';
@@ -297,7 +298,7 @@ export function App() {
 
   return (
     <>
-      <Routes>
+      <AppRoutes>
         <Route
           element={(
             <AppShell
@@ -647,7 +648,7 @@ export function App() {
 
           <Route path="*" element={<Navigate to="/" replace />} />
         </Route>
-      </Routes>
+      </AppRoutes>
       <Toast toast={toast} onDismiss={dismissToast} />
       {loading ? (
         <div

@@ -22,7 +22,7 @@ public class FeedbackRepository {
     private static final String SELECT = """
         SELECT feedback_id, kind, area, details, extra, impact, page_path, user_agent, viewport,
                reporter_employee_id, reporter_name, reporter_department, reporter_role,
-               status, eta, deny_reason, created_at, updated_at
+               status, eta, deny_reason, created_at, updated_at, error_event_id
           FROM hr.feedback_request
         """;
 
@@ -32,7 +32,8 @@ public class FeedbackRepository {
         rs.getString("viewport"), rs.getLong("reporter_employee_id"), rs.getString("reporter_name"),
         rs.getString("reporter_department"), rs.getString("reporter_role"), rs.getString("status"),
         rs.getObject("eta", LocalDate.class), rs.getString("deny_reason"),
-        rs.getTimestamp("created_at").toInstant(), rs.getTimestamp("updated_at").toInstant(), List.of(), List.of());
+        rs.getTimestamp("created_at").toInstant(), rs.getTimestamp("updated_at").toInstant(), List.of(), List.of(),
+        rs.getObject("error_event_id", Long.class));
 
     private final NamedParameterJdbcTemplate jdbc;
 
@@ -44,16 +45,19 @@ public class FeedbackRepository {
                        FeedbackDtos.SubmitRequest r) {
         return jdbc.queryForObject("""
             INSERT INTO hr.feedback_request (kind, area, details, extra, impact, page_path, user_agent, viewport,
-                                             reporter_employee_id, reporter_name, reporter_department, reporter_role)
+                                             reporter_employee_id, reporter_name, reporter_department, reporter_role,
+                                             error_event_id)
             VALUES (:kind, :area, :details, :extra, :impact, :pagePath, :userAgent, :viewport,
-                    :reporterId, :name, :department, :role)
+                    :reporterId, :name, :department, :role,
+                    (SELECT id FROM hr.app_event WHERE id = :errorEventId AND kind = 'UI' AND employee_id = :reporterId))
             RETURNING feedback_id
             """, new MapSqlParameterSource()
             .addValue("kind", r.kind()).addValue("area", r.area()).addValue("details", r.details())
             .addValue("extra", r.extra()).addValue("impact", r.impact()).addValue("pagePath", r.pagePath())
             .addValue("userAgent", r.userAgent()).addValue("viewport", r.viewport())
             .addValue("reporterId", reporterId).addValue("name", reporterName)
-            .addValue("department", department).addValue("role", role), Long.class);
+            .addValue("department", department).addValue("role", role)
+            .addValue("errorEventId", r.errorEventId(), java.sql.Types.BIGINT), Long.class);
     }
 
     public Optional<FeedbackDto> findById(long id) {

@@ -22,6 +22,8 @@ import org.junit.jupiter.api.io.TempDir;
 import org.mockito.ArgumentCaptor;
 import org.springframework.http.HttpStatus;
 import org.springframework.mock.web.MockMultipartFile;
+import th.co.glr.hr.activity.ActivityLogRepository;
+import th.co.glr.hr.activity.ActivityLogService;
 import th.co.glr.hr.attachment.FileStorageService;
 import th.co.glr.hr.auth.EmployeeAuthRepository;
 import th.co.glr.hr.auth.UserPrincipal;
@@ -116,6 +118,28 @@ class FeedbackServiceIntegrationTest extends AbstractPostgresIntegrationTest {
                 .hasFieldOrPropertyWithValue("status", HttpStatus.FORBIDDEN);
         }
         assertThat(service.listAll(principal(admin, "employee"))).hasSize(2);
+    }
+
+    @Test
+    void anErrorReportIsLinkedOnlyToItsOwnReportersRequest_andTheAdminLogPointsBack() {
+        long event = jdbc.queryForObject("""
+            INSERT INTO hr.app_event (kind, level, message, employee_id) VALUES ('UI', 'ERROR', 'ทดสอบ', :id) RETURNING id
+            """, Map.of("id", rep), Long.class);
+        SubmitRequest withReport = new SubmitRequest("BUG", "DEALS", DETAILS, null, null, "/tickets/1", "Chrome", "390x844", event);
+
+        assertThat(service.submit(principal(otherRep, "account"), withReport).errorEventId()).isNull();
+        FeedbackDto own = service.submit(principal(rep, "sales"), withReport);
+
+        assertThat(own.errorEventId()).isEqualTo(event);
+        ActivityLogService log = new ActivityLogService(new ActivityLogRepository(jdbc));
+        assertThat(log.appEvents(principal(admin, "employee"), null, null, "UI", null)).singleElement().satisfies(row -> {
+            assertThat(row.feedbackId()).isEqualTo(own.id());
+            assertThat(row.employeeCode()).isEqualTo("FB-REP-1");
+        });
+        // The 90 day cleanup removes the event and keeps the request.
+        jdbc.update("DELETE FROM hr.app_event WHERE id = :id", Map.of("id", event));
+        assertThat(service.listMine(principal(rep, "sales"))).singleElement()
+            .satisfies(request -> assertThat(request.errorEventId()).isNull());
     }
 
     // ── Decide: accept / deny ───────────────────────────────────────────────────────────────────────────────
@@ -387,7 +411,7 @@ class FeedbackServiceIntegrationTest extends AbstractPostgresIntegrationTest {
     }
 
     private static SubmitRequest submit(String kind, String area, String details, String extra, String impact) {
-        return new SubmitRequest(kind, area, details, extra, impact, "/quotations/812", "Chrome", "390x844");
+        return new SubmitRequest(kind, area, details, extra, impact, "/quotations/812", "Chrome", "390x844", null);
     }
 
     private static UserPrincipal principal(long employeeId, String role) {

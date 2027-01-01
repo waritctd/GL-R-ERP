@@ -18,6 +18,9 @@ age_file() { touch -t "$(date -v-"$2"d +%Y%m%d%H%M 2>/dev/null || date -d "-$2 d
 
 # Fake uploads volume: a real tgz of one file, so the archive can be checked end to end.
 src="$(new_dir)"; echo attachment > "$src/a.pdf"
+# Fake base backup and settings: real archives too, with the one file each that backup.sh or a test looks for.
+basesrc="$(new_dir)"; echo label > "$basesrc/backup_label"
+setsrc="$(new_dir)"; echo "A=1" > "$setsrc/.env"
 
 run_backup() { # $1=BACKUP_DIR, rest = extra env assignments
   local dir="$1"; shift
@@ -25,7 +28,9 @@ run_backup() { # $1=BACKUP_DIR, rest = extra env assignments
   # No .env by default, so S3 is off.
   env BACKUP_DIR="$dir" REQUIRE_MOUNT=0 KEEP_DAYS=30 ENV_FILE=/dev/null \
     DUMP_CMD="echo fake-dump-bytes" VERIFY_CMD="grep -q fake-dump-bytes" \
-    UPLOADS_CMD="tar czf - -C '$src' ." BACKUP_OK_CMD="touch '$dir.reported'" "$@" bash "$script" >/dev/null 2>&1
+    UPLOADS_CMD="tar czf - -C '$src' ." BASE_CMD="cd '$basesrc' && tar czf - backup_label" \
+    SETTINGS_CMD="cd '$setsrc' && tar czf - .env" MONTHLY_MARK="$dir.month" \
+    BACKUP_OK_CMD="touch '$dir.reported'" "$@" bash "$script" >/dev/null 2>&1
 }
 
 # Seeds one old and one recent file of each kind backup.sh manages, plus look-alikes it must keep.
@@ -128,12 +133,16 @@ s3_backup() { # extra env assignments
   run_backup "$c/share" ENV_FILE="$c/.env" STAGING_DIR="$c/staging" STAGING_MIN_FREE_MB=1 \
     CASE="$c" PASS="$pass" UPLOAD_CMD="bash '$root/fake-upload'" "$@"
 }
-in_s3() { # both files of one run, under YYYY/MM/, equal to the originals once decrypted
-  local dump tgz; dump="$(cd "$c/bucket" && ls [0-9][0-9][0-9][0-9]/[0-9][0-9]/glr-2*.dump)" || return 1
-  tgz="$(cd "$c/bucket" && ls [0-9][0-9][0-9][0-9]/[0-9][0-9]/glr-uploads-2*.tgz)" || return 1
+in_s3() { # the files of one run, each in its folder, equal to the originals once decrypted
+  local night=nightly/[0-9][0-9][0-9][0-9]/[0-9][0-9] dump tgz
+  dump="$(cd "$c/bucket" && ls $night/glr-2*.dump)" || return 1
+  tgz="$(cd "$c/bucket" && ls $night/glr-uploads-2*.tgz)" || return 1
   [ "$(cat "$c/bucket/$dump")" = fake-dump-bytes ] && tar tzf "$c/bucket/$tgz" | grep -q a.pdf \
-    && [ "$(wc -l < "$c/calls")" -eq 2 ] && ! grep -qv '\.gpg$' "$c/calls"
+    && tar tzf "$c/bucket"/base/glr-base-2*.tar.gz | grep -qx backup_label \
+    && tar tzf "$c/bucket"/$night/glr-settings-2*.tgz | grep -qx .env \
+    && ! grep -qv '\.gpg$' "$c/calls"
 }
+monthly_files() { find "$c/bucket/monthly" -type f 2>/dev/null | wc -l | tr -d ' '; }
 in_share() { [ "$(count "$c/share" 'glr-2*.dump')" = 1 ] && [ "$(count "$c/share" 'glr-uploads-2*.tgz')" = 1 ]; }
 staging_empty() { [ -z "$(ls -A "$c/staging")" ]; }
 reported() { [ -e "$c/share.reported" ]; }
@@ -142,6 +151,25 @@ if command -v gpg >/dev/null; then
   name="share and S3: both get a copy, S3 only encrypted files, nothing left in staging, reported"
   case_both() { s3_case; s3_backup && in_share && in_s3 && staging_empty && reported; }
   check case_both
+  name="the first good run of a month keeps the dump and the uploads in monthly/ too, later runs do not"
+  case_monthly() {
+    s3_case; s3_backup FAIL_ON=uploads; [ ! -e "$c/share.month" ] || return 1   # not noted before both are there
+    s3_backup || return 1
+    local month; month="$(cat "$c/share.month")"; [[ "$month" =~ ^[0-9]{4}-[0-9]{2}$ ]] || return 1
+    ls "$c/bucket/monthly/$month"/glr-2*.dump "$c/bucket/monthly/$month"/glr-uploads-2*.tgz > /dev/null || return 1
+    local before; before="$(monthly_files)"; : > "$c/calls"; sleep 1
+    s3_backup && [ "$(monthly_files)" = "$before" ] && [ "$(wc -l < "$c/calls")" -eq 4 ] || return 1
+    # A later step failing must not make the next run add a second long-term copy.
+    s3_case; ! s3_backup BASE_CMD=false && [ -e "$c/share.month" ] && [ "$(monthly_files)" = 2 ] || return 1
+    s3_backup && [ "$(monthly_files)" = 2 ]
+  }
+  check case_monthly
+  name="a base backup that fails or is not one: non-zero, not reported"
+  case_base_fails() {
+    s3_case; ! s3_backup BASE_CMD=false && ! reported && staging_empty || return 1
+    s3_case; ! s3_backup BASE_CMD="tar czf - -C '$src' ." && ! reported && staging_empty
+  }
+  check case_base_fails
   name="share down: S3 still gets its copy, but the run fails and is not reported"
   case_share_down() { s3_case; rmdir "$c/share"; ! s3_backup && in_s3 && staging_empty && ! reported; }
   check case_share_down

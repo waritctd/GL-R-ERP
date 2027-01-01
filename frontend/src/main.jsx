@@ -6,6 +6,7 @@ import { App } from './App.jsx';
 import { MaintenanceGate } from './app/MaintenanceGate.jsx';
 import { ErrorBoundary } from './components/common/ErrorBoundary.jsx';
 import { queryClient } from './api/queryClient.js';
+import { installErrorReporter } from './app/errorReporter.js';
 import { purgeLegacyDealDrafts } from './app/purgeLegacyDealDrafts.js';
 // Sarabun from our own origin: the Content-Security-Policy in vercel.json allows no font host but 'self'.
 import '@fontsource/sarabun/300.css';
@@ -17,6 +18,8 @@ import './index.css';
 
 // Once per browser: drop the removed create form's saved drafts (they can hold customer details).
 purgeLegacyDealDrafts();
+
+installErrorReporter();
 
 createRoot(document.getElementById('root')).render(
   <React.StrictMode>

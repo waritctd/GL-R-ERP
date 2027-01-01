@@ -34,8 +34,8 @@ export function statusView(status) {
 // Longest prefix first is not needed: prefixes are disjoint.
 const AREA_BY_PREFIX = [
   ['/quotations', 'QUOTATIONS'], ['/tickets', 'DEALS'], ['/deals', 'DEALS'], ['/visits', 'VISITS'],
-  ['/catalog', 'CATALOG'], ['/commission', 'COMMISSION'], ['/attendance', 'ATTENDANCE'],
-  ['/special-money', 'SPECIAL_MONEY'], ['/leave', 'LEAVE'], ['/tax-allowance', 'TAX_ALLOWANCE'],
+  ['/catalog', 'CATALOG'], ['/commission', 'COMMISSION'], ['/commissions', 'COMMISSION'], ['/attendance', 'ATTENDANCE'],
+  ['/special-money', 'SPECIAL_MONEY'], ['/employee-requests', 'SPECIAL_MONEY'], ['/leave', 'LEAVE'], ['/tax-allowance', 'TAX_ALLOWANCE'],
   ['/payroll', 'PAYROLL'], ['/dashboard', 'MENU'], ['/login', 'LOGIN'],
 ];
 

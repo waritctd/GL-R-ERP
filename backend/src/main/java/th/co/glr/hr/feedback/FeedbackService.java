@@ -103,7 +103,8 @@ public class FeedbackService {
             throw new ApiException(HttpStatus.TOO_MANY_REQUESTS, "ส่งได้ไม่เกิน 10 เรื่องต่อชั่วโมง ลองใหม่ภายหลัง");
         }
         SubmitRequest clean = new SubmitRequest(request.kind(), request.area(), details, extra, impact,
-            cut(request.pagePath(), 300), cut(request.userAgent(), 300), cut(request.viewport(), 30));
+            cut(request.pagePath(), 300), cut(request.userAgent(), 300), cut(request.viewport(), 30),
+            request.errorEventId());
         long id = repository.insert(actor.id(), actor.name(), repository.departmentOf(actor.id()), actor.role(), clean);
         repository.addRequester(id, actor.id());
         FeedbackDto saved = repository.findById(id).orElseThrow();
